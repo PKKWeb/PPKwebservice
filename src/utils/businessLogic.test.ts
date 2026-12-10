@@ -3,13 +3,21 @@ import assert from 'node:assert/strict';
 import { formatCurrencyUk, formatNumberUk, formatQtyUk } from './formatters';
 import {
   applyShipmentStockTransfer,
+  buildUserProfileFromLogin,
   calculatePosCartTotal,
+  canAccessScreen,
   canCompleteShipment,
   createOrderFromLeadData,
+  DEFAULT_USER_PROFILE,
   exportReceiptsTo1CCsv,
+  extractDisplayAndInitial,
+  getAllClassesSummaryStats,
+  getClassHomeStats,
   getDashboardMetricsForPeriod,
   resolveLoginUser,
+  validateUserProfileDraft,
 } from './businessLogic';
+import { SEED_ORDERS, SEED_POS_RECEIPTS, SEED_PRODUCTS, SEED_TASKS } from '../data/seedData';
 import type { Lead, PosReceipt, Product, WarehouseShipment } from '../types/crm';
 
 test('Ukrainian number and currency formatting uses thin space and comma decimal', () => {
@@ -142,4 +150,127 @@ test('Login user resolution supports empty submission and parses custom names or
   assert.deepEqual(resolveLoginUser('   '), { displayName: 'Даніїл', initial: 'Д' });
   assert.deepEqual(resolveLoginUser('олена'), { displayName: 'Олена', initial: 'О' });
   assert.deepEqual(resolveLoginUser('taras.koval@pinta.ua'), { displayName: 'Taras', initial: 'T' });
+});
+
+test('User profile login mapping resolves roster employees and custom emails accurately', () => {
+  const defaultProf = buildUserProfileFromLogin('');
+  assert.equal(defaultProf.email, DEFAULT_USER_PROFILE.email);
+  assert.equal(defaultProf.fullName, 'Даніїл Коваленко');
+  assert.equal(defaultProf.classId, 'owner');
+  assert.equal(defaultProf.telegramThreadId, 'tg-emp-1');
+
+  const olenaProf = buildUserProfileFromLogin('olena.melnyk@pinta.ua');
+  assert.equal(olenaProf.displayName, 'Олена');
+  assert.equal(olenaProf.classId, 'sales_manager');
+  assert.equal(olenaProf.telegram, '@olena_sales_pinta');
+
+  const customEmailProf = buildUserProfileFromLogin('taras.koval@pinta.ua');
+  assert.equal(customEmailProf.displayName, 'Taras');
+  assert.equal(customEmailProf.email, 'taras.koval@pinta.ua');
+
+  assert.deepEqual(extractDisplayAndInitial('Олена Мельник'), {
+    displayName: 'Олена',
+    initial: 'О',
+  });
+
+  const badValidation = validateUserProfileDraft({
+    fullName: 'А',
+    position: '',
+    department: '',
+    email: 'invalid-email',
+    phone: '',
+    telegram: '',
+    city: '',
+    birthDate: '',
+    workSchedule: '',
+    primaryOutlet: '',
+    shiftStatus: 'На зміні',
+  });
+  assert.equal(badValidation.valid, false);
+  if (!badValidation.valid) {
+    assert.ok(badValidation.errors.fullName);
+    assert.ok(badValidation.errors.position);
+    assert.ok(badValidation.errors.email);
+    assert.ok(badValidation.errors.phone);
+  }
+
+  const goodValidation = validateUserProfileDraft({
+    fullName: '  Олена Мельник ',
+    position: ' Старший менеджер B2B ',
+    department: 'Продажі',
+    email: ' olena@pinta.ua ',
+    phone: '+380 67 111 22 33',
+    telegram: '@olena_pinta',
+    city: 'Одеса',
+    birthDate: '21.08.1995',
+    workSchedule: 'Пн–Пт · 09:00–18:00',
+    primaryOutlet: 'Точка «Центр»',
+    shiftStatus: 'На зміні',
+  });
+  assert.equal(goodValidation.valid, true);
+  if (goodValidation.valid) {
+    assert.equal(goodValidation.normalized.fullName, 'Олена Мельник');
+    assert.equal(goodValidation.normalized.email, 'olena@pinta.ua');
+  }
+});
+
+test('Employee classes enforce distinct screen access permissions', () => {
+  assert.equal(canAccessScreen('owner', 'finance'), true);
+  assert.equal(canAccessScreen('owner', 'settings'), true);
+
+  assert.equal(canAccessScreen('sales_manager', 'leads'), true);
+  assert.equal(canAccessScreen('sales_manager', 'chats'), true);
+  assert.equal(canAccessScreen('sales_manager', 'assistant'), true);
+  assert.equal(canAccessScreen('sales_manager', 'finance'), false);
+  assert.equal(canAccessScreen('sales_manager', 'warehouse'), false);
+  assert.equal(canAccessScreen('sales_manager', 'pos'), false);
+
+  assert.equal(canAccessScreen('warehouse_keeper', 'warehouse'), true);
+  assert.equal(canAccessScreen('warehouse_keeper', 'finance'), false);
+  assert.equal(canAccessScreen('warehouse_keeper', 'leads'), false);
+
+  assert.equal(canAccessScreen('cashier', 'pos'), true);
+  assert.equal(canAccessScreen('cashier', 'orders'), false);
+  assert.equal(canAccessScreen('cashier', 'finance'), false);
+
+  assert.equal(canAccessScreen('accountant', 'finance'), true);
+  assert.equal(canAccessScreen('accountant', 'errors'), true);
+  assert.equal(canAccessScreen('accountant', 'pos'), false);
+  assert.equal(canAccessScreen('accountant', 'leads'), false);
+});
+
+test('Each employee class computes distinct Home statistics and chart navigation targets', () => {
+  const ctx = {
+    orders: SEED_ORDERS,
+    products: SEED_PRODUCTS,
+    tasks: SEED_TASKS,
+    posReceipts: SEED_POS_RECEIPTS,
+  };
+
+  const ownerStats = getClassHomeStats('owner', 'quarter', ctx);
+  const salesStats = getClassHomeStats('sales_manager', 'quarter', ctx);
+  const warehouseStats = getClassHomeStats('warehouse_keeper', 'quarter', ctx);
+  const cashierStats = getClassHomeStats('cashier', 'quarter', ctx);
+  const accountantStats = getClassHomeStats('accountant', 'quarter', ctx);
+
+  assert.equal(ownerStats.kpis[0].valueText, '1\u2009810\u2009635 грн');
+  assert.equal(salesStats.kpis[0].label, 'Мої продажі B2B');
+  assert.equal(warehouseStats.kpis[0].label, 'Відвантажено розливу');
+  assert.equal(cashierStats.kpis[0].label, 'Виторг зміни та мережі');
+  assert.equal(accountantStats.kpis[0].label, 'Оплати на рахунок і касу');
+
+  // Every class chart & panel target must stay inside its allowed screens
+  for (const s of [ownerStats, salesStats, warehouseStats, cashierStats, accountantStats]) {
+    assert.equal(s.kpis.length, 8);
+    assert.equal(canAccessScreen(s.classId, s.chartTargetScreen), true);
+    assert.equal(canAccessScreen(s.classId, s.panelTargetScreen), true);
+  }
+
+  // Month scaling produces different primary metrics than quarter
+  const salesMonth = getClassHomeStats('sales_manager', 'month', ctx);
+  assert.notEqual(salesMonth.kpis[0].valueText, salesStats.kpis[0].valueText);
+
+  // All-classes summary builds rows for every class
+  const summary = getAllClassesSummaryStats('quarter', ctx);
+  assert.equal(summary.length, 5);
 });

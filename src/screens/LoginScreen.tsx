@@ -12,16 +12,24 @@ import {
   Sun,
   User,
 } from 'lucide-react';
-import type { NavScreenId } from '../types/crm';
+import type {
+  EmployeeClassDefinition,
+  EmployeeClassId,
+  NavScreenId,
+  UserProfile,
+} from '../types/crm';
 
 interface LoginScreenProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
+  employees: UserProfile[];
+  classesMap: Record<EmployeeClassId, EmployeeClassDefinition>;
   onLogin: (payload: {
     login: string;
     password: string;
     rememberSession: boolean;
     initialScreen: NavScreenId;
+    selectedEmployeeId?: string;
   }) => void;
 }
 
@@ -34,6 +42,8 @@ const WORKSPACE_OPTIONS: { id: NavScreenId; label: string }[] = [
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   darkMode,
   onToggleDarkMode,
+  employees,
+  classesMap,
   onLogin,
 }) => {
   const [login, setLogin] = useState('');
@@ -41,6 +51,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [rememberSession, setRememberSession] = useState(true);
   const [workspace, setWorkspace] = useState<NavScreenId>('home');
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('');
+
+  const handleSelectEmployeePreset = (emp: UserProfile) => {
+    setSelectedEmployeeId(emp.employeeId);
+    setLogin(emp.email);
+    if (emp.classId === 'warehouse_keeper') {
+      setWorkspace('warehouse');
+    } else if (emp.classId === 'cashier') {
+      setWorkspace('pos');
+    } else {
+      setWorkspace('home');
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,6 +72,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       password,
       rememberSession,
       initialScreen: workspace,
+      selectedEmployeeId: selectedEmployeeId || undefined,
     });
   };
 
@@ -83,7 +107,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <span className="text-[#5D6475] dark:text-[#B5BDCE]">в одній системі</span>
               </h2>
               <p className="text-[14.5px] leading-relaxed text-[#2B303C] dark:text-[#D1D6E3] max-w-[40ch]">
-                Єдина платформа для оптових відвантажень кег, контролю складу, роздрібної каси та фінансової звітності.
+                Єдина платформа з класами доступу для власника, менеджерів продажів, складу, роздрібної каси та бухгалтерії.
               </p>
             </div>
 
@@ -94,10 +118,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </span>
                 <div className="min-w-0">
                   <p className="text-[14px] font-semibold text-[#12141A] dark:text-white">
-                    Замовлення, ліди та чати
+                    Замовлення, ліди та чати в Telegram
                   </p>
                   <p className="text-[13px] text-[#5D6475] dark:text-[#B5BDCE]">
-                    Запити з месенджерів і контроль оплат по закладах
+                    Профіль Telegram і персональний асистент для кожного співробітника
                   </p>
                 </div>
               </div>
@@ -122,10 +146,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </span>
                 <div className="min-w-0">
                   <p className="text-[14px] font-semibold text-[#12141A] dark:text-white">
-                    Каса та облік 1С
+                    Каса POS, облік 1С і статистика класів
                   </p>
                   <p className="text-[13px] text-[#5D6475] dark:text-[#B5BDCE]">
-                    Офлайн-чеки на точках і швидке вивантаження операцій
+                    Офлайн-чеки на точках та індивідуальні KPI за посадами
                   </p>
                 </div>
               </div>
@@ -140,7 +164,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         {/* Right glass Login form card */}
         <section className="lg:col-span-6 flex items-center justify-center min-w-0">
           <div className="glass-card rounded-[24px] p-6 sm:p-8 w-full max-w-[460px] min-w-0 overflow-hidden">
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center justify-between mb-5">
               <div className="flex items-center gap-2.5 lg:hidden">
                 <span className="w-9 h-9 rounded-[11px] bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] inline-flex items-center justify-center shrink-0 shadow-sm">
                   <Beer className="w-5 h-5" strokeWidth={1.6} />
@@ -171,21 +195,55 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </button>
             </div>
 
-            <div className="space-y-1.5 mb-6">
+            <div className="space-y-1.5 mb-5">
               <h1 className="text-[32px] sm:text-[38px] font-bold tracking-[-0.02em] leading-[1.1]">
                 <span className="text-[#12141A] dark:text-white">Вхід, </span>
                 <span className="text-[#8A91A3]">у систему</span>
               </h1>
               <p className="text-[13.5px] text-[#5D6475] dark:text-[#9AA2B8]">
-                Оберіть робочий розділ і відкрийте Пінта CRM
+                Оберіть клас співробітника або увійдіть із порожніми полями
               </p>
+            </div>
+
+            {/* Quick Class / Employee Selector */}
+            <div className="mb-4 space-y-1.5">
+              <div className="text-[11.5px] font-medium text-[#8A91A3]">
+                Швидкий вибір класу доступу
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {employees.map((emp) => {
+                  const active = selectedEmployeeId === emp.employeeId;
+                  const cls = classesMap[emp.classId];
+                  return (
+                    <button
+                      key={emp.employeeId}
+                      type="button"
+                      onClick={() => handleSelectEmployeePreset(emp)}
+                      className={`h-8 px-2.5 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                          : 'bg-white/75 dark:bg-white/10 border border-white/85 dark:border-white/15 text-[#2B303C] dark:text-[#D1D6E3] hover:bg-white'
+                      }`}
+                    >
+                      <span
+                        style={{ backgroundColor: cls?.badgeColor ?? '#8F94E8' }}
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                      />
+                      <span>{emp.displayName}</span>
+                      <span className={active ? 'opacity-75' : 'text-[#8A91A3]'}>
+                        · {cls?.shortName}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Segmented control matching main CRM */}
             <div
               role="tablist"
               aria-label="Стартовий розділ"
-              className="grid grid-cols-3 gap-1 p-1 rounded-full bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/10 mb-6"
+              className="grid grid-cols-3 gap-1 p-1 rounded-full bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/10 mb-5"
             >
               {WORKSPACE_OPTIONS.map((opt) => {
                 const active = workspace === opt.id;
@@ -225,8 +283,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     id="login-username"
                     type="text"
                     value={login}
-                    onChange={(e) => setLogin(e.target.value)}
-                    placeholder="Даніїл або daniil@pinta.ua"
+                    onChange={(e) => {
+                      setLogin(e.target.value);
+                      if (selectedEmployeeId) setSelectedEmployeeId('');
+                    }}
+                    placeholder="Даніїл або daniil.kovalenko@pinta.ua"
                     autoComplete="username"
                     className="w-full h-11 pl-10 pr-4 rounded-[16px] bg-white/80 dark:bg-white/10 border border-white/95 dark:border-white/15 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60 transition"
                   />

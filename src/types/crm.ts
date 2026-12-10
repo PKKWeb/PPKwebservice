@@ -140,6 +140,10 @@ export interface ChatThread {
   avatarColor: string;
   channel: 'Telegram' | 'Instagram' | 'WhatsApp' | 'Viber' | 'Email' | 'Site';
   phone: string;
+  telegramHandle?: string;
+  employeeId?: string;
+  employeeClassLabel?: string;
+  isTeamThread?: boolean;
   lastMessage: string;
   lastTime: string;
   unreadCount: number;
@@ -287,3 +291,81 @@ export interface AutomationRule {
   templateName: string;
   enabled: boolean;
 }
+
+export type EmployeeClassId =
+  | 'owner'
+  | 'sales_manager'
+  | 'warehouse_keeper'
+  | 'cashier'
+  | 'accountant';
+
+export interface EmployeeClassDefinition {
+  id: EmployeeClassId;
+  name: string;
+  shortName: string;
+  badgeColor: string;
+  description: string;
+  accessSummary: string;
+  allowedScreens: NavScreenId[];
+  permissions: string[];
+  restrictedAreas: string[];
+}
+
+export interface UserProfile {
+  employeeId: string;
+  classId: EmployeeClassId;
+  fullName: string;
+  displayName: string;
+  initial: string;
+  position: string;
+  department: string;
+  accessLevel: string;
+  email: string;
+  phone: string;
+  telegram: string;
+  telegramThreadId: string;
+  city: string;
+  birthDate: string;
+  hireDate: string;
+  workSchedule: string;
+  primaryOutlet: string;
+  shiftStatus: 'На зміні' | 'У виїзді' | 'Поза офісом';
+  telegramAlerts: boolean;
+}
+
+export interface ClassHomeKpi {
+  id: string;
+  label: string;
+  valueText: string;
+  deltaText?: string;
+  subText: string;
+  isHero?: boolean;
+  sparkline?: number[];
+  tone?: 'default' | 'accent' | 'warning' | 'success';
+}
+
+export interface ClassHomeBreakdownItem {
+  label: string;
+  subLabel?: string;
+  amountText: string;
+  pct: number;
+  color: string;
+}
+
+export interface ClassHomeStats {
+  classId: EmployeeClassId;
+  sectionTitle: string;
+  sectionSubtitle: string;
+  periodLabel: string;
+  chartTitle: string;
+  chartTargetScreen: NavScreenId;
+  chartSummary: { label: string; valueText: string }[];
+  chartBars: { label: string; value: number; isCurrent?: boolean }[];
+  kpis: ClassHomeKpi[];
+  panelTitle: string;
+  panelSubtitle: string;
+  panelTargetScreen: NavScreenId;
+  panelSummaryText: string;
+  breakdown: ClassHomeBreakdownItem[];
+}
+

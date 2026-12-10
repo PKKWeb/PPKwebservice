@@ -62,12 +62,29 @@ export const Sparkline: React.FC<SparklineProps> = ({
 
 interface WeeklyBarChartProps {
   bars: { label: string; value: number; isCurrent?: boolean }[];
+  unit?: 'currency' | 'litres';
 }
 
-export const WeeklyBarChart: React.FC<WeeklyBarChartProps> = ({ bars }) => {
-  const maxVal = Math.max(...bars.map((b) => b.value), 500000);
-  const topLabel = maxVal >= 500000 ? '500 тис грн' : `${Math.round(maxVal / 1000)} тис грн`;
-  const midLabel = maxVal >= 500000 ? '250 тис грн' : `${Math.round(maxVal / 2000)} тис грн`;
+export const WeeklyBarChart: React.FC<WeeklyBarChartProps> = ({
+  bars,
+  unit = 'currency',
+}) => {
+  const rawMax = Math.max(...bars.map((b) => b.value), 1);
+  const step = rawMax >= 100000 ? 50000 : rawMax >= 10000 ? 5000 : rawMax >= 1000 ? 500 : 100;
+  const maxVal = Math.ceil((rawMax * 1.08) / step) * step;
+
+  const formatAxis = (val: number) => {
+    if (unit === 'litres') {
+      return `${val.toLocaleString('uk-UA')} л`;
+    }
+    if (val >= 2000) {
+      return `${Math.round(val / 1000)} тис грн`;
+    }
+    return `${val.toLocaleString('uk-UA')} грн`;
+  };
+
+  const topLabel = formatAxis(maxVal);
+  const midLabel = formatAxis(Math.round(maxVal / 2));
 
   return (
     <div className="relative pt-4 pb-1 select-none">
@@ -94,13 +111,14 @@ export const WeeklyBarChart: React.FC<WeeklyBarChartProps> = ({ bars }) => {
         <div className="absolute inset-0 left-[76px] right-2 flex items-end justify-between gap-2.5 pb-[6px] pt-2">
           {bars.map((bar, idx) => {
             const pct = Math.max(8, Math.round((bar.value / maxVal) * 100));
+            const suffix = unit === 'litres' ? 'л' : 'грн';
             return (
               <div
                 key={idx}
                 className="flex-1 flex flex-col items-center justify-end h-full group relative"
               >
                 <div
-                  title={`${bar.label}: ${bar.value.toLocaleString('uk-UA')} грн`}
+                  title={`${bar.label}: ${bar.value.toLocaleString('uk-UA')} ${suffix}`}
                   style={{ height: `${pct}%` }}
                   className={`w-full max-w-[26px] rounded-t-[8px] transition-all duration-200 ${
                     bar.isCurrent

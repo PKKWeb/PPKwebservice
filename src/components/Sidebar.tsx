@@ -28,6 +28,7 @@ import type { NavScreenId } from '../types/crm';
 
 interface SidebarProps {
   activeScreen: NavScreenId;
+  allowedScreens: NavScreenId[];
   onSelectScreen: (screen: NavScreenId) => void;
   leadsBadge: number;
   chatsBadge: number;
@@ -40,11 +41,14 @@ interface SidebarProps {
   onCloseMobile: () => void;
   userName?: string;
   userInitial?: string;
+  userClassLabel?: string;
+  onOpenProfile?: () => void;
   onLogout?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeScreen,
+  allowedScreens,
   onSelectScreen,
   leadsBadge,
   chatsBadge,
@@ -57,6 +61,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
   userName = 'Даніїл',
   userInitial = 'Д',
+  userClassLabel = 'Власник',
+  onOpenProfile,
   onLogout,
 }) => {
   const mainNav: {
@@ -87,6 +93,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'trash', label: 'Кошик', icon: Trash2 },
     { id: 'settings', label: 'Налаштування', icon: Settings },
   ];
+
+  const visibleMainNav = mainNav.filter(
+    (item) => item.id === 'home' || allowedScreens.includes(item.id)
+  );
+  const visibleFooterNav = footerNav.filter((item) => allowedScreens.includes(item.id));
 
   const handleNav = (id: NavScreenId) => {
     onSelectScreen(id);
@@ -152,7 +163,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <nav className="flex flex-col gap-0.5">
-          {mainNav.map((item) => {
+          {visibleMainNav.map((item) => {
             const Icon = item.icon;
             const isActive = activeScreen === item.id;
             return (
@@ -223,49 +234,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </button>
 
-        <div className="flex flex-col gap-0.5 mt-0.5">
-          {footerNav.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeScreen === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNav(item.id)}
-                title={collapsed ? item.label : undefined}
-                aria-label={collapsed ? item.label : undefined}
-                aria-current={isActive ? 'page' : undefined}
-                className={`flex items-center h-9 rounded-[12px] text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  collapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
-                } ${
-                  isActive
-                    ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                    : 'text-[#4B5263] dark:text-[#B5BDCE] hover:bg-white/55 dark:hover:bg-white/10'
-                }`}
-              >
-                <Icon className="w-[17px] h-[17px] shrink-0" strokeWidth={1.5} />
-                {!collapsed && <span className="truncate">{item.label}</span>}
-              </button>
-            );
-          })}
-        </div>
+        {visibleFooterNav.length > 0 && (
+          <div className="flex flex-col gap-0.5 mt-0.5">
+            {visibleFooterNav.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeScreen === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNav(item.id)}
+                  title={collapsed ? item.label : undefined}
+                  aria-label={collapsed ? item.label : undefined}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`flex items-center h-9 rounded-[12px] text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    collapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
+                  } ${
+                    isActive
+                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                      : 'text-[#4B5263] dark:text-[#B5BDCE] hover:bg-white/55 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <Icon className="w-[17px] h-[17px] shrink-0" strokeWidth={1.5} />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* User row */}
         <div
           className={`flex items-center pt-2 mt-1 border-t border-white/50 dark:border-white/10 ${
-            collapsed ? 'flex-col gap-1.5 justify-center px-0' : 'justify-between px-1.5'
+            collapsed ? 'flex-col gap-1.5 justify-center px-0' : 'justify-between gap-1 px-1'
           }`}
         >
-          <div className={`flex items-center min-w-0 ${collapsed ? 'justify-center' : 'gap-2'}`}>
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile();
+              onOpenProfile?.();
+            }}
+            aria-label={`Профіль користувача ${userName}`}
+            title={`Профіль: ${userName} (${userClassLabel})`}
+            className={`flex items-center min-w-0 rounded-[12px] p-1 hover:bg-white/60 dark:hover:bg-white/10 transition-colors cursor-pointer ${
+              collapsed ? 'justify-center' : 'gap-2 flex-1 text-left'
+            }`}
+          >
             <span className="w-7 h-7 rounded-full bg-[#DADCF7] dark:bg-[#8F94E8]/30 text-[#12141A] dark:text-white text-[12px] font-semibold leading-none inline-flex items-center justify-center shrink-0">
               {userInitial}
             </span>
             {!collapsed && (
-              <span className="text-[13px] font-medium text-[#12141A] dark:text-white truncate">
-                {userName}
+              <span className="flex flex-col min-w-0 leading-tight">
+                <span className="text-[13px] font-medium text-[#12141A] dark:text-white truncate">
+                  {userName}
+                </span>
+                <span className="text-[10.5px] text-[#8A91A3] truncate">{userClassLabel}</span>
               </span>
             )}
-          </div>
+          </button>
           <div className={`flex items-center gap-0.5 shrink-0 ${collapsed ? 'flex-col' : ''}`}>
             <button
               type="button"

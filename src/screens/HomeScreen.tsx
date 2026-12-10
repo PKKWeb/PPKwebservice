@@ -1,18 +1,38 @@
 import React from 'react';
 import {
-  Calendar,
+  AlertTriangle,
+  ArrowUpRight,
   BarChart2,
+  Calendar,
+  Check,
   CreditCard,
   FileText,
+  Lock,
   Receipt,
-  Check,
-  AlertTriangle,
-  Users,
+  Send,
+  ShieldCheck,
+  Sparkles,
   Target,
-  ArrowUpRight,
+  Users,
 } from 'lucide-react';
-import type { DashboardPeriod, NavScreenId, Order, Product } from '../types/crm';
-import { getDashboardMetricsForPeriod } from '../utils/businessLogic';
+import type {
+  CrmTask,
+  DashboardPeriod,
+  EmployeeClassDefinition,
+  EmployeeClassId,
+  Lead,
+  NavScreenId,
+  Order,
+  PosReceipt,
+  Product,
+  UserProfile,
+  WarehouseShipment,
+} from '../types/crm';
+import {
+  canAccessScreen,
+  getAllClassesSummaryStats,
+  getClassHomeStats,
+} from '../utils/businessLogic';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import { Sparkline, WeeklyBarChart } from '../components/Charts';
 import { MobileHeaderButton } from '../components/Sidebar';
@@ -20,12 +40,20 @@ import { MobileHeaderButton } from '../components/Sidebar';
 interface HomeScreenProps {
   period: DashboardPeriod;
   onChangePeriod: (p: DashboardPeriod) => void;
+  userProfile: UserProfile;
+  classDefinition: EmployeeClassDefinition;
+  allClasses: Record<EmployeeClassId, EmployeeClassDefinition>;
   orders: Order[];
   products: Product[];
+  tasks: CrmTask[];
+  posReceipts: PosReceipt[];
+  shipments: WarehouseShipment[];
+  leads: Lead[];
   onNavigate: (screen: NavScreenId) => void;
+  onOpenMyTelegramChat: () => void;
+  onOpenProfile: () => void;
   onCreateShipmentFromLowStock: () => void;
   onOpenMobileMenu: () => void;
-  userName?: string;
 }
 
 const PERIOD_OPTIONS: { id: DashboardPeriod; label: string }[] = [
@@ -36,20 +64,42 @@ const PERIOD_OPTIONS: { id: DashboardPeriod; label: string }[] = [
   { id: 'year', label: 'Рік' },
 ];
 
+const KPI_ICONS = [
+  BarChart2,
+  CreditCard,
+  FileText,
+  Receipt,
+  Check,
+  AlertTriangle,
+  Users,
+  Target,
+];
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   period,
   onChangePeriod,
+  userProfile,
+  classDefinition,
+  allClasses,
+  orders,
   products,
+  tasks,
+  posReceipts,
+  shipments,
+  leads,
   onNavigate,
+  onOpenMyTelegramChat,
+  onOpenProfile,
   onCreateShipmentFromLowStock,
   onOpenMobileMenu,
-  userName = 'Даніїл',
 }) => {
-  const m = getDashboardMetricsForPeriod(period);
+  const statsContext = { orders, products, tasks, posReceipts, shipments, leads };
+  const stats = getClassHomeStats(userProfile.classId, period, statsContext);
+  const allClassSummaries = getAllClassesSummaryStats(period, statsContext, allClasses);
 
-  const lowStockProducts = products.filter(
-    (p) => p.stockCenter <= p.minStock || p.stockWarehouse <= p.minStock || p.stockTairova <= 1
-  ).slice(0, 5);
+  const lowStockProducts = products
+    .filter((p) => p.stockCenter <= p.minStock || p.stockWarehouse <= p.minStock || p.stockTairova <= 1)
+    .slice(0, 5);
 
   const categoriesSold = [
     { name: 'Пиво розливне (кеги 30 л)', amount: 1122594, pct: 62, color: '#8F94E8' },
@@ -57,29 +107,69 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     { name: 'Пивні снеки (риба, м’ясо, чипси)', amount: 235383, pct: 13, color: '#E0642B' },
   ];
 
+  const debtOrders = orders.filter((o) => o.debtAmount > 0).slice(0, 4);
+  const openTasksList = tasks.filter((t) => !t.completed).slice(0, 4);
+  const canWarehouse = canAccessScreen(userProfile.classId, 'warehouse', allClasses);
+
   return (
     <div className="space-y-5 pb-16">
       {/* Header Row */}
       <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-        <div className="space-y-2">
-          <div className="flex items-center gap-3">
+        <div className="space-y-2.5 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <MobileHeaderButton onOpen={onOpenMobileMenu} />
-            <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-[1.1]">
+            <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-[1.1] truncate">
               <span className="text-[#12141A] dark:text-white">Доброго дня, </span>
-              <span className="text-[#8A91A3]">{userName}</span>
+              <span className="text-[#8A91A3]">{userProfile.displayName}</span>
             </h1>
           </div>
 
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-card text-[12px] text-[#5D6475] dark:text-[#B5BDCE]">
-            <Calendar className="w-3.5 h-3.5 text-[#8A91A3]" strokeWidth={1.6} />
-            <span>{m.periodLabel}</span>
+          {/* Employee Class, Access, Telegram & Assistant Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-card text-[12px] text-[#5D6475] dark:text-[#B5BDCE]">
+              <Calendar className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" strokeWidth={1.6} />
+              <span>{stats.periodLabel}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-card hover:bg-white/90 dark:hover:bg-white/15 text-[12px] font-semibold text-[#12141A] dark:text-white cursor-pointer transition-colors"
+            >
+              <span
+                style={{ backgroundColor: classDefinition.badgeColor }}
+                className="w-2 h-2 rounded-full shrink-0"
+              />
+              <span>Клас: {classDefinition.shortName}</span>
+              <span className="text-[#8A91A3] font-normal">
+                · {classDefinition.allowedScreens.length} модулів
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenMyTelegramChat}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-card hover:bg-white/90 dark:hover:bg-white/15 text-[12px] font-medium text-[#3B408C] dark:text-[#D5D8FF] cursor-pointer transition-colors"
+            >
+              <Send className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
+              <span>Telegram: {userProfile.telegram}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('assistant')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#DADCF7]/85 dark:bg-[#8F94E8]/25 text-[#3B408C] dark:text-[#D5D8FF] text-[12px] font-semibold hover:opacity-90 cursor-pointer transition-opacity"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
+              <span>Мій асистент</span>
+            </button>
           </div>
         </div>
 
         {/* Top-right controls */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <div className="glass-card rounded-full px-3.5 py-1.5 flex items-center gap-2.5">
-            <Calendar className="w-4 h-4 text-[#12141A] dark:text-white" strokeWidth={1.6} />
+            <Calendar className="w-4 h-4 text-[#12141A] dark:text-white shrink-0" strokeWidth={1.6} />
             <div className="flex flex-col leading-tight">
               <span className="text-[10px] text-[#8A91A3]">Сьогодні</span>
               <span className="text-[12.5px] font-semibold text-[#12141A] dark:text-white tabular-nums">
@@ -117,376 +207,463 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       </div>
 
       {/* Section Header */}
-      <div className="flex items-center gap-2.5 pt-1">
-        <span className="w-8 h-8 rounded-[10px] bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] flex items-center justify-center shrink-0">
-          <BarChart2 className="w-4 h-4" strokeWidth={1.7} />
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-[10px] bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] flex items-center justify-center shrink-0">
+            <BarChart2 className="w-4 h-4" strokeWidth={1.7} />
+          </span>
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2 className="text-[18px] font-bold text-[#12141A] dark:text-white">
+              {stats.sectionTitle}
+            </h2>
+            <span className="text-[13px] text-[#8A91A3]">{stats.sectionSubtitle}</span>
+          </div>
+        </div>
+
+        <span className="text-[12px] text-[#8A91A3] truncate">
+          {userProfile.position} · {userProfile.primaryOutlet}
         </span>
-        <div className="flex items-baseline gap-2">
-          <h2 className="text-[18px] font-bold text-[#12141A] dark:text-white">Бізнес</h2>
-          <span className="text-[13px] text-[#8A91A3]">замовлення, гроші, клієнти</span>
-        </div>
       </div>
 
-      {/* Row 1: 4 KPI Cards */}
+      {/* 8 KPI Cards (2 rows of 4) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* Card 1: Виручка (Hero Gradient) */}
-        <div className="hero-kpi-card rounded-[24px] p-5 flex flex-col justify-between min-h-[164px] min-w-0 overflow-hidden">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-[10px] bg-white/60 dark:bg-white/15 flex items-center justify-center shrink-0 text-[#12141A] dark:text-white">
-              <BarChart2 className="w-4 h-4" strokeWidth={1.6} />
-            </span>
-            <span className="text-[13px] font-medium text-[#4B5263] dark:text-[#D1D6E3] truncate">
-              Виручка
-            </span>
-          </div>
+        {stats.kpis.map((kpi, idx) => {
+          const Icon = KPI_ICONS[idx % KPI_ICONS.length];
+          const isHero = Boolean(kpi.isHero);
+          const iconColorClass =
+            kpi.tone === 'warning'
+              ? 'text-[#E0642B]'
+              : kpi.tone === 'success'
+              ? 'text-[#3F9B5B]'
+              : 'text-[#12141A] dark:text-white';
 
-          <div className="flex items-end justify-between gap-2 my-2 min-w-0">
-            <div className="text-[clamp(20px,1.55vw,25px)] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-none whitespace-nowrap min-w-0 truncate">
-              {formatCurrencyUk(m.revenue)}
+          return (
+            <div
+              key={kpi.id}
+              className={`${
+                isHero ? 'hero-kpi-card' : 'glass-card'
+              } rounded-[24px] p-5 flex flex-col justify-between min-h-[160px] min-w-0 overflow-hidden`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 ${
+                    isHero
+                      ? 'bg-white/60 dark:bg-white/15 text-[#12141A] dark:text-white'
+                      : `bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/10 ${iconColorClass}`
+                  }`}
+                >
+                  <Icon className="w-4 h-4" strokeWidth={1.5} />
+                </span>
+                <span
+                  className={`text-[13px] font-medium truncate ${
+                    isHero ? 'text-[#4B5263] dark:text-[#D1D6E3]' : 'text-[#8A91A3]'
+                  }`}
+                >
+                  {kpi.label}
+                </span>
+              </div>
+
+              <div className="flex items-end justify-between gap-2 my-2 min-w-0">
+                <div className="text-[clamp(20px,1.55vw,26px)] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-tight min-w-0 truncate">
+                  {kpi.valueText}
+                </div>
+                {kpi.sparkline && (
+                  <Sparkline
+                    points={kpi.sparkline}
+                    strokeColor={isHero ? '#5B6CE2' : '#8F94E8'}
+                    className="w-[56px] 2xl:w-[68px] h-[26px]"
+                  />
+                )}
+              </div>
+
+              <div className="space-y-1.5 min-w-0">
+                {kpi.deltaText ? (
+                  <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11.5px] font-semibold tabular-nums whitespace-nowrap max-w-full truncate">
+                    {kpi.deltaText}
+                  </span>
+                ) : (
+                  <div className="h-[22px]" />
+                )}
+                <div
+                  className={`text-[12px] truncate ${
+                    isHero ? 'text-[#5D6475] dark:text-[#B5BDCE]' : 'text-[#8A91A3]'
+                  }`}
+                >
+                  {kpi.subText}
+                </div>
+              </div>
             </div>
-            <Sparkline
-              points={[28, 34, 31, 42, 39, 55, 48]}
-              className="w-[56px] 2xl:w-[68px] h-[26px]"
-            />
-          </div>
-
-          <div className="space-y-1.5 min-w-0">
-            <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11.5px] font-semibold tabular-nums whitespace-nowrap max-w-full truncate">
-              {m.revenueDelta}
-            </span>
-            <div className="text-[12px] text-[#5D6475] dark:text-[#B5BDCE] truncate">
-              {m.ordersCount} замовлень{' '}
-              {period === 'quarter'
-                ? 'цього кварталу'
-                : period === 'month'
-                ? 'цього місяця'
-                : 'цього періоду'}
-            </div>
-          </div>
-        </div>
-
-        {/* Card 2: Чистий прибуток */}
-        <div className="glass-card rounded-[24px] p-5 flex flex-col justify-between min-h-[164px] min-w-0 overflow-hidden">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/10 flex items-center justify-center shrink-0 text-[#12141A] dark:text-white">
-              <CreditCard className="w-4 h-4" strokeWidth={1.5} />
-            </span>
-            <span className="text-[13px] font-medium text-[#8A91A3] truncate">Чистий прибуток</span>
-          </div>
-
-          <div className="text-[clamp(22px,1.85vw,30px)] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-none whitespace-nowrap my-2 min-w-0 truncate">
-            {formatCurrencyUk(m.netProfit)}
-          </div>
-
-          <div className="space-y-1.5 min-w-0">
-            <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11.5px] font-semibold tabular-nums whitespace-nowrap">
-              {m.profitDelta}
-            </span>
-            <div className="text-[12px] text-[#8A91A3] truncate">{m.marginText}</div>
-          </div>
-        </div>
-
-        {/* Card 3: Замовлень */}
-        <div className="glass-card rounded-[24px] p-5 flex flex-col justify-between min-h-[164px] min-w-0 overflow-hidden">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/10 flex items-center justify-center shrink-0 text-[#12141A] dark:text-white">
-              <FileText className="w-4 h-4" strokeWidth={1.5} />
-            </span>
-            <span className="text-[13px] font-medium text-[#8A91A3] truncate">Замовлень</span>
-          </div>
-
-          <div className="flex items-end justify-between gap-2 my-2 min-w-0">
-            <div className="text-[30px] xl:text-[34px] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-none">
-              {m.ordersCount}
-            </div>
-            <Sparkline points={[12, 19, 15, 22, 27, 25, 21]} strokeColor="#8F94E8" />
-          </div>
-
-          <div className="space-y-1.5 min-w-0">
-            <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11.5px] font-semibold tabular-nums whitespace-nowrap">
-              {m.ordersDelta}
-            </span>
-            <div className="text-[12px] text-[#8A91A3] truncate">мин. період: {m.ordersPrevCount}</div>
-          </div>
-        </div>
-
-        {/* Card 4: Середній чек */}
-        <div className="glass-card rounded-[24px] p-5 flex flex-col justify-between min-h-[164px] min-w-0 overflow-hidden">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/10 flex items-center justify-center shrink-0 text-[#12141A] dark:text-white">
-              <Receipt className="w-4 h-4" strokeWidth={1.5} />
-            </span>
-            <span className="text-[13px] font-medium text-[#8A91A3] truncate">Середній чек</span>
-          </div>
-
-          <div className="text-[clamp(22px,1.85vw,30px)] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-none whitespace-nowrap my-2 min-w-0 truncate">
-            {formatCurrencyUk(m.avgCheck)}
-          </div>
-
-          <div className="space-y-1.5 min-w-0">
-            <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11.5px] font-semibold tabular-nums whitespace-nowrap">
-              {m.avgCheckDelta}
-            </span>
-            <div className="text-[12px] text-[#8A91A3] tabular-nums truncate">
-              мин. період: {formatCurrencyUk(m.avgCheckPrev)}
-            </div>
-          </div>
-        </div>
+          );
+        })}
       </div>
 
-      {/* Row 2: 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* Card 5: Отримано оплат */}
-        <div className="glass-card rounded-[24px] p-5 flex flex-col justify-between min-h-[158px] min-w-0 overflow-hidden">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/10 flex items-center justify-center shrink-0 text-[#12141A] dark:text-white">
-              <Check className="w-4 h-4" strokeWidth={1.6} />
-            </span>
-            <span className="text-[13px] font-medium text-[#8A91A3] truncate">Отримано оплат</span>
-          </div>
-
-          <div className="text-[clamp(22px,1.85vw,30px)] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-none whitespace-nowrap my-2 min-w-0 truncate">
-            {formatCurrencyUk(m.paymentsReceived)}
-          </div>
-
-          <div className="space-y-1.5 min-w-0">
-            <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11.5px] font-semibold tabular-nums whitespace-nowrap">
-              {m.paymentsDelta}
-            </span>
-            <div className="text-[12px] text-[#8A91A3] truncate">гроші, що надійшли цього періоду</div>
-          </div>
-        </div>
-
-        {/* Card 6: Дебіторка */}
-        <div className="glass-card rounded-[24px] p-5 flex flex-col justify-between min-h-[158px] min-w-0 overflow-hidden">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/10 flex items-center justify-center shrink-0 text-[#E0642B]">
-              <AlertTriangle className="w-4 h-4" strokeWidth={1.6} />
-            </span>
-            <span className="text-[13px] font-medium text-[#8A91A3] truncate">Дебіторка</span>
-          </div>
-
-          <div className="text-[clamp(22px,1.85vw,30px)] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-none whitespace-nowrap my-2 min-w-0 truncate">
-            {formatCurrencyUk(m.receivables)}
-          </div>
-
-          <div className="text-[12px] text-[#8A91A3] pt-4 truncate">
-            {m.debtOrdersCount} замовлень періоду з боргом
-          </div>
-        </div>
-
-        {/* Card 7: Клієнти */}
-        <div className="glass-card rounded-[24px] p-5 flex flex-col justify-between min-h-[158px] min-w-0 overflow-hidden">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/10 flex items-center justify-center shrink-0 text-[#12141A] dark:text-white">
-              <Users className="w-4 h-4" strokeWidth={1.5} />
-            </span>
-            <span className="text-[13px] font-medium text-[#8A91A3] truncate">Клієнти</span>
-          </div>
-
-          <div className="space-y-2.5 my-2">
-            <div className="flex items-baseline gap-1.5 text-[#12141A] dark:text-white tabular-nums">
-              <span className="text-[30px] font-semibold leading-none">{m.newClients}</span>
-              <span className="text-[12px] text-[#8A91A3] font-medium">нових</span>
-              <span className="text-[24px] text-[#8A91A3] font-light">/</span>
-              <span className="text-[30px] font-semibold leading-none">{m.returningClients}</span>
-              <span className="text-[12px] text-[#8A91A3] font-medium">повт.</span>
-            </div>
-
-            {/* Two-color split bar */}
-            <div className="h-[6px] w-full rounded-full bg-black/5 dark:bg-white/10 overflow-hidden flex">
-              <div
-                style={{
-                  width: `${Math.round(
-                    (m.newClients / Math.max(1, m.newClients + m.returningClients)) * 100
-                  )}%`,
-                }}
-                className="h-full bg-[#8F94E8] rounded-l-full"
-              />
-              <div className="h-full flex-1 bg-[#12141A] dark:bg-white rounded-r-full" />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11.5px] font-semibold tabular-nums">
-              {m.clientsDelta}
-            </span>
-            <div className="text-[12px] text-[#8A91A3]">
-              усього {m.totalActiveClients} клієнтів із замовленнями
-            </div>
-          </div>
-        </div>
-
-        {/* Card 8: Ліди → замовлення */}
-        <div className="glass-card rounded-[24px] p-5 flex flex-col justify-between min-h-[158px] min-w-0 overflow-hidden">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/10 flex items-center justify-center shrink-0 text-[#12141A] dark:text-white">
-              <Target className="w-4 h-4" strokeWidth={1.5} />
-            </span>
-            <span className="text-[13px] font-medium text-[#8A91A3] truncate">Ліди → замовлення</span>
-          </div>
-
-          <div className="text-[32px] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-none my-2">
-            {m.leadConversionPct}%
-          </div>
-
-          <div className="space-y-1 min-w-0">
-            <div className="text-[12.5px] font-semibold text-[#12141A] dark:text-white truncate">
-              {m.leadsToOrdersText}
-            </div>
-            <div className="text-[12px] text-[#8A91A3] truncate">{m.leadsInWorkText}</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Row 3: Виручка по тижнях (8 cols) + Воронка (4 cols) */}
+      {/* Row 3: Class Chart (8 cols) + Class Breakdown Panel (4 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Weekly Revenue */}
-        <div className="lg:col-span-8 glass-card rounded-[24px] p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-baseline gap-2.5">
+        <div className="lg:col-span-8 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
               <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
-                Виручка по тижнях
+                {stats.chartTitle}
               </h3>
-              <span className="text-[13px] text-[#8A91A3]">01.10 – 08.12</span>
+              <span className="text-[13px] text-[#8A91A3] truncate">{stats.periodLabel}</span>
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('finance')}
-              aria-label="Перейти до фінансової аналітики"
-              className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/10 flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white transition-colors cursor-pointer"
+              onClick={() => onNavigate(stats.chartTargetScreen)}
+              aria-label={`Відкрити ${stats.chartTitle}`}
+              className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/10 inline-flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white transition-colors cursor-pointer shrink-0"
             >
               <ArrowUpRight className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="flex flex-wrap items-baseline gap-8 mb-3">
-            <div>
-              <div className="text-[24px] font-bold text-[#12141A] dark:text-white tabular-nums">
-                {formatCurrencyUk(m.revenue)}
+          <div className="flex flex-wrap items-baseline gap-6 sm:gap-8 mb-3">
+            {stats.chartSummary.map((item, idx) => (
+              <div key={item.label}>
+                <div
+                  className={`${
+                    idx === 0 ? 'text-[22px] sm:text-[24px] font-bold' : 'text-[18px] sm:text-[20px] font-semibold'
+                  } text-[#12141A] dark:text-white tabular-nums`}
+                >
+                  {item.valueText}
+                </div>
+                <div className="text-[12px] text-[#8A91A3]">{item.label}</div>
               </div>
-              <div className="text-[12px] text-[#8A91A3]">за період</div>
-            </div>
-            <div>
-              <div className="text-[20px] font-semibold text-[#12141A] dark:text-white tabular-nums">
-                {formatCurrencyUk(m.avgWeeklyRevenue)}
-              </div>
-              <div className="text-[12px] text-[#8A91A3]">у середньому за тиждень</div>
-            </div>
-            <div>
-              <div className="text-[20px] font-semibold text-[#12141A] dark:text-white tabular-nums">
-                {formatCurrencyUk(m.bestWeekAmount)}
-              </div>
-              <div className="text-[12px] text-[#8A91A3]">{m.bestWeekLabel}</div>
-            </div>
+            ))}
           </div>
 
-          <WeeklyBarChart bars={m.weeklyBars} />
+          <WeeklyBarChart
+            bars={stats.chartBars}
+            unit={userProfile.classId === 'warehouse_keeper' ? 'litres' : 'currency'}
+          />
         </div>
 
-        {/* Воронка */}
-        <div className="lg:col-span-4 glass-card rounded-[24px] p-6 flex flex-col justify-between">
+        <div className="lg:col-span-4 glass-card rounded-[24px] p-6 flex flex-col justify-between min-w-0 overflow-hidden">
           <div>
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-baseline gap-2">
-                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">Воронка</h3>
-                <span className="text-[13px] text-[#8A91A3]">відкриті зараз</span>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex flex-wrap items-baseline gap-2 min-w-0">
+                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                  {stats.panelTitle}
+                </h3>
+                <span className="text-[13px] text-[#8A91A3]">{stats.panelSubtitle}</span>
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate('orders')}
-                aria-label="Відкрити замовлення"
-                className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/10 flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white transition-colors cursor-pointer"
+                onClick={() => onNavigate(stats.panelTargetScreen)}
+                aria-label={`Відкрити ${stats.panelTitle}`}
+                className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/10 inline-flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white transition-colors cursor-pointer shrink-0"
               >
                 <ArrowUpRight className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="text-[14px] text-[#12141A] dark:text-white mb-5 tabular-nums">
-              <span className="font-bold">11</span> замовлень на{' '}
-              <span className="font-bold">476 490 грн</span>
+            <div className="text-[13.5px] font-semibold text-[#12141A] dark:text-white mb-5 tabular-nums">
+              {stats.panelSummaryText}
             </div>
 
             <div className="space-y-4">
-              {/* Row 1: Нові */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[13.5px]">
-                  <span className="flex items-center gap-2 font-semibold text-[#12141A] dark:text-white">
-                    <span className="w-2 h-2 rounded-full bg-[#8F94E8]" />
-                    Нові
-                  </span>
-                  <span className="tabular-nums text-[#12141A] dark:text-white font-semibold">
-                    <span className="text-[#8A91A3] font-normal mr-2">1</span>36 743 грн
-                  </span>
+              {stats.breakdown.map((row) => (
+                <div key={row.label} className="space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2 text-[13px]">
+                    <span className="flex items-center gap-2 font-semibold text-[#12141A] dark:text-white min-w-0">
+                      <span
+                        style={{ backgroundColor: row.color }}
+                        className="w-2 h-2 rounded-full shrink-0"
+                      />
+                      <span className="truncate">{row.label}</span>
+                    </span>
+                    <span className="tabular-nums text-[#12141A] dark:text-white font-semibold shrink-0">
+                      {row.amountText}
+                    </span>
+                  </div>
+                  <div className="h-[6px] rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+                    {row.pct > 0 && (
+                      <div
+                        style={{ width: `${row.pct}%`, backgroundColor: row.color }}
+                        className="h-full rounded-full"
+                      />
+                    )}
+                  </div>
+                  {row.subLabel && (
+                    <div className="text-[11.5px] text-[#8A91A3] truncate">{row.subLabel}</div>
+                  )}
                 </div>
-                <div className="h-[6px] rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
-                  <div className="h-full w-[12%] rounded-full bg-[#8F94E8]" />
-                </div>
-                <div className="text-[11.5px] text-[#E0642B] tabular-nums">
-                  дебіторка 36 743 грн
-                </div>
-              </div>
-
-              {/* Row 2: Рахунок / оплата */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[13.5px]">
-                  <span className="flex items-center gap-2 font-semibold text-[#12141A] dark:text-white">
-                    <span className="w-2 h-2 rounded-full bg-[#E0642B]" />
-                    Рахунок / оплата
-                  </span>
-                  <span className="tabular-nums text-[#12141A] dark:text-white font-semibold">
-                    <span className="text-[#8A91A3] font-normal mr-2">0</span>0 грн
-                  </span>
-                </div>
-                <div className="h-[6px] rounded-full bg-black/5 dark:bg-white/10 overflow-hidden" />
-              </div>
-
-              {/* Row 3: У роботі */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[13.5px]">
-                  <span className="flex items-center gap-2 font-semibold text-[#12141A] dark:text-white">
-                    <span className="w-2 h-2 rounded-full bg-[#12141A] dark:bg-white" />
-                    У роботі
-                  </span>
-                  <span className="tabular-nums text-[#12141A] dark:text-white font-semibold">
-                    <span className="text-[#8A91A3] font-normal mr-2">5</span>279 098 грн
-                  </span>
-                </div>
-                <div className="h-[6px] rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
-                  <div className="h-full w-[62%] rounded-full bg-[#12141A] dark:bg-white" />
-                </div>
-                <div className="text-[11.5px] text-[#E0642B] tabular-nums">
-                  дебіторка 134 392 грн
-                </div>
-              </div>
+              ))}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Below the fold: Продано за категоріями + Закінчується на складі */}
+      {/* Row 4: Owner Class Matrix OR Employee Class Rights Card + Contextual Operational List */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-6 glass-card rounded-[24px] p-6">
-          <div className="flex items-center justify-between mb-4">
+        {userProfile.classId === 'owner' ? (
+          <div className="lg:col-span-6 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                  Статистика за класами команди
+                </h3>
+                <span className="text-[12.5px] text-[#8A91A3]">
+                  окремі показники та права кожного класу
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('settings')}
+                className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer shrink-0 hover:bg-white"
+              >
+                <span>Керувати правами</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="divide-y divide-black/5 dark:divide-white/10">
+              {allClassSummaries.map((row) => (
+                <div
+                  key={row.classId}
+                  className="py-2.5 flex items-center justify-between gap-3 text-[13px] min-w-0"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      style={{ backgroundColor: row.badgeColor }}
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#12141A] dark:text-white truncate">
+                        {row.className}
+                      </div>
+                      <div className="text-[11.5px] text-[#8A91A3] truncate">
+                        {row.headlineLabel} · {row.allowedModulesCount} модулів
+                      </div>
+                    </div>
+                  </div>
+                  <div className="font-bold text-[#12141A] dark:text-white tabular-nums shrink-0">
+                    {row.headlineMetric}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="lg:col-span-6 glass-card rounded-[24px] p-6 space-y-4 min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white truncate">
+                  Мій клас та права доступу
+                </h3>
+                <p className="text-[12.5px] text-[#8A91A3] truncate">
+                  {classDefinition.name} · {classDefinition.accessSummary}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#3F9B5B]" />
+                <span>Мій профіль</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12.5px]">
+              <div className="rounded-[16px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-3.5 space-y-2 min-w-0">
+                <div className="flex items-center gap-1.5 font-semibold text-[#2C7B45] dark:text-[#6EE091]">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>Дозволено класу</span>
+                </div>
+                <ul className="space-y-1.5 text-[#2B303C] dark:text-[#D1D6E3]">
+                  {classDefinition.permissions.map((perm) => (
+                    <li key={perm} className="flex items-start gap-1.5">
+                      <Check className="w-3.5 h-3.5 text-[#3F9B5B] shrink-0 mt-0.5" />
+                      <span>{perm}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="rounded-[16px] bg-white/65 dark:bg-white/5 border border-black/5 dark:border-white/10 p-3.5 space-y-2 min-w-0">
+                <div className="flex items-center gap-1.5 font-semibold text-[#8A91A3]">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Обмежений доступ</span>
+                </div>
+                <ul className="space-y-1.5 text-[#5D6475] dark:text-[#9AA2B8]">
+                  {classDefinition.restrictedAreas.map((area) => (
+                    <li key={area} className="flex items-start gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#8A91A3] shrink-0 mt-1.5" />
+                      <span>{area}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Right bottom panel: Low stock / warehouse or class operational tasks & debt */}
+        {userProfile.classId === 'sales_manager' ? (
+          <div className="lg:col-span-6 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                  Відкриті задачі по продажах
+                </h3>
+                <span className="text-[12.5px] text-[#8A91A3]">
+                  комерційні пропозиції та переговори в чатах
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('tasks')}
+                className="px-4 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Усі задачі
+              </button>
+            </div>
+            <div className="divide-y divide-black/5 dark:divide-white/10">
+              {openTasksList.map((t) => (
+                <div
+                  key={t.id}
+                  className="py-3 flex items-center justify-between gap-3 text-[13px] min-w-0"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-[#12141A] dark:text-white truncate">
+                      {t.title}
+                    </div>
+                    <div className="text-[11.5px] text-[#8A91A3] truncate">
+                      {t.clientName} · {t.dueLabel}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                      t.isOverdue
+                        ? 'bg-[#FDE7DC] text-[#9B3910]'
+                        : 'bg-[#DADCF7] text-[#3B408C]'
+                    }`}
+                  >
+                    {t.tag}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : userProfile.classId === 'accountant' ? (
+          <div className="lg:col-span-6 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                  Контроль дебіторської заборгованості
+                </h3>
+                <span className="text-[12.5px] text-[#8A91A3]">
+                  замовлення з несплаченим залишком для звірки
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('finance')}
+                className="px-4 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Відкрити Фінанси
+              </button>
+            </div>
+            <div className="divide-y divide-black/5 dark:divide-white/10">
+              {debtOrders.map((ord) => (
+                <div
+                  key={ord.id}
+                  className="py-3 flex items-center justify-between gap-3 text-[13px] min-w-0"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-[#12141A] dark:text-white truncate">
+                      {ord.number} · {ord.clientName}
+                    </div>
+                    <div className="text-[11.5px] text-[#8A91A3]">Дата: {ord.date}</div>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[12px] font-semibold tabular-nums shrink-0">
+                    {formatCurrencyUk(ord.debtAmount, 2)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="lg:col-span-6 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                  Закінчується на складі
+                </h3>
+                <span className="text-[12.5px] text-[#8A91A3]">
+                  позиції нижче мінімуму на точках та складі
+                </span>
+              </div>
+              {canWarehouse ? (
+                <button
+                  type="button"
+                  onClick={onCreateShipmentFromLowStock}
+                  className="px-4 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Створити відвантаження
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenMyTelegramChat}
+                  className="px-4 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Запросити в Telegram</span>
+                </button>
+              )}
+            </div>
+
+            <div className="divide-y divide-black/5 dark:divide-white/10">
+              {lowStockProducts.map((item) => (
+                <div
+                  key={item.id}
+                  className="h-[48px] flex items-center justify-between gap-3 text-[13.5px]"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-[#12141A] dark:text-white truncate">
+                      {item.name}
+                    </div>
+                    <div className="text-[11.5px] text-[#8A91A3]">{item.zone}</div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                    <span className="text-[#8A91A3] text-[12px]">
+                      Склад: {formatQtyUk(item.stockWarehouse, item.unit)}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[11.5px] font-semibold">
+                      Центр: {formatQtyUk(item.stockCenter, item.unit)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Owner also retains Sold by Category summary */}
+      {userProfile.classId === 'owner' && (
+        <div className="glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
               Продано за категоріями
             </h3>
             <span className="text-[12.5px] text-[#8A91A3]">розливне, пляшкове, снеки</span>
           </div>
 
-          <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {categoriesSold.map((cat, idx) => (
-              <div key={cat.name} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[13.5px]">
-                  <span className="flex items-center gap-2.5 font-medium text-[#12141A] dark:text-white min-w-0">
-                    <span className="w-5 h-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11px] font-semibold leading-none flex items-center justify-center shrink-0">
+              <div key={cat.name} className="space-y-2 min-w-0">
+                <div className="flex items-center justify-between gap-2 text-[13px]">
+                  <span className="flex items-center gap-2 font-medium text-[#12141A] dark:text-white min-w-0">
+                    <span className="w-5 h-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11px] font-semibold leading-none inline-flex items-center justify-center shrink-0">
                       {idx + 1}
                     </span>
                     <span className="truncate">{cat.name}</span>
                   </span>
                   <span className="tabular-nums font-semibold text-[#12141A] dark:text-white shrink-0">
-                    {formatCurrencyUk(cat.amount)}{' '}
-                    <span className="text-[#8A91A3] font-normal ml-1">{cat.pct}%</span>
+                    {cat.pct}%
                   </span>
                 </div>
                 <div className="h-[6px] rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
@@ -495,55 +672,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     className="h-full rounded-full"
                   />
                 </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="lg:col-span-6 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <div>
-              <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
-                Закінчується на складі
-              </h3>
-              <span className="text-[12.5px] text-[#8A91A3]">
-                позиції нижче мінімуму на точках та складі
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onCreateShipmentFromLowStock}
-              className="px-4 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Створити відвантаження
-            </button>
-          </div>
-
-          <div className="divide-y divide-black/5 dark:divide-white/10">
-            {lowStockProducts.map((item) => (
-              <div
-                key={item.id}
-                className="h-[48px] flex items-center justify-between gap-3 text-[13.5px]"
-              >
-                <div className="min-w-0">
-                  <div className="font-medium text-[#12141A] dark:text-white truncate">
-                    {item.name}
-                  </div>
-                  <div className="text-[11.5px] text-[#8A91A3]">{item.zone}</div>
-                </div>
-                <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                  <span className="text-[#8A91A3] text-[12px]">
-                    Склад: {formatQtyUk(item.stockWarehouse, item.unit)}
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[11.5px] font-semibold">
-                    Центр: {formatQtyUk(item.stockCenter, item.unit)}
-                  </span>
+                <div className="text-[12px] text-[#8A91A3] tabular-nums">
+                  {formatCurrencyUk(cat.amount)}
                 </div>
               </div>
             ))}
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

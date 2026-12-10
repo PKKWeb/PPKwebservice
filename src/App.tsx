@@ -8,6 +8,8 @@ import type {
   Client,
   CrmTask,
   DashboardPeriod,
+  EmployeeClassDefinition,
+  EmployeeClassId,
   FinanceOperation,
   Lead,
   NavScreenId,
@@ -16,11 +18,11 @@ import type {
   PosCartItem,
   PosReceipt,
   Product,
+  UserProfile,
   WarehouseReceipt,
   WarehouseShipment,
 } from './types/crm';
 import {
-  SEED_ASSISTANT_CONVS,
   SEED_AUTOMATIONS,
   SEED_CHATS,
   SEED_CLIENTS,
@@ -34,15 +36,25 @@ import {
   SEED_TASKS,
 } from './data/seedData';
 import {
+  EMPLOYEE_CLASSES,
+  SEED_EMPLOYEES,
+  SEED_EMPLOYEE_ASSISTANTS,
+  SEED_EMPLOYEE_TELEGRAM_THREADS,
+} from './data/employeesData';
+import {
   applyShipmentStockTransfer,
+  buildUserProfileFromLogin,
   calculatePosCartTotal,
+  canAccessScreen,
   createOrderFromLeadData,
+  DEFAULT_USER_PROFILE,
+  getEmployeeClassDef,
   getOrderProgressForStage,
-  resolveLoginUser,
 } from './utils/businessLogic';
 import { formatCurrencyUk } from './utils/formatters';
 import { Sidebar } from './components/Sidebar';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { UserProfileModal } from './components/UserProfileModal';
 import { HomeScreen } from './screens/HomeScreen';
 import { OrdersScreen } from './screens/OrdersScreen';
 import { OrderDetailScreen } from './screens/OrderDetailScreen';
@@ -64,6 +76,7 @@ import {
 
 const POS_STORAGE_KEY = 'pinta_pos_receipts_v1';
 const AUTH_SESSION_KEY = 'pinta_auth_session_v1';
+const PROFILE_STORAGE_KEY = 'pinta_user_profile_v1';
 
 interface AuthSessionUser {
   displayName: string;
@@ -71,6 +84,25 @@ interface AuthSessionUser {
 }
 
 export default function App() {
+  const [classesMap, setClassesMap] =
+    useState<Record<EmployeeClassId, EmployeeClassDefinition>>(EMPLOYEE_CLASSES);
+  const [employees, setEmployees] = useState<UserProfile[]>(SEED_EMPLOYEES);
+
+  const [userProfile, setUserProfile] = useState<UserProfile>(() => {
+    try {
+      const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed.fullName === 'string' && typeof parsed.email === 'string') {
+          return { ...DEFAULT_USER_PROFILE, ...parsed };
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return DEFAULT_USER_PROFILE;
+  });
+
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(() => {
     try {
       const saved = sessionStorage.getItem(AUTH_SESSION_KEY);
@@ -85,6 +117,7 @@ export default function App() {
     }
     return null;
   });
+
   const [activeScreen, setActiveScreen] = useState<NavScreenId>('home');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [warehouseInitialTab, setWarehouseInitialTab] = useState<
@@ -95,6 +128,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Domain state
@@ -103,8 +137,11 @@ export default function App() {
   const [clients] = useState<Client[]>(SEED_CLIENTS);
   const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
   const [leads, setLeads] = useState<Lead[]>(SEED_LEADS);
-  const [threads, setThreads] = useState<ChatThread[]>(SEED_CHATS);
-  const [activeThreadId, setActiveThreadId] = useState<string>('ch-5');
+  const [threads, setThreads] = useState<ChatThread[]>(() => [
+    ...SEED_EMPLOYEE_TELEGRAM_THREADS,
+    ...SEED_CHATS,
+  ]);
+  const [activeThreadId, setActiveThreadId] = useState<string>('tg-emp-1');
   const [shipments, setShipments] = useState<WarehouseShipment[]>(SEED_SHIPMENTS);
   const [receipts, setReceipts] = useState<WarehouseReceipt[]>(SEED_RECEIPTS);
   const [posReceipts, setPosReceipts] = useState<PosReceipt[]>(() => {
@@ -121,10 +158,23 @@ export default function App() {
   });
   const [financeOps, setFinanceOps] = useState<FinanceOperation[]>(SEED_FINANCE_OPS);
   const [tasks, setTasks] = useState<CrmTask[]>(SEED_TASKS);
-  const [assistantConvs, setAssistantConvs] =
-    useState<AssistantConversation[]>(SEED_ASSISTANT_CONVS);
+  const [assistantsByEmployee, setAssistantsByEmployee] =
+    useState<Record<string, AssistantConversation[]>>(SEED_EMPLOYEE_ASSISTANTS);
   const [automationRules, setAutomationRules] = useState<AutomationRule[]>(SEED_AUTOMATIONS);
   const [masterAutomationEnabled, setMasterAutomationEnabled] = useState(true);
+
+  const activeClassDef = getEmployeeClassDef(userProfile.classId, classesMap);
+  const allowedScreens = activeClassDef.allowedScreens;
+  const effectiveScreen: NavScreenId = canAccessScreen(
+    userProfile.classId,
+    activeScreen,
+    classesMap
+  )
+    ? activeScreen
+    : 'home';
+
+  const currentEmployeeAssistantConvs =
+    assistantsByEmployee[userProfile.employeeId] ?? assistantsByEmployee['emp-1'] ?? [];
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -150,6 +200,15 @@ export default function App() {
     }
   }, [posReceipts]);
 
+  // Persist user profile
+  useEffect(() => {
+    try {
+      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(userProfile));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [userProfile]);
+
   // Ctrl+K / Cmd+K global search shortcut
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -162,21 +221,14 @@ export default function App() {
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
-  const handleLogin = (payload: {
-    login: string;
-    password: string;
-    rememberSession: boolean;
-    initialScreen: NavScreenId;
-  }) => {
-    const resolved = resolveLoginUser(payload.login);
+  const syncAuthSession = (profile: UserProfile, remember = true) => {
+    const resolved: AuthSessionUser = {
+      displayName: profile.displayName,
+      initial: profile.initial,
+    };
     setAuthUser(resolved);
-    setActiveScreen(payload.initialScreen);
-    setSelectedOrderId(null);
-    if (payload.initialScreen === 'warehouse') {
-      setWarehouseInitialTab('stock');
-    }
     try {
-      if (payload.rememberSession) {
+      if (remember || sessionStorage.getItem(AUTH_SESSION_KEY)) {
         sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(resolved));
       } else {
         sessionStorage.removeItem(AUTH_SESSION_KEY);
@@ -184,13 +236,42 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    showToast(`Вітаємо, ${resolved.displayName}`);
+  };
+
+  const handleLogin = (payload: {
+    login: string;
+    password: string;
+    rememberSession: boolean;
+    initialScreen: NavScreenId;
+    selectedEmployeeId?: string;
+  }) => {
+    const matchedPreset = payload.selectedEmployeeId
+      ? employees.find((e) => e.employeeId === payload.selectedEmployeeId)
+      : undefined;
+    const nextProfile = matchedPreset
+      ? { ...matchedPreset }
+      : buildUserProfileFromLogin(payload.login, userProfile, employees);
+
+    setUserProfile(nextProfile);
+    syncAuthSession(nextProfile, payload.rememberSession);
+
+    const targetScreen = canAccessScreen(nextProfile.classId, payload.initialScreen, classesMap)
+      ? payload.initialScreen
+      : 'home';
+    setActiveScreen(targetScreen);
+    setSelectedOrderId(null);
+    if (targetScreen === 'warehouse') {
+      setWarehouseInitialTab('stock');
+    }
+    const nextCls = getEmployeeClassDef(nextProfile.classId, classesMap);
+    showToast(`Вітаємо, ${nextProfile.displayName} · ${nextCls.shortName}`);
   };
 
   const handleLogout = () => {
     setAuthUser(null);
     setMobileMenuOpen(false);
     setSearchOpen(false);
+    setProfileOpen(false);
     try {
       sessionStorage.removeItem(AUTH_SESSION_KEY);
     } catch {
@@ -198,7 +279,35 @@ export default function App() {
     }
   };
 
+  const handleSwitchEmployee = (employeeId: string) => {
+    const nextEmp = employees.find((e) => e.employeeId === employeeId);
+    if (!nextEmp) return;
+
+    setUserProfile(nextEmp);
+    syncAuthSession(nextEmp, true);
+    setSelectedOrderId(null);
+
+    if (!canAccessScreen(nextEmp.classId, activeScreen, classesMap)) {
+      setActiveScreen('home');
+    }
+    const cls = getEmployeeClassDef(nextEmp.classId, classesMap);
+    showToast(`Активний клас: ${nextEmp.displayName} (${cls.shortName})`);
+  };
+
+  const handleSaveProfile = (updated: UserProfile) => {
+    setUserProfile(updated);
+    setEmployees((prev) =>
+      prev.map((e) => (e.employeeId === updated.employeeId ? updated : e))
+    );
+    syncAuthSession(updated, Boolean(sessionStorage.getItem(AUTH_SESSION_KEY)));
+    showToast('Профіль користувача збережено');
+  };
+
   const handleSelectScreen = (screen: NavScreenId) => {
+    if (!canAccessScreen(userProfile.classId, screen, classesMap)) {
+      showToast(`Розділ недоступний для класу «${activeClassDef.shortName}»`);
+      return;
+    }
     setActiveScreen(screen);
     setSelectedOrderId(null);
     if (screen === 'warehouse') {
@@ -206,7 +315,44 @@ export default function App() {
     }
   };
 
+  const handleOpenMyTelegramChat = () => {
+    const targetId = userProfile.telegramThreadId || 'tg-emp-1';
+    setActiveThreadId(targetId);
+    setThreads((prev) =>
+      prev.map((t) => (t.id === targetId ? { ...t, unreadCount: 0 } : t))
+    );
+    handleSelectScreen('chats');
+  };
+
+  const handleOpenEmployeeChat = (threadId: string) => {
+    setActiveThreadId(threadId);
+    setThreads((prev) =>
+      prev.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t))
+    );
+    handleSelectScreen('chats');
+  };
+
+  const handleToggleClassScreen = (classId: EmployeeClassId, screen: NavScreenId) => {
+    if (classId === 'owner' || screen === 'home') return;
+    setClassesMap((prev) => {
+      const target = prev[classId];
+      const exists = target.allowedScreens.includes(screen);
+      const nextScreens = exists
+        ? target.allowedScreens.filter((s) => s !== screen)
+        : [...target.allowedScreens, screen];
+      return {
+        ...prev,
+        [classId]: {
+          ...target,
+          allowedScreens: nextScreens,
+        },
+      };
+    });
+    showToast('Права доступу класу оновлено');
+  };
+
   const handleOpenOrder = (orderId: string) => {
+    if (!canAccessScreen(userProfile.classId, 'orders', classesMap)) return;
     setActiveScreen('orders');
     setSelectedOrderId(orderId);
   };
@@ -232,7 +378,7 @@ export default function App() {
                 ...o.comments,
                 {
                   id: `cm-${Date.now()}`,
-                  author: 'Даніїл (менеджер)',
+                  author: `${userProfile.displayName} (${activeClassDef.shortName})`,
                   text,
                   timestamp: 'Щойно',
                 },
@@ -270,6 +416,7 @@ export default function App() {
   };
 
   const handleCreateOrderFromChatLead = (thread: ChatThread) => {
+    if (!canAccessScreen(userProfile.classId, 'orders', classesMap)) return;
     const linkedLead = leads.find((l) => l.id === thread.linkedLeadId) ?? {
       id: `ld-${Date.now()}`,
       channel: thread.channel === 'Email' || thread.channel === 'Site' ? 'Сайт (форма)' : thread.channel,
@@ -381,6 +528,10 @@ export default function App() {
   };
 
   const handleCreateShipment = (outlet: WarehouseShipment['outlet']) => {
+    if (!canAccessScreen(userProfile.classId, 'warehouse', classesMap)) {
+      handleOpenMyTelegramChat();
+      return;
+    }
     const short = outlet.includes('Таїрова')
       ? 'Таїрова'
       : outlet.includes('Привоз')
@@ -457,7 +608,6 @@ export default function App() {
       },
       ...prev,
     ]);
-    // Decrease outlet stock
     setProducts((prev) =>
       prev.map((p) => {
         const sold = items.find((i) => i.productId === p.id);
@@ -481,7 +631,7 @@ export default function App() {
   };
 
   const leadsBadge = leads.filter((l) => l.stage === 'new').length;
-  const chatsBadge = threads.reduce((s, t) => s + t.unreadCount, 0) + 46;
+  const chatsBadge = threads.reduce((s, t) => s + t.unreadCount, 0) + 44;
 
   const activeOrder = selectedOrderId
     ? orders.find((o) => o.id === selectedOrderId) ?? orders[0]
@@ -492,6 +642,8 @@ export default function App() {
       <LoginScreen
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((v) => !v)}
+        employees={employees}
+        classesMap={classesMap}
         onLogin={handleLogin}
       />
     );
@@ -500,7 +652,8 @@ export default function App() {
   return (
     <div className="pinta-canvas min-h-screen flex gap-3.5 p-2.5 md:p-[10px]">
       <Sidebar
-        activeScreen={activeScreen}
+        activeScreen={effectiveScreen}
+        allowedScreens={allowedScreens}
         onSelectScreen={handleSelectScreen}
         leadsBadge={leadsBadge}
         chatsBadge={chatsBadge}
@@ -511,26 +664,36 @@ export default function App() {
         onOpenSearch={() => setSearchOpen(true)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
-        userName={authUser.displayName}
-        userInitial={authUser.initial}
+        userName={userProfile.displayName}
+        userInitial={userProfile.initial}
+        userClassLabel={activeClassDef.shortName}
+        onOpenProfile={() => setProfileOpen(true)}
         onLogout={handleLogout}
       />
 
       <main className="flex-1 min-w-0 px-1.5 md:px-3 pt-1.5">
-        {activeScreen === 'home' && (
+        {effectiveScreen === 'home' && (
           <HomeScreen
             period={dashboardPeriod}
             onChangePeriod={setDashboardPeriod}
+            userProfile={userProfile}
+            classDefinition={activeClassDef}
+            allClasses={classesMap}
             orders={orders}
             products={products}
+            tasks={tasks}
+            posReceipts={posReceipts}
+            shipments={shipments}
+            leads={leads}
             onNavigate={handleSelectScreen}
+            onOpenMyTelegramChat={handleOpenMyTelegramChat}
+            onOpenProfile={() => setProfileOpen(true)}
             onCreateShipmentFromLowStock={() => handleCreateShipment('Точка «Центр»')}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
-            userName={authUser.displayName}
           />
         )}
 
-        {activeScreen === 'orders' && !activeOrder && (
+        {effectiveScreen === 'orders' && !activeOrder && (
           <OrdersScreen
             orders={orders}
             clients={clients}
@@ -544,7 +707,7 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'orders' && activeOrder && (
+        {effectiveScreen === 'orders' && activeOrder && (
           <OrderDetailScreen
             order={activeOrder}
             client={clients.find((c) => c.id === activeOrder.clientId)}
@@ -556,7 +719,7 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'leads' && (
+        {effectiveScreen === 'leads' && (
           <LeadsScreen
             leads={leads}
             onAddLead={(lead) => {
@@ -568,11 +731,14 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'chats' && (
+        {effectiveScreen === 'chats' && (
           <ChatsScreen
             threads={threads}
             clients={clients}
             leads={leads}
+            currentUser={userProfile}
+            classDefinition={activeClassDef}
+            employees={employees}
             activeThreadId={activeThreadId}
             onSelectThread={(id) => {
               setActiveThreadId(id);
@@ -593,11 +759,12 @@ export default function App() {
               )
             }
             onCreateOrderFromChatLead={handleCreateOrderFromChatLead}
+            onNavigate={handleSelectScreen}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
 
-        {activeScreen === 'clients' && (
+        {effectiveScreen === 'clients' && (
           <ClientsScreen
             clients={clients}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -635,14 +802,14 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'products' && (
+        {effectiveScreen === 'products' && (
           <ProductsScreen
             products={products}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
 
-        {activeScreen === 'warehouse' && (
+        {effectiveScreen === 'warehouse' && (
           <WarehouseScreen
             key={warehouseInitialTab}
             products={products}
@@ -658,7 +825,7 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'pos' && (
+        {effectiveScreen === 'pos' && (
           <PosScreen
             products={products}
             receipts={posReceipts}
@@ -668,7 +835,7 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'finance' && (
+        {effectiveScreen === 'finance' && (
           <FinanceScreen
             operations={financeOps}
             onExport1C={handleExport1C}
@@ -676,7 +843,7 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'tasks' && (
+        {effectiveScreen === 'tasks' && (
           <TasksScreen
             tasks={tasks}
             onToggleTask={(id) =>
@@ -692,13 +859,18 @@ export default function App() {
           />
         )}
 
-        {activeScreen === 'assistant' && (
+        {effectiveScreen === 'assistant' && (
           <AssistantScreen
-            conversations={assistantConvs}
+            key={userProfile.employeeId}
+            currentUser={userProfile}
+            classDefinition={activeClassDef}
+            conversations={currentEmployeeAssistantConvs}
             products={products}
             onSendPrompt={(convId, prompt, reply: AssistantMessage) => {
-              setAssistantConvs((prev) =>
-                prev.map((c) =>
+              const empId = userProfile.employeeId;
+              setAssistantsByEmployee((prev) => ({
+                ...prev,
+                [empId]: (prev[empId] ?? []).map((c) =>
                   c.id === convId
                     ? {
                         ...c,
@@ -711,28 +883,32 @@ export default function App() {
                         ],
                       }
                     : c
-                )
-              );
+                ),
+              }));
             }}
             onNewConversation={() => {
-              const id = `as-${Date.now()}`;
-              setAssistantConvs((prev) => [
-                {
-                  id,
-                  title: 'Новий розрахунок КП',
-                  preview: 'Запитайте про ціни, залишки або текст для клієнта…',
-                  time: 'щойно',
-                  status: 'open',
-                  messages: [],
-                },
+              const empId = userProfile.employeeId;
+              const id = `as-${empId}-${Date.now()}`;
+              setAssistantsByEmployee((prev) => ({
                 ...prev,
-              ]);
+                [empId]: [
+                  {
+                    id,
+                    title: `Новий запит · ${activeClassDef.shortName}`,
+                    preview: 'Персональний асистент готовий до розрахунку…',
+                    time: 'щойно',
+                    status: 'open',
+                    messages: [],
+                  },
+                  ...(prev[empId] ?? []),
+                ],
+              }));
             }}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
 
-        {activeScreen === 'settings' && (
+        {effectiveScreen === 'settings' && (
           <SettingsScreen
             rules={automationRules}
             masterEnabled={masterAutomationEnabled}
@@ -747,14 +923,21 @@ export default function App() {
               showToast('Автоматизацію додано');
             }}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            userRoleSummary={`${userProfile.fullName} · ${activeClassDef.name}`}
+            employees={employees}
+            activeEmployeeId={userProfile.employeeId}
+            classesMap={classesMap}
+            onToggleClassScreen={handleToggleClassScreen}
+            onSwitchEmployee={handleSwitchEmployee}
+            onOpenEmployeeChat={handleOpenEmployeeChat}
           />
         )}
 
-        {activeScreen === 'errors' && (
+        {effectiveScreen === 'errors' && (
           <ErrorsScreen onOpenMobileMenu={() => setMobileMenuOpen(true)} />
         )}
 
-        {activeScreen === 'trash' && (
+        {effectiveScreen === 'trash' && (
           <TrashScreen onOpenMobileMenu={() => setMobileMenuOpen(true)} />
         )}
       </main>
@@ -763,6 +946,7 @@ export default function App() {
       <GlobalSearchModal
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
+        allowedScreens={allowedScreens}
         orders={orders}
         clients={clients}
         products={products}
@@ -771,14 +955,37 @@ export default function App() {
         onNavigate={handleSelectScreen}
       />
 
+      {/* User Profile Pop-up Modal */}
+      <UserProfileModal
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        profile={userProfile}
+        classDefinition={activeClassDef}
+        employees={employees}
+        canOpenSettings={canAccessScreen(userProfile.classId, 'settings', classesMap)}
+        onSwitchEmployee={handleSwitchEmployee}
+        onSaveProfile={handleSaveProfile}
+        onToggleTelegramAlerts={() =>
+          setUserProfile((prev) => ({ ...prev, telegramAlerts: !prev.telegramAlerts }))
+        }
+        onOpenMyTelegramChat={handleOpenMyTelegramChat}
+        onOpenAssistant={() => handleSelectScreen('assistant')}
+        onOpenSettings={() => handleSelectScreen('settings')}
+        onLogout={handleLogout}
+        activeOrdersCount={
+          orders.filter((o) => o.stage !== 'delivered' && o.stage !== 'cancelled').length
+        }
+        openTasksCount={tasks.filter((t) => !t.completed).length}
+      />
+
       {/* Fixed bottom-right Floating Pill Button 'Асистент' */}
-      {activeScreen !== 'assistant' && (
+      {effectiveScreen !== 'assistant' && canAccessScreen(userProfile.classId, 'assistant', classesMap) && (
         <button
           type="button"
           onClick={() => handleSelectScreen('assistant')}
           aria-label="Відкрити Асистент"
           className={`${
-            activeScreen === 'pos' ? 'hidden md:inline-flex' : 'inline-flex'
+            effectiveScreen === 'pos' ? 'hidden md:inline-flex' : 'inline-flex'
           } fixed right-5 bottom-5 z-30 h-11 px-4 rounded-full items-center justify-center gap-2 bg-gradient-to-r from-[#8F94E8]/85 to-[#B6B8F4]/90 backdrop-blur-md border border-white/80 text-[#12141A] text-[13.5px] font-semibold shadow-lg hover:scale-[1.02] transition-transform cursor-pointer whitespace-nowrap`}
         >
           <Sparkles className="w-4 h-4 shrink-0" strokeWidth={1.8} />

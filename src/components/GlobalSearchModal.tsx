@@ -6,6 +6,7 @@ import { formatCurrencyUk } from '../utils/formatters';
 interface GlobalSearchModalProps {
   open: boolean;
   onClose: () => void;
+  allowedScreens: NavScreenId[];
   orders: Order[];
   clients: Client[];
   products: Product[];
@@ -17,6 +18,7 @@ interface GlobalSearchModalProps {
 export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   open,
   onClose,
+  allowedScreens,
   orders,
   clients,
   products,
@@ -27,6 +29,12 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const canOrders = allowedScreens.includes('orders');
+  const canClients = allowedScreens.includes('clients');
+  const canWarehouse = allowedScreens.includes('warehouse');
+  const canProducts = allowedScreens.includes('products');
+  const canLeads = allowedScreens.includes('leads');
+
   useEffect(() => {
     if (open) {
       setQuery('');
@@ -36,47 +44,56 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const matchedOrders = orders
-      .filter(
-        (o) =>
-          !q ||
-          o.number.toLowerCase().includes(q) ||
-          o.clientName.toLowerCase().includes(q) ||
-          (o.ttn ?? '').includes(q)
-      )
-      .slice(0, 4);
+    const matchedOrders = canOrders
+      ? orders
+          .filter(
+            (o) =>
+              !q ||
+              o.number.toLowerCase().includes(q) ||
+              o.clientName.toLowerCase().includes(q) ||
+              (o.ttn ?? '').includes(q)
+          )
+          .slice(0, 4)
+      : [];
 
-    const matchedClients = clients
-      .filter(
-        (c) =>
-          !q ||
-          c.name.toLowerCase().includes(q) ||
-          c.phone.toLowerCase().includes(q) ||
-          c.contactName.toLowerCase().includes(q)
-      )
-      .slice(0, 3);
+    const matchedClients = canClients
+      ? clients
+          .filter(
+            (c) =>
+              !q ||
+              c.name.toLowerCase().includes(q) ||
+              c.phone.toLowerCase().includes(q) ||
+              c.contactName.toLowerCase().includes(q)
+          )
+          .slice(0, 3)
+      : [];
 
-    const matchedProducts = products
-      .filter(
-        (p) =>
-          !q ||
-          p.name.toLowerCase().includes(q) ||
-          p.code1C.toLowerCase().includes(q) ||
-          p.barcode.includes(q)
-      )
-      .slice(0, 3);
+    const matchedProducts =
+      canWarehouse || canProducts
+        ? products
+            .filter(
+              (p) =>
+                !q ||
+                p.name.toLowerCase().includes(q) ||
+                p.code1C.toLowerCase().includes(q) ||
+                p.barcode.includes(q)
+            )
+            .slice(0, 3)
+        : [];
 
-    const matchedLeads = leads
-      .filter(
-        (l) =>
-          !q ||
-          l.clientName.toLowerCase().includes(q) ||
-          l.need.toLowerCase().includes(q)
-      )
-      .slice(0, 3);
+    const matchedLeads = canLeads
+      ? leads
+          .filter(
+            (l) =>
+              !q ||
+              l.clientName.toLowerCase().includes(q) ||
+              l.need.toLowerCase().includes(q)
+          )
+          .slice(0, 3)
+      : [];
 
     return { matchedOrders, matchedClients, matchedProducts, matchedLeads };
-  }, [query, orders, clients, products, leads]);
+  }, [query, orders, clients, products, leads, canOrders, canClients, canWarehouse, canProducts, canLeads]);
 
   if (!open) return null;
 
@@ -99,7 +116,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Пошук замовлень, клієнтів, товарів, ТТН…"
+            placeholder="Пошук по доступних розділах…"
             className="w-full bg-transparent text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
           />
           <button
@@ -179,7 +196,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   key={p.id}
                   type="button"
                   onClick={() => {
-                    onNavigate('warehouse');
+                    onNavigate(canWarehouse ? 'warehouse' : 'products');
                     onClose();
                   }}
                   className="w-full flex items-center justify-between px-3 py-2 rounded-[12px] hover:bg-white/75 dark:hover:bg-white/10 text-left transition-colors cursor-pointer"

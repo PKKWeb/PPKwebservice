@@ -7,11 +7,20 @@ import {
   Minimize2,
   Trash2,
 } from 'lucide-react';
-import type { AssistantConversation, AssistantMessage, Product } from '../types/crm';
+import type {
+  AssistantConversation,
+  AssistantMessage,
+  EmployeeClassDefinition,
+  EmployeeClassId,
+  Product,
+  UserProfile,
+} from '../types/crm';
 import { formatQtyUk } from '../utils/formatters';
 import { MobileHeaderButton } from '../components/Sidebar';
 
 interface AssistantScreenProps {
+  currentUser: UserProfile;
+  classDefinition: EmployeeClassDefinition;
   conversations: AssistantConversation[];
   products: Product[];
   onSendPrompt: (convId: string, prompt: string, reply: AssistantMessage) => void;
@@ -19,28 +28,70 @@ interface AssistantScreenProps {
   onOpenMobileMenu: () => void;
 }
 
+const CLASS_QUICK_PROMPTS: Record<EmployeeClassId, string[]> = {
+  owner: [
+    'Зведення по класах',
+    'КП клієнту',
+    'Чого бракує на складі',
+    'Дебіторка і прибуток',
+  ],
+  sales_manager: [
+    'КП клієнту',
+    'Що відповісти',
+    'Боржники B2B',
+    'Конверсія лідів',
+  ],
+  warehouse_keeper: [
+    'Чого бракує на складі',
+    'План комплектації кег',
+    'Залишки холодної зони',
+    'Рекомендація замовлення',
+  ],
+  cashier: [
+    'Підсумок зміни POS',
+    'Що закінчується на точці',
+    'Офлайн-чеки в черзі',
+    'КП клієнту',
+  ],
+  accountant: [
+    'Реєстр боржників',
+    'Податок ФОП 6%',
+    'Готовність до 1С',
+    'Маржинальність',
+  ],
+};
+
 export const AssistantScreen: React.FC<AssistantScreenProps> = ({
+  currentUser,
+  classDefinition,
   conversations,
   products,
   onSendPrompt,
   onNewConversation,
   onOpenMobileMenu,
 }) => {
-  const [activeId, setActiveId] = useState(conversations[0]?.id ?? 'as-1');
+  const [activeId, setActiveId] = useState(conversations[0]?.id ?? '');
   const [convTab, setConvTab] = useState<'open' | 'closed' | 'memory'>('open');
   const [mode, setMode] = useState<'fast' | 'normal' | 'smart'>('smart');
   const [input, setInput] = useState('');
 
   const activeConv = conversations.find((c) => c.id === activeId) ?? conversations[0];
+  const quickPrompts = CLASS_QUICK_PROMPTS[currentUser.classId] ?? CLASS_QUICK_PROMPTS.owner;
 
   const buildSmartReply = (text: string): AssistantMessage => {
     const lower = text.toLowerCase();
-    if (lower.includes('склад') || lower.includes('бракує')) {
+    if (
+      lower.includes('склад') ||
+      lower.includes('бракує') ||
+      lower.includes('комплект') ||
+      lower.includes('зони') ||
+      lower.includes('закінчується')
+    ) {
       const low = products.filter((p) => p.stockCenter <= p.minStock || p.stockWarehouse <= 10);
       return {
         id: `am-${Date.now()}`,
         role: 'assistant',
-        text: `Знайшов ${low.length} позиції з низьким залишком на складі та точках:`,
+        text: `Ось позиції з мінімальним залишком для класу «${classDefinition.shortName}»:`,
         table: {
           headers: ['Товар', 'Склад', 'Центр', 'Мінімум'],
           rows: low.slice(0, 4).map((p) => [
@@ -50,14 +101,53 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
             formatQtyUk(p.minStock, p.unit),
           ]),
         },
-        note: 'Рекомендую сформувати заявку на відвантаження з холодної зони A та стелажу D.',
+        note: 'Рекомендую сформувати заявку з холодної зони A або надіслати запит у Telegram команді.',
+      };
+    }
+
+    if (
+      lower.includes('податок') ||
+      lower.includes('1с') ||
+      lower.includes('дебітор') ||
+      lower.includes('борж')
+    ) {
+      return {
+        id: `am-${Date.now()}`,
+        role: 'assistant',
+        text: `Фінансовий розрахунок для ${currentUser.displayName} (${classDefinition.shortName}):`,
+        table: {
+          headers: ['Стаття', 'База', 'Сума', 'Примітка'],
+          rows: [
+            ['Податок ФОП 6%', '1 810 635 грн', '108 638 грн', 'За поточний квартал'],
+            ['Дебіторка активна', '4 контрагенти', '205 708 грн', 'Найбільший: Готель «Карпати»'],
+            ['Експорт чеків POS в 1С', 'CSV UTF-8', '96,2% готово', 'Перевірити офлайн-чергу'],
+          ],
+        },
+        note: 'Можете одразу вивантажити реєстр у розділі Фінанси.',
+      };
+    }
+
+    if (lower.includes('зміни') || lower.includes('офлайн') || lower.includes('pos')) {
+      return {
+        id: `am-${Date.now()}`,
+        role: 'assistant',
+        text: `Оперативне зведення по касі (${currentUser.primaryOutlet}):`,
+        table: {
+          headers: ['Показник', 'Значення', 'Статус'],
+          rows: [
+            ['Картка / Готівка', '58% / 42%', 'Ок'],
+            ['Офлайн-чеків у базі', '2 чеки (856 грн)', 'Готово до 1С'],
+            ['Залишок Крафтовий IPA', '12 л', 'Передано в Telegram'],
+          ],
+        },
+        note: 'Усі офлайн-чеки збережені локально та не загубляться при перезавантаженні.',
       };
     }
 
     return {
       id: `am-${Date.now()}`,
       role: 'assistant',
-      text: 'Підготував комерційний розрахунок на основі актуального прайсу Пінта CRM:',
+      text: `Персональна підказка для ${currentUser.fullName} (${classDefinition.shortName}):`,
       table: {
         headers: ['Позиція', 'Обсяг', 'Ціна', 'Сума'],
         rows: [
@@ -80,12 +170,27 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
 
   return (
     <div className="h-[calc(100vh-30px)] flex flex-col gap-4 pb-2">
-      <div className="flex items-center gap-3">
-        <MobileHeaderButton onOpen={onOpenMobileMenu} />
-        <h1 className="text-[30px] md:text-[42px] font-bold tracking-[-0.02em] leading-none">
-          <span className="text-[#12141A] dark:text-white">Асистент, </span>
-          <span className="text-[#8A91A3]">розрахунки, КП, питання по CRM</span>
-        </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <MobileHeaderButton onOpen={onOpenMobileMenu} />
+          <div className="min-w-0">
+            <h1 className="text-[28px] md:text-[40px] font-bold tracking-[-0.02em] leading-[1.1] truncate">
+              <span className="text-[#12141A] dark:text-white">Асистент, </span>
+              <span className="text-[#8A91A3]">{currentUser.displayName}</span>
+            </h1>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-card text-[12px] font-semibold text-[#12141A] dark:text-white">
+            <span
+              style={{ backgroundColor: classDefinition.badgeColor }}
+              className="w-2 h-2 rounded-full shrink-0"
+            />
+            <span>{classDefinition.shortName}</span>
+            <span className="text-[#8A91A3] font-normal">· {currentUser.telegram}</span>
+          </span>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -179,6 +284,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => handleSubmit(quickPrompts[0])}
                     className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 text-[12px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <Minimize2 className="w-3.5 h-3.5 shrink-0" />
@@ -186,6 +292,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={onNewConversation}
                     className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 text-[12px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -196,72 +303,78 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
 
               {/* Messages */}
               <div className="flex-1 overflow-y-auto py-4 space-y-4 thin-scroll">
-                {activeConv.messages.map((msg) =>
-                  msg.role === 'user' ? (
-                    <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[78%] rounded-[18px] bg-[#12141A] text-white px-4 py-3 text-[13.5px]">
-                        {msg.text}
-                      </div>
-                    </div>
-                  ) : (
-                    <div key={msg.id} className="flex justify-start">
-                      <div className="max-w-[85%] rounded-[20px] bg-white/95 dark:bg-white/10 border border-white p-5 space-y-3 shadow-xs text-[13.5px]">
-                        <div className="font-semibold text-[#12141A] dark:text-white">
+                {activeConv.messages.length === 0 ? (
+                  <div className="rounded-[20px] bg-white/80 dark:bg-white/10 border border-white p-5 text-[13.5px] text-[#5D6475] dark:text-[#B5BDCE]">
+                    Персональний асистент для <strong>{currentUser.fullName}</strong> ({classDefinition.name}). Оберіть швидкий запит нижче або напишіть своє питання.
+                  </div>
+                ) : (
+                  activeConv.messages.map((msg) =>
+                    msg.role === 'user' ? (
+                      <div key={msg.id} className="flex justify-end">
+                        <div className="max-w-[78%] rounded-[18px] bg-[#12141A] text-white px-4 py-3 text-[13.5px]">
                           {msg.text}
                         </div>
+                      </div>
+                    ) : (
+                      <div key={msg.id} className="flex justify-start">
+                        <div className="max-w-[85%] rounded-[20px] bg-white/95 dark:bg-white/10 border border-white p-5 space-y-3 shadow-xs text-[13.5px]">
+                          <div className="font-semibold text-[#12141A] dark:text-white">
+                            {msg.text}
+                          </div>
 
-                        {msg.table && (
-                          <div className="overflow-x-auto">
-                            <table className="w-full text-left border-collapse text-[13px]">
-                              <thead>
-                                <tr className="text-[#8A91A3] border-b border-black/6">
-                                  {msg.table.headers.map((h) => (
-                                    <th key={h} className="py-2 pr-4 font-medium">
-                                      {h}
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-black/5">
-                                {msg.table.rows.map((row, idx) => (
-                                  <tr key={idx}>
-                                    {row.map((cell, cIdx) => (
-                                      <td
-                                        key={cIdx}
-                                        className={`py-2 pr-4 tabular-nums ${
-                                          cIdx === row.length - 1 ? 'font-bold' : ''
-                                        }`}
-                                      >
-                                        {cell}
-                                      </td>
+                          {msg.table && (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left border-collapse text-[13px]">
+                                <thead>
+                                  <tr className="text-[#8A91A3] border-b border-black/6">
+                                    {msg.table.headers.map((h) => (
+                                      <th key={h} className="py-2 pr-4 font-medium">
+                                        {h}
+                                      </th>
                                     ))}
                                   </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-
-                        {msg.note && <p className="text-[#5D6475] text-[13px]">{msg.note}</p>}
-
-                        {msg.clientQuote && (
-                          <div className="space-y-1">
-                            <div className="text-[12px] font-semibold text-[#12141A] dark:text-white">
-                              Текст для клієнта:
+                                </thead>
+                                <tbody className="divide-y divide-black/5">
+                                  {msg.table.rows.map((row, idx) => (
+                                    <tr key={idx}>
+                                      {row.map((cell, cIdx) => (
+                                        <td
+                                          key={cIdx}
+                                          className={`py-2 pr-4 tabular-nums ${
+                                            cIdx === row.length - 1 ? 'font-bold' : ''
+                                          }`}
+                                        >
+                                          {cell}
+                                        </td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
                             </div>
-                            <p className="italic text-[#4B5263] dark:text-[#D1D6E3]">
-                              {msg.clientQuote}
-                            </p>
-                          </div>
-                        )}
+                          )}
 
-                        {msg.footerAction && (
-                          <div className="text-[12.5px] font-medium text-[#3B408C]">
-                            {msg.footerAction}
-                          </div>
-                        )}
+                          {msg.note && <p className="text-[#5D6475] text-[13px]">{msg.note}</p>}
+
+                          {msg.clientQuote && (
+                            <div className="space-y-1">
+                              <div className="text-[12px] font-semibold text-[#12141A] dark:text-white">
+                                Текст для клієнта:
+                              </div>
+                              <p className="italic text-[#4B5263] dark:text-[#D1D6E3]">
+                                {msg.clientQuote}
+                              </p>
+                            </div>
+                          )}
+
+                          {msg.footerAction && (
+                            <div className="text-[12.5px] font-medium text-[#3B408C]">
+                              {msg.footerAction}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    )
                   )
                 )}
               </div>
@@ -269,13 +382,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
               {/* Quick Prompt Chips + Input */}
               <div className="pt-2 space-y-2.5">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {[
-                    'Розрахувати',
-                    'КП клієнту',
-                    'Що відповісти',
-                    'Чого бракує на складі',
-                    'Коротко про це',
-                  ].map((chip) => (
+                  {quickPrompts.map((chip) => (
                     <button
                       key={chip}
                       type="button"
@@ -300,7 +407,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                       type="text"
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder="Напишіть асистенту… (Enter — надіслати)"
+                      placeholder={`Запитайте персонального асистента (${classDefinition.shortName})…`}
                       className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
                     />
                   </div>

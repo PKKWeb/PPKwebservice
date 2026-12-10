@@ -11,12 +11,22 @@ import {
   Globe,
   Instagram,
   ShieldCheck,
+  Users,
   Plus,
   Send,
   Pencil,
   X,
+  Check,
+  Lock,
 } from 'lucide-react';
-import type { AutomationRule } from '../types/crm';
+import type {
+  AutomationRule,
+  EmployeeClassDefinition,
+  EmployeeClassId,
+  NavScreenId,
+  UserProfile,
+} from '../types/crm';
+import { EMPLOYEE_CLASS_ORDER } from '../data/employeesData';
 import { MobileHeaderButton } from '../components/Sidebar';
 
 interface SettingsScreenProps {
@@ -26,16 +36,24 @@ interface SettingsScreenProps {
   onToggleRule: (ruleId: string) => void;
   onAddRule: (rule: AutomationRule) => void;
   onOpenMobileMenu: () => void;
+  userRoleSummary?: string;
+  employees: UserProfile[];
+  activeEmployeeId: string;
+  classesMap: Record<EmployeeClassId, EmployeeClassDefinition>;
+  onToggleClassScreen: (classId: EmployeeClassId, screen: NavScreenId) => void;
+  onSwitchEmployee: (employeeId: string) => void;
+  onOpenEmployeeChat: (threadId: string) => void;
 }
 
 const SETTINGS_MENU = [
+  { id: 'classes', label: 'Класи і права', icon: Users },
+  { id: 'automations', label: 'Автоматизації', icon: Sparkles },
   { id: 'general', label: 'Загальні', icon: SettingsIcon },
   { id: 'stages', label: 'Етапи замовлень', icon: GitBranch },
   { id: 'directories', label: 'Довідники', icon: BookOpen },
   { id: 'fields', label: 'Додаткові поля', icon: PenTool },
   { id: 'tags', label: 'Теги', icon: Tag },
   { id: 'templates', label: 'Шаблони повідомлень', icon: MessageSquare },
-  { id: 'automations', label: 'Автоматизації', icon: Sparkles },
   { id: 'company', label: 'Наша компанія', icon: Building2 },
   { id: 'widget', label: 'Віджет', icon: Globe },
   { id: 'social', label: 'Instagram / Facebook', icon: Instagram },
@@ -53,6 +71,23 @@ const AUTO_CATEGORIES = [
   { label: 'Службові / фон', count: 2 },
 ];
 
+const ALL_SCREEN_OPTIONS: { id: NavScreenId; label: string }[] = [
+  { id: 'home', label: 'Головна' },
+  { id: 'orders', label: 'Замовлення' },
+  { id: 'leads', label: 'Ліди' },
+  { id: 'chats', label: 'Чати (TG)' },
+  { id: 'clients', label: 'Клієнти' },
+  { id: 'products', label: 'Товари' },
+  { id: 'warehouse', label: 'Склад' },
+  { id: 'pos', label: 'Каса' },
+  { id: 'finance', label: 'Фінанси' },
+  { id: 'tasks', label: 'Задачі' },
+  { id: 'assistant', label: 'Асистент' },
+  { id: 'errors', label: 'Помилки' },
+  { id: 'trash', label: 'Кошик' },
+  { id: 'settings', label: 'Налаштування' },
+];
+
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   rules,
   masterEnabled,
@@ -60,8 +95,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onToggleRule,
   onAddRule,
   onOpenMobileMenu,
+  userRoleSummary = 'Даніїл · Власник',
+  employees,
+  activeEmployeeId,
+  classesMap,
+  onToggleClassScreen,
+  onSwitchEmployee,
+  onOpenEmployeeChat,
 }) => {
-  const [activeSection, setActiveSection] = useState('automations');
+  const [activeSection, setActiveSection] = useState('classes');
   const [activeAutoCat, setActiveAutoCat] = useState('Повідомлення клієнтам');
   const [showAddRuleModal, setShowAddRuleModal] = useState(false);
 
@@ -120,7 +162,146 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Right Content */}
         <div className="flex-1 min-w-0 space-y-4 w-full">
-          {activeSection === 'automations' ? (
+          {activeSection === 'classes' ? (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[22px] font-bold text-[#12141A] dark:text-white">
+                    Класи співробітників та права доступу
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3]">
+                    Кожен клас має окрему матрицю доступу, власний Telegram-профіль, асистента та індивідуальну статистику на Головній.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3.5">
+                {EMPLOYEE_CLASS_ORDER.map((classId) => {
+                  const def = classesMap[classId];
+                  const classEmployees = employees.filter((e) => e.classId === classId);
+                  const isOwnerClass = classId === 'owner';
+
+                  return (
+                    <div
+                      key={classId}
+                      className="glass-card rounded-[24px] p-5 space-y-4 min-w-0 overflow-hidden"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              style={{ backgroundColor: def.badgeColor }}
+                              className="w-3 h-3 rounded-full shrink-0"
+                            />
+                            <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                              {def.name}
+                            </h3>
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11px] font-semibold">
+                              {def.allowedScreens.length} з 14 модулів
+                            </span>
+                          </div>
+                          <p className="text-[12.5px] text-[#5D6475] dark:text-[#B5BDCE]">
+                            {def.description}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Assigned Employees with Telegram Profile & Switch */}
+                      <div className="space-y-2">
+                        <div className="text-[11.5px] font-semibold text-[#8A91A3]">
+                          Співробітники класу ({classEmployees.length})
+                        </div>
+                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
+                          {classEmployees.map((emp) => {
+                            const isCurrent = emp.employeeId === activeEmployeeId;
+                            return (
+                              <div
+                                key={emp.employeeId}
+                                className="rounded-[16px] bg-white/85 dark:bg-white/10 border border-white dark:border-white/15 p-3 flex flex-wrap items-center justify-between gap-2.5 min-w-0"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span className="w-9 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-bold inline-flex items-center justify-center shrink-0">
+                                    {emp.initial}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="text-[13px] font-bold text-[#12141A] dark:text-white truncate">
+                                      {emp.fullName}
+                                    </div>
+                                    <div className="text-[11.5px] text-[#5D6475] dark:text-[#B5BDCE] truncate">
+                                      {emp.telegram} · {emp.email}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenEmployeeChat(emp.telegramThreadId)}
+                                    className="h-8 px-2.5 rounded-full bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-white"
+                                  >
+                                    <Send className="w-3 h-3 text-[#3B408C]" />
+                                    <span>Telegram</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => onSwitchEmployee(emp.employeeId)}
+                                    disabled={isCurrent}
+                                    className={`h-8 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                                      isCurrent
+                                        ? 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] cursor-default'
+                                        : 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] cursor-pointer hover:opacity-90'
+                                    }`}
+                                  >
+                                    {isCurrent ? 'Активний' : 'Увійти як клас'}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Screen Access Toggles */}
+                      <div className="space-y-2 pt-1 border-t border-black/5 dark:border-white/10">
+                        <div className="flex items-center justify-between text-[11.5px] text-[#8A91A3]">
+                          <span>Доступні модулі меню (натисніть щоб змінити)</span>
+                          {isOwnerClass && (
+                            <span className="inline-flex items-center gap-1">
+                              <Lock className="w-3 h-3" />
+                              Системний повний доступ
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {ALL_SCREEN_OPTIONS.map((sc) => {
+                            const allowed = def.allowedScreens.includes(sc.id);
+                            const locked = isOwnerClass || sc.id === 'home';
+                            return (
+                              <button
+                                key={sc.id}
+                                type="button"
+                                disabled={locked}
+                                onClick={() => onToggleClassScreen(classId, sc.id)}
+                                className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                                  allowed
+                                    ? 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] border border-[#3F9B5B]/25'
+                                    : 'bg-black/5 dark:bg-white/5 text-[#8A91A3] border border-transparent'
+                                } ${locked ? 'opacity-80 cursor-default' : 'cursor-pointer hover:opacity-80'}`}
+                              >
+                                {allowed && <Check className="w-3 h-3 shrink-0" />}
+                                <span>{sc.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : activeSection === 'automations' ? (
             <>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -290,7 +471,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </div>
                 <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
                   <div className="text-[12px] text-[#8A91A3]">Роль поточного користувача</div>
-                  <div className="font-semibold">Даніїл · Власник</div>
+                  <div className="font-semibold">{userRoleSummary}</div>
                 </div>
                 <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
                   <div className="text-[12px] text-[#8A91A3]">Роздрібні точки (Каса POS)</div>
