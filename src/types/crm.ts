@@ -1,0 +1,289 @@
+export type NavScreenId =
+  | 'home'
+  | 'orders'
+  | 'leads'
+  | 'chats'
+  | 'clients'
+  | 'products'
+  | 'warehouse'
+  | 'pos'
+  | 'finance'
+  | 'tasks'
+  | 'assistant'
+  | 'errors'
+  | 'trash'
+  | 'settings';
+
+export type DashboardPeriod = 'today' | 'week' | 'month' | 'quarter' | 'year';
+
+export type OrderStage =
+  | 'new'
+  | 'invoice'
+  | 'awaiting_payment'
+  | 'picking'
+  | 'shipped_outlet'
+  | 'shipped_np'
+  | 'shipped_courier'
+  | 'ready_warehouse'
+  | 'ready_pickup'
+  | 'delivered'
+  | 'defect'
+  | 'cancelled';
+
+export type PaymentStatus = 'unpaid' | 'paid' | 'debt';
+
+export type ProductUnit = 'л' | 'кг' | 'шт';
+
+export type ProductCategory =
+  | 'Пиво розливне'
+  | 'Пиво пляшкове'
+  | 'Чипси'
+  | 'М’ясні снеки'
+  | 'Риба'
+  | 'Горіхи та сухарики';
+
+export interface Product {
+  id: string;
+  name: string;
+  category: ProductCategory;
+  unit: ProductUnit;
+  packDescription: string;
+  packSize: number;
+  price: number;
+  costPrice: number;
+  code1C: string;
+  barcode: string;
+  zone: string;
+  minStock: number;
+  stockWarehouse: number;
+  stockCenter: number;
+  stockPrivoz: number;
+  stockTairova: number;
+  daysWithoutMove?: number;
+}
+
+export interface OrderLine {
+  productId: string;
+  productName: string;
+  qty: number;
+  unit: ProductUnit;
+  price: number;
+}
+
+export interface OrderComment {
+  id: string;
+  author: string;
+  isClientRequest?: boolean;
+  text: string;
+  timestamp: string;
+}
+
+export interface Order {
+  id: string;
+  number: string;
+  date: string;
+  readinessDate: string;
+  clientId: string;
+  clientName: string;
+  stage: OrderStage;
+  progress: number;
+  amount: number;
+  debtAmount: number;
+  paymentStatus: PaymentStatus;
+  ttn?: string;
+  source: 'Telegram' | 'Instagram' | 'Viber' | 'WhatsApp' | 'Сайт (форма)';
+  deliveryMethod: 'Кур’єр' | 'Нова Пошта' | 'Самовивіз';
+  city: string;
+  address: string;
+  recipient: string;
+  phone: string;
+  tags: string[];
+  highlighted?: boolean;
+  lines: OrderLine[];
+  comments: OrderComment[];
+  warehouseSteps: {
+    checkCount: number;
+    pickCount: number;
+    packingDone: boolean;
+  };
+}
+
+export type LeadStage = 'new' | 'in_progress' | 'quote_sent' | 'thinking' | 'postponed' | 'won' | 'lost';
+
+export interface Lead {
+  id: string;
+  channel: 'WhatsApp' | 'Сайт (форма)' | 'Instagram' | 'Telegram' | 'Viber';
+  date: string;
+  clientName: string;
+  phone: string;
+  need: string;
+  stage: LeadStage;
+  tasksCount: number;
+  overdueTasksCount?: number;
+  callbackDate?: string;
+  estimatedAmount: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  sender: 'client' | 'manager';
+  text: string;
+  time: string;
+  dateGroup: string;
+  read: boolean;
+}
+
+export interface ChatThread {
+  id: string;
+  clientName: string;
+  initials: string;
+  avatarColor: string;
+  channel: 'Telegram' | 'Instagram' | 'WhatsApp' | 'Viber' | 'Email' | 'Site';
+  phone: string;
+  lastMessage: string;
+  lastTime: string;
+  unreadCount: number;
+  linkedClientId?: string;
+  linkedLeadId?: string;
+  autoReplyToChat: boolean;
+  messages: ChatMessage[];
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  type: 'Бар' | 'Паб' | 'Ресторація' | 'Магазин' | 'Готель' | 'Дистриб’ютор';
+  edrpou: string;
+  contactName: string;
+  phone: string;
+  email: string;
+  telegram: string;
+  city: string;
+  address: string;
+  outletsCount: number;
+  ordersCount: number;
+  totalRevenue: number;
+  totalProfit: number;
+  avgCheck: number;
+  debt: number;
+  firstOrderDate: string;
+  lastOrderDate: string;
+  comment: string;
+}
+
+export type ShipmentStage = 'new' | 'picking' | 'shipped' | 'accepted';
+
+export interface PickingItem {
+  id: string;
+  productId: string;
+  productName: string;
+  location: string;
+  packingInstruction: string;
+  qty: number;
+  unit: ProductUnit;
+  checked: boolean;
+  lowStockWarning?: string;
+}
+
+export interface WarehouseShipment {
+  id: string;
+  number: string;
+  outlet: 'Точка «Таїрова»' | 'Точка «Центр»' | 'Точка «Привоз»';
+  outletShort: string;
+  stage: ShipmentStage;
+  summary: string;
+  totalMetric: string;
+  items: PickingItem[];
+}
+
+export interface WarehouseReceipt {
+  id: string;
+  number: string;
+  date: string;
+  supplier: string;
+  itemsSummary: string;
+  amount: number;
+  status: 'Проведено' | 'Очікується';
+}
+
+export interface PosCartItem {
+  productId: string;
+  name: string;
+  unit: ProductUnit;
+  price: number;
+  qty: number;
+}
+
+export interface PosReceipt {
+  id: string;
+  number: number;
+  outlet: string;
+  date: string;
+  time: string;
+  items: PosCartItem[];
+  total: number;
+  paymentMethod: 'Готівка' | 'Картка';
+  exportedTo1C: boolean;
+  offlineSaved: boolean;
+}
+
+export interface FinanceOperation {
+  id: string;
+  date: string;
+  document: string;
+  counterparty: string;
+  type: 'Дохід' | 'Витрата';
+  method: 'Готівка' | 'Картка' | 'Рахунок';
+  amount: number;
+  exported1C: boolean;
+}
+
+export type TaskPriority = 'high' | 'medium' | 'low';
+
+export interface CrmTask {
+  id: string;
+  title: string;
+  quote?: string;
+  clientName: string;
+  tag: string;
+  dueLabel: string;
+  isOverdue: boolean;
+  isToday: boolean;
+  isManual: boolean;
+  priority: TaskPriority;
+  completed: boolean;
+  groupClient?: string;
+}
+
+export interface AssistantMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  table?: {
+    headers: string[];
+    rows: string[][];
+  };
+  note?: string;
+  clientQuote?: string;
+  footerAction?: string;
+}
+
+export interface AssistantConversation {
+  id: string;
+  title: string;
+  preview: string;
+  time: string;
+  status: 'open' | 'closed';
+  messages: AssistantMessage[];
+}
+
+export interface AutomationRule {
+  id: string;
+  category: string;
+  title: string;
+  preparesText: boolean;
+  whenText: string;
+  actionText: string;
+  templateName: string;
+  enabled: boolean;
+}

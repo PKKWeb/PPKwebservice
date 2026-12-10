@@ -1,0 +1,6 @@
+{
+  "name": "Пінта CRM",
+  "description": "Єдина бізнес-система для пивної компанії: CRM, замовлення, склад, каса (POS) та фінанси.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,480 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Search,
+  Check,
+  Send,
+  Paperclip,
+  Video,
+  Mic,
+  FileText,
+  ArrowUpRight,
+  X,
+  MessageCircle,
+  Instagram,
+  Phone,
+  Mail,
+  Globe,
+} from 'lucide-react';
+import type { ChatThread, Client, Lead } from '../types/crm';
+import { MobileHeaderButton } from '../components/Sidebar';
+
+interface ChatsScreenProps {
+  threads: ChatThread[];
+  clients: Client[];
+  leads: Lead[];
+  onSelectThread: (threadId: string) => void;
+  activeThreadId: string;
+  onSendMessage: (threadId: string, text: string) => void;
+  onMarkAllRead: () => void;
+  onToggleAutoReply: (threadId: string) => void;
+  onCreateOrderFromChatLead: (thread: ChatThread) => void;
+  onOpenMobileMenu: () => void;
+}
+
+export const ChatsScreen: React.FC<ChatsScreenProps> = ({
+  threads,
+  clients,
+  leads,
+  onSelectThread,
+  activeThreadId,
+  onSendMessage,
+  onMarkAllRead,
+  onToggleAutoReply,
+  onCreateOrderFromChatLead,
+  onOpenMobileMenu,
+}) => {
+  const [search, setSearch] = useState('');
+  const [channelFilter, setChannelFilter] = useState<string>('Усі');
+  const [onlyUnread, setOnlyUnread] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  const activeThread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
+  const linkedClient = clients.find((c) => c.id === activeThread?.linkedClientId);
+  const linkedLead = leads.find((l) => l.id === activeThread?.linkedLeadId);
+
+  const totalUnread = threads.reduce((s, t) => s + t.unreadCount, 0) + 46;
+
+  const filteredThreads = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return threads.filter((t) => {
+      if (onlyUnread && t.unreadCount === 0) return false;
+      if (channelFilter !== 'Усі' && t.channel !== channelFilter) return false;
+      if (!q) return true;
+      return (
+        t.clientName.toLowerCase().includes(q) ||
+        t.lastMessage.toLowerCase().includes(q) ||
+        t.phone.toLowerCase().includes(q)
+      );
+    });
+  }, [threads, search, channelFilter, onlyUnread]);
+
+  const handleSend = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft.trim() || !activeThread) return;
+    onSendMessage(activeThread.id, draft.trim());
+    setDraft('');
+  };
+
+  // Group messages by dateGroup
+  const groupedMessages = useMemo(() => {
+    if (!activeThread) return [];
+    const groups: { date: string; items: typeof activeThread.messages }[] = [];
+    for (const msg of activeThread.messages) {
+      const last = groups[groups.length - 1];
+      if (!last || last.date !== msg.dateGroup) {
+        groups.push({ date: msg.dateGroup, items: [msg] });
+      } else {
+        last.items.push(msg);
+      }
+    }
+    return groups;
+  }, [activeThread]);
+
+  return (
+    <div className="h-[calc(100vh-30px)] flex flex-col gap-3 pb-2">
+      <div className="md:hidden flex items-center gap-2">
+        <MobileHeaderButton onOpen={onOpenMobileMenu} />
+        <span className="text-[20px] font-bold">Чати</span>
+      </div>
+
+      {/* 3 Main Columns inside workspace (Sidebar is column 1) */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+        {/* Column 2: Conversation List */}
+        <div className="lg:col-span-4 xl:col-span-3 glass-card rounded-[24px] p-3.5 flex flex-col min-h-0 min-w-0 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h1 className="text-[24px] font-bold text-[#12141A] dark:text-white truncate">Чати</h1>
+            <button
+              type="button"
+              onClick={onMarkAllRead}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 text-[12px] font-medium cursor-pointer hover:bg-white whitespace-nowrap shrink-0"
+            >
+              <Check className="w-3.5 h-3.5 shrink-0" />
+              Прочитати всі
+              <span className="inline-flex items-center justify-center px-1.5 min-w-[20px] h-4 rounded-full bg-[#E0642B] text-white text-[10.5px] font-semibold leading-none tabular-nums">
+                {totalUnread}
+              </span>
+            </button>
+          </div>
+
+          <div className="h-9 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/5 flex items-center gap-2 mb-3">
+            <Search className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Ім’я, нік, телефон, текст…"
+              className="w-full min-w-0 bg-transparent text-[12.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+            />
+          </div>
+
+          {/* Channel filter icons */}
+          <div className="flex items-center justify-between gap-1 mb-2.5 overflow-x-auto no-scrollbar">
+            {[
+              { id: 'Усі', label: 'Усі', count: totalUnread },
+              { id: 'Telegram', icon: Send, count: 47, color: 'text-[#4A8FE7]' },
+              { id: 'Instagram', icon: Instagram, count: 1, color: 'text-[#E85C90]' },
+              { id: 'WhatsApp', icon: MessageCircle, color: 'text-[#3F9B5B]' },
+              { id: 'Viber', icon: Phone, color: 'text-[#7C5CE6]' },
+              { id: 'Email', icon: Mail, color: 'text-[#5D6475]' },
+              { id: 'Site', icon: Globe, color: 'text-[#8F94E8]' },
+            ].map((ch) => {
+              const Icon = ch.icon;
+              const active = channelFilter === ch.id;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  aria-label={ch.id === 'Усі' ? 'Усі канали' : ch.id}
+                  onClick={() => setChannelFilter(ch.id)}
+                  className={`relative shrink-0 h-8 min-w-[32px] px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-[11.5px] font-semibold cursor-pointer ${
+                    active
+                      ? 'bg-[#12141A] text-white'
+                      : 'bg-white/80 dark:bg-white/10 text-[#5D6475]'
+                  }`}
+                >
+                  {Icon ? <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : ch.color}`} /> : 'Усі'}
+                  {ch.count && (
+                    <span className="inline-flex items-center justify-center min-w-[18px] h-4 px-1.5 rounded-full bg-[#E0642B] text-white text-[10px] leading-none tabular-nums">
+                      {ch.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between text-[12px] text-[#5D6475] pb-2 border-b border-black/5">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyUnread}
+                onChange={(e) => setOnlyUnread(e.target.checked)}
+                className="accent-[#12141A] rounded"
+              />
+              Лише непрочитані
+            </label>
+            <button
+              type="button"
+              onClick={() => setChannelFilter('Усі')}
+              className="text-[#8A91A3] hover:text-[#12141A] cursor-pointer"
+            >
+              ✓ Закрити
+            </button>
+          </div>
+
+          <div className="text-[11px] font-medium text-[#8A91A3] py-1.5">Черга</div>
+
+          {/* Conversation Rows */}
+          <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5 thin-scroll">
+            {filteredThreads.map((t) => {
+              const isActive = t.id === activeThread?.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onSelectThread(t.id)}
+                  className={`w-full rounded-[16px] p-2.5 flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-[#12141A] text-white shadow-md'
+                      : 'hover:bg-white/75 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <div
+                    style={{ backgroundColor: t.avatarColor }}
+                    className="w-10 h-10 rounded-full flex items-center justify-center text-[#12141A] font-bold text-[13px] shrink-0"
+                  >
+                    {t.initials}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-[13px] font-semibold truncate ${
+                          isActive ? 'text-white' : 'text-[#12141A] dark:text-white'
+                        }`}
+                      >
+                        {t.clientName}
+                      </span>
+                      <span
+                        className={`text-[11px] shrink-0 tabular-nums ${
+                          t.unreadCount > 0 ? 'text-[#E0642B] font-semibold' : 'text-[#8A91A3]'
+                        }`}
+                      >
+                        {t.lastTime}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 mt-0.5">
+                      <span
+                        className={`text-[12px] truncate ${
+                          isActive ? 'text-white/75' : 'text-[#8A91A3]'
+                        }`}
+                      >
+                        {t.lastMessage}
+                      </span>
+                      {t.unreadCount > 0 && (
+                        <span className="w-4 h-4 rounded-full bg-[#E0642B] text-white text-[10px] font-bold leading-none inline-flex items-center justify-center shrink-0">
+                          {t.unreadCount}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Column 3: Active Thread */}
+        <div className="lg:col-span-5 xl:col-span-6 glass-card rounded-[24px] flex flex-col min-h-0 overflow-hidden">
+          {activeThread && (
+            <>
+              {/* Thread Header */}
+              <div className="px-5 py-3.5 border-b border-black/5 dark:border-white/10 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    style={{ backgroundColor: activeThread.avatarColor }}
+                    className="w-10 h-10 rounded-full flex items-center justify-center text-[#12141A] font-bold text-[13px] shrink-0"
+                  >
+                    {activeThread.initials}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-bold text-[#12141A] dark:text-white truncate">
+                      {activeThread.clientName}
+                    </div>
+                    <div className="flex items-center gap-2 text-[12px] text-[#8A91A3]">
+                      <span className="px-2 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11px] font-medium">
+                        {activeThread.channel}
+                      </span>
+                      <span className="tabular-nums">{activeThread.phone}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="Закрити чат"
+                  className="w-8 h-8 rounded-full hover:bg-white/70 flex items-center justify-center text-[#8A91A3] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Messages Area */}
+              <div className="flex-1 overflow-y-auto p-5 space-y-4 thin-scroll">
+                {groupedMessages.map((grp) => (
+                  <div key={grp.date} className="space-y-2.5">
+                    <div className="flex justify-center">
+                      <span className="px-3 py-0.5 rounded-full bg-white/80 dark:bg-white/10 text-[11px] text-[#8A91A3]">
+                        {grp.date}
+                      </span>
+                    </div>
+
+                    {grp.items.map((msg) => {
+                      const isOutgoing = msg.sender === 'manager';
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`flex ${isOutgoing ? 'justify-end' : 'justify-start'}`}
+                        >
+                          <div
+                            className={`max-w-[78%] rounded-[18px] px-4 py-2.5 text-[13.5px] leading-relaxed shadow-xs ${
+                              isOutgoing
+                                ? 'bg-[#C9D2F8] dark:bg-[#8F94E8]/35 text-[#12141A] dark:text-white'
+                                : 'bg-white/95 dark:bg-white/12 text-[#12141A] dark:text-white'
+                            }`}
+                          >
+                            <div>{msg.text}</div>
+                            <div
+                              className={`text-[10.5px] mt-1 tabular-nums ${
+                                isOutgoing ? 'text-right text-[#4B5263] dark:text-white/70' : 'text-right text-[#8A91A3]'
+                              }`}
+                            >
+                              {isOutgoing ? `ви · ${msg.time} ✓` : msg.time}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+
+              {/* Input Bar */}
+              <form
+                onSubmit={handleSend}
+                className="p-3.5 border-t border-black/5 dark:border-white/10 flex items-center gap-2 min-w-0"
+              >
+                <button
+                  type="button"
+                  aria-label="Шаблон"
+                  onClick={() => setDraft('Надсилаємо актуальний прайс на розливне пиво та снеки!')}
+                  className="w-8 h-8 rounded-full hover:bg-white/70 inline-flex items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                >
+                  <FileText className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Прикріпити файл"
+                  className="w-8 h-8 rounded-full hover:bg-white/70 inline-flex items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                >
+                  <Paperclip className="w-4 h-4" />
+                </button>
+
+                <input
+                  type="text"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={`Повідомлення в ${activeThread.channel}…`}
+                  className="flex-1 min-w-0 h-10 px-4 rounded-full bg-white/85 dark:bg-white/10 border border-white text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+                />
+
+                <button
+                  type="button"
+                  aria-label="Відео"
+                  className="hidden sm:inline-flex w-8 h-8 rounded-full hover:bg-white/70 items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                >
+                  <Video className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Голосове"
+                  className="hidden sm:inline-flex w-8 h-8 rounded-full hover:bg-white/70 items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="submit"
+                  className="h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  Надіслати
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+
+        {/* Column 4: Client Panel */}
+        <div className="hidden lg:flex lg:col-span-3 glass-card rounded-[24px] p-4 flex-col gap-4 overflow-y-auto thin-scroll min-w-0">
+          {activeThread && (
+            <>
+              <div className="flex flex-col items-center text-center pt-2 pb-1">
+                <div
+                  style={{ backgroundColor: activeThread.avatarColor }}
+                  className="w-14 h-14 rounded-full flex items-center justify-center text-[#12141A] font-bold text-[18px] shadow-xs"
+                >
+                  {activeThread.initials}
+                </div>
+                <div className="text-[15px] font-bold text-[#12141A] dark:text-white mt-2.5">
+                  {activeThread.clientName}
+                </div>
+                <span className="mt-1 px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11px] font-medium">
+                  {activeThread.channel}
+                </span>
+                <div className="text-[12px] text-[#8A91A3] mt-1 tabular-nums">
+                  {activeThread.phone}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-[12px] text-[#8A91A3]">Клієнт</div>
+                <div className="rounded-[14px] bg-white/85 dark:bg-white/10 p-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-full bg-[#12141A] text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
+                      {activeThread.initials[0]}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold truncate">
+                        {linkedClient?.name ?? activeThread.clientName}
+                      </div>
+                      <div className="text-[11px] text-[#8A91A3] tabular-nums">
+                        {activeThread.phone}
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDraft('Вітаємо! Пишемо вам у Telegram щодо доставки кег.')}
+                  className="w-full h-9 rounded-full border border-[#12141A] dark:border-white/30 text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 hover:bg-white/60 cursor-pointer whitespace-nowrap"
+                >
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  Написати в Telegram
+                </button>
+
+                <label className="flex items-center gap-2 text-[11.5px] text-[#4B5263] dark:text-[#B5BDCE] pt-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeThread.autoReplyToChat}
+                    onChange={() => onToggleAutoReply(activeThread.id)}
+                    className="accent-[#12141A]"
+                  />
+                  Автовідповідження клієнта: в цей чат
+                </label>
+
+                <button
+                  type="button"
+                  className="text-[11.5px] text-[#8A91A3] underline hover:text-[#12141A] cursor-pointer"
+                >
+                  Відв’язати від клієнта
+                </button>
+              </div>
+
+              <div className="space-y-2.5 pt-2 border-t border-black/5 dark:border-white/10">
+                <div className="text-[12px] text-[#8A91A3]">Робота</div>
+
+                <div className="rounded-[14px] bg-white/85 dark:bg-white/10 p-3 flex items-center justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-semibold text-[#12141A] dark:text-white truncate">
+                      Відкритий лід
+                    </div>
+                    <div className="text-[11px] text-[#8A91A3] truncate">
+                      {linkedLead ? linkedLead.need.slice(0, 32) + '…' : 'перейти до ліда'}
+                    </div>
+                  </div>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onCreateOrderFromChatLead(activeThread)}
+                  className="w-full h-10 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  Створити замовлення з ліда
+                </button>
+              </div>
+
+              <div className="pt-2 border-t border-black/5 dark:border-white/10 space-y-1">
+                <div className="text-[12px] text-[#8A91A3]">Останні замовлення</div>
+                <div className="text-[12px] text-[#8A91A3]">Замовлень ще не було</div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

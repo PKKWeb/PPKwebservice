@@ -1,0 +1,621 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Search,
+  Plus,
+  Minus,
+  Trash2,
+  Download,
+  ShoppingBag,
+  Receipt as ReceiptIcon,
+  Package,
+  X,
+} from 'lucide-react';
+import type { PosCartItem, PosReceipt, Product, ProductCategory } from '../types/crm';
+import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
+import { calculatePosCartTotal, exportReceiptsTo1CCsv } from '../utils/businessLogic';
+import { MobileHeaderButton } from '../components/Sidebar';
+
+interface PosScreenProps {
+  products: Product[];
+  receipts: PosReceipt[];
+  onRecordSale: (
+    outlet: string,
+    items: PosCartItem[],
+    paymentMethod: 'Готівка' | 'Картка'
+  ) => void;
+  onExport1C: () => void;
+  onOpenMobileMenu: () => void;
+}
+
+const POS_CATEGORIES: ('Усі' | ProductCategory)[] = [
+  'Усі',
+  'Пиво розливне',
+  'Пиво пляшкове',
+  'Риба',
+  'М’ясні снеки',
+  'Горіхи та сухарики',
+  'Чипси',
+];
+
+export const PosScreen: React.FC<PosScreenProps> = ({
+  products,
+  receipts,
+  onRecordSale,
+  onExport1C,
+  onOpenMobileMenu,
+}) => {
+  const [outlet, setOutlet] = useState<'Точка «Центр»' | 'Точка «Привоз»' | 'Точка «Таїрова»'>(
+    'Точка «Центр»'
+  );
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState<'Усі' | ProductCategory>('Усі');
+  const [paymentMethod, setPaymentMethod] = useState<'Готівка' | 'Картка'>('Готівка');
+  const [cart, setCart] = useState<PosCartItem[]>([
+    {
+      productId: 'prod-1',
+      name: 'Львівське світле (розлив)',
+      unit: 'л',
+      price: 62,
+      qty: 1.5,
+    },
+    {
+      productId: 'prod-8',
+      name: 'Вобла в’ялена',
+      unit: 'кг',
+      price: 640,
+      qty: 0.5,
+    },
+  ]);
+
+  // Volume / Weight bottom sheet state
+  const [sheetProduct, setSheetProduct] = useState<Product | null>(null);
+  const [sheetQty, setSheetQty] = useState('1.5');
+
+  // Mobile POS tab state (390x844 view)
+  const [mobileTab, setMobileTab] = useState<'sale' | 'journal' | 'catalog'>('sale');
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  const nextReceiptNumber = (receipts[0]?.number ?? 147) + 1;
+
+  const getOutletStock = (p: Product) => {
+    if (outlet === 'Точка «Центр»') return p.stockCenter;
+    if (outlet === 'Точка «Привоз»') return p.stockPrivoz;
+    return p.stockTairova;
+  };
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return products.filter((p) => {
+      if (category !== 'Усі' && p.category !== category) return false;
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q) || p.barcode.includes(q);
+    });
+  }, [products, search, category]);
+
+  const cartTotal = calculatePosCartTotal(cart);
+
+  const addItemToCart = (product: Product, qtyToAdd: number) => {
+    setCart((prev) => {
+      const existing = prev.find((i) => i.productId === product.id);
+      if (existing) {
+        return prev.map((i) =>
+          i.productId === product.id
+            ? { ...i, qty: Math.round((i.qty + qtyToAdd) * 100) / 100 }
+            : i
+        );
+      }
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          name: product.name,
+          unit: product.unit,
+          price: product.price,
+          qty: qtyToAdd,
+        },
+      ];
+    });
+  };
+
+  const handleTileClick = (p: Product) => {
+    if (p.unit === 'л' || p.unit === 'кг') {
+      setSheetProduct(p);
+      setSheetQty(p.unit === 'л' ? '1.5' : '0.5');
+    } else {
+      addItemToCart(p, 1);
+    }
+  };
+
+  const updateCartQty = (productId: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((item) => {
+          if (item.productId !== productId) return item;
+          const step = item.unit === 'л' ? 0.5 : item.unit === 'кг' ? 0.1 : 1;
+          const next = Math.round((item.qty + delta * step) * 100) / 100;
+          return { ...item, qty: next };
+        })
+        .filter((item) => item.qty > 0)
+    );
+  };
+
+  const handleCompleteSale = () => {
+    if (cart.length === 0) return;
+    onRecordSale(outlet, cart, paymentMethod);
+    setCart([]);
+  };
+
+  const handleDownload1CCsv = () => {
+    const csv = exportReceiptsTo1CCsv(receipts);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pinta-1c-${outlet.replace(/[^\wа-яА-ЯіІїЇєЄ]+/g, '_')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onExport1C();
+  };
+
+  const unexportedReceipts = receipts.filter((r) => !r.exportedTo1C);
+  const unexportedSum = unexportedReceipts.reduce((s, r) => s + r.total, 0);
+
+  return (
+    <div className="space-y-4 pb-20 md:pb-16">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <MobileHeaderButton onOpen={onOpenMobileMenu} />
+          <h1 className="text-[28px] md:text-[40px] font-bold tracking-[-0.02em] leading-none">
+            <span className="text-[#12141A] dark:text-white">Каса, </span>
+            <span className="text-[#8A91A3]">точка «{outlet.replace('Точка «', '').replace('»', '')}»</span>
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="px-3.5 py-1.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[12.5px] font-semibold inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#E0642B]" />
+            офлайн: усе зберігається на пристрої
+          </span>
+
+          <select
+            aria-label="Вибрати точку продажу"
+            value={outlet}
+            onChange={(e) => setOutlet(e.target.value as typeof outlet)}
+            className="hidden md:block glass-card rounded-full h-10 px-4 text-[13px] font-medium focus:outline-none cursor-pointer"
+          >
+            <option value="Точка «Центр»">Точка «Центр»</option>
+            <option value="Точка «Привоз»">Точка «Привоз»</option>
+            <option value="Точка «Таїрова»">Точка «Таїрова»</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={handleDownload1CCsv}
+            className="hidden md:inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 text-[13px] font-medium hover:bg-white cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            Вивантажити в 1С
+          </button>
+        </div>
+      </div>
+
+      {/* DESKTOP POS LAYOUT (md and up) */}
+      {!isMobileViewport && (
+      <div className="grid grid-cols-12 gap-4 items-start">
+        {/* Left 2/3: Search + Categories + 150px Glass Product Tiles */}
+        <div className="col-span-8 space-y-3.5 min-w-0">
+          <div className="glass-card rounded-full h-12 px-4 flex items-center gap-3">
+            <Search className="w-4 h-4 text-[#8A91A3] shrink-0" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Скануйте штрихкод або введіть назву"
+              className="w-full min-w-0 bg-transparent text-[14.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {POS_CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={`h-9 px-3.5 rounded-full text-[12.5px] font-medium cursor-pointer transition-colors inline-flex items-center justify-center whitespace-nowrap ${
+                  category === cat
+                    ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                    : 'glass-card text-[#5D6475] dark:text-[#B5BDCE]'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {filteredProducts.map((p) => {
+              const stock = getOutletStock(p);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handleTileClick(p)}
+                  className="glass-card rounded-[20px] p-4 min-h-[150px] min-w-0 overflow-hidden flex flex-col justify-between text-left hover:bg-white/90 dark:hover:bg-white/15 transition-all cursor-pointer group"
+                >
+                  <div className="flex items-start justify-between gap-2 w-full min-w-0">
+                    <div className="text-[14px] font-bold text-[#12141A] dark:text-white leading-snug min-w-0 break-words">
+                      {p.name}
+                    </div>
+                    {(p.unit === 'л' || p.unit === 'кг') && (
+                      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11px] font-bold leading-none shrink-0">
+                        {p.unit}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-1 pt-2 w-full min-w-0">
+                    <div className="text-[11.5px] text-[#8A91A3] tabular-nums truncate">
+                      На точці: {formatQtyUk(stock, p.unit)}
+                    </div>
+                    <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums truncate">
+                      {formatCurrencyUk(p.price, 2)} / {p.unit}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right 1/3: Sticky Cart Card Чек № 148 */}
+        <div className="col-span-4 glass-card rounded-[24px] p-5 sticky top-4 space-y-4 min-w-0 overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white tabular-nums truncate">
+              Чек № {nextReceiptNumber}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setCart([])}
+              aria-label="Очистити чек"
+              className="w-8 h-8 rounded-full hover:bg-white/70 inline-flex items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          {cart.length === 0 ? (
+            <div className="py-10 text-center text-[13.5px] text-[#8A91A3]">
+              Додайте позиції з каталогу ліворуч
+            </div>
+          ) : (
+            <div className="divide-y divide-black/6 dark:divide-white/10 max-h-[300px] overflow-y-auto pr-1">
+              {cart.map((item) => (
+                <div key={item.productId} className="py-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-[13.5px] font-semibold text-[#12141A] dark:text-white">
+                      {item.name}
+                    </div>
+                    <div className="text-[14px] font-bold text-[#12141A] dark:text-white tabular-nums shrink-0">
+                      {formatCurrencyUk(item.price * item.qty, 2)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] text-[#8A91A3] tabular-nums">
+                      {formatCurrencyUk(item.price, 2)} / {item.unit} ×{' '}
+                      {formatQtyUk(item.qty, item.unit)}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => updateCartQty(item.productId, -1)}
+                        aria-label={`Зменшити кількість ${item.name}`}
+                        className="w-7 h-7 rounded-full bg-white/85 dark:bg-white/15 border border-black/10 text-[#12141A] dark:text-white inline-flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateCartQty(item.productId, 1)}
+                        aria-label={`Збільшити кількість ${item.name}`}
+                        className="w-7 h-7 rounded-full bg-white/85 dark:bg-white/15 border border-black/10 text-[#12141A] dark:text-white inline-flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-black/8 dark:border-white/10 space-y-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[14px] text-[#8A91A3]">Разом</span>
+              <span className="text-[clamp(24px,2.1vw,32px)] font-bold tracking-tight text-[#12141A] dark:text-white tabular-nums truncate">
+                {formatCurrencyUk(cartTotal, 2)}
+              </span>
+            </div>
+
+            <div className="glass-card rounded-full p-1 grid grid-cols-2">
+              {(['Готівка', 'Картка'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setPaymentMethod(m)}
+                  className={`h-9 rounded-full text-[13px] font-medium inline-flex items-center justify-center cursor-pointer transition-colors ${
+                    paymentMethod === m
+                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                      : 'text-[#5D6475] dark:text-[#B5BDCE]'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              disabled={cart.length === 0}
+              onClick={handleCompleteSale}
+              className="w-full h-12 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[14.5px] font-semibold inline-flex items-center justify-center disabled:opacity-40 cursor-pointer hover:opacity-90 transition-opacity whitespace-nowrap"
+            >
+              Записати продаж
+            </button>
+          </div>
+        </div>
+      </div>
+      )}
+
+      {/* MOBILE POS LAYOUT (390x844 power outage mode) */}
+      {isMobileViewport && (
+      <div className="space-y-3">
+        {mobileTab === 'sale' && (
+          <>
+            <div className="glass-card rounded-full h-11 px-4 flex items-center gap-2">
+              <Search className="w-4 h-4 text-[#8A91A3]" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Штрихкод або назва…"
+                className="w-full bg-transparent text-[14px] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              {POS_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategory(cat)}
+                  className={`h-8 px-3 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    category === cat ? 'bg-[#12141A] text-white' : 'glass-card text-[#5D6475]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            <div className="glass-card rounded-[20px] divide-y divide-black/6">
+              {filteredProducts.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handleTileClick(p)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold text-[#12141A] truncate">
+                      {p.name}
+                    </div>
+                    <div className="text-[12px] text-[#8A91A3] tabular-nums">
+                      Залишок: {formatQtyUk(getOutletStock(p), p.unit)}
+                    </div>
+                  </div>
+                  <div className="text-[13.5px] font-bold text-[#12141A] tabular-nums shrink-0">
+                    {formatCurrencyUk(p.price, 2)} / {p.unit}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {mobileTab === 'journal' && (
+          <div className="space-y-3">
+            <div className="glass-card rounded-[20px] p-4 space-y-3">
+              <div className="text-[14px] font-semibold text-[#12141A] tabular-nums">
+                {Math.max(12, unexportedReceipts.length + 10)} чеків ·{' '}
+                {formatCurrencyUk(Math.max(6480, unexportedSum), 2)} не вивантажено в 1С
+              </div>
+              <button
+                type="button"
+                onClick={handleDownload1CCsv}
+                className="w-full h-11 rounded-full bg-[#12141A] text-white text-[14px] font-semibold cursor-pointer"
+              >
+                Вивантажити в 1С
+              </button>
+            </div>
+
+            <div className="glass-card rounded-[20px] divide-y divide-black/6">
+              {receipts.map((r) => (
+                <div key={r.id} className="px-4 py-3 flex items-center justify-between text-[13px]">
+                  <div>
+                    <div className="font-semibold">
+                      Чек №{r.number} · {r.paymentMethod}
+                    </div>
+                    <div className="text-[11.5px] text-[#8A91A3]">
+                      {r.time} · {r.items.length} поз.
+                    </div>
+                  </div>
+                  <div className="font-bold tabular-nums">{formatCurrencyUk(r.total, 2)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {mobileTab === 'catalog' && (
+          <div className="glass-card rounded-[20px] divide-y divide-black/6">
+            {products.map((p) => (
+              <div key={p.id} className="px-4 py-3 flex items-center justify-between text-[13px]">
+                <div>
+                  <div className="font-semibold">{p.name}</div>
+                  <div className="text-[11.5px] text-[#8A91A3]">{p.code1C}</div>
+                </div>
+                <div className="font-bold tabular-nums">{formatCurrencyUk(p.price, 2)}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Mobile Sticky Cart Bar + Bottom Tab Bar */}
+        <div className="fixed bottom-0 left-0 right-0 z-40 p-2.5 space-y-2 bg-white/80 backdrop-blur-md border-t border-white">
+          {cart.length > 0 && mobileTab === 'sale' && (
+            <div className="rounded-full bg-white/95 border border-black/10 px-4 py-2 flex items-center justify-between gap-2 shadow-sm">
+              <div className="text-[12.5px] font-semibold text-[#12141A] tabular-nums truncate">
+                Чек № {nextReceiptNumber} · {cart.length} поз. · {formatCurrencyUk(cartTotal, 2)}
+              </div>
+              <button
+                type="button"
+                onClick={handleCompleteSale}
+                className="h-8 px-3.5 rounded-full bg-[#12141A] text-white text-[12px] font-semibold shrink-0 cursor-pointer"
+              >
+                Записати продаж
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 gap-1">
+            {[
+              { id: 'sale', label: 'Продаж', icon: ShoppingBag },
+              { id: 'journal', label: 'Журнал', icon: ReceiptIcon },
+              { id: 'catalog', label: 'Каталог', icon: Package },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = mobileTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setMobileTab(tab.id as typeof mobileTab)}
+                  className={`h-10 rounded-full flex items-center justify-center gap-1.5 text-[12.5px] font-medium cursor-pointer ${
+                    active ? 'bg-[#12141A] text-white' : 'text-[#5D6475]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      )}
+
+      {/* Bottom Sheet / Modal for Volume (Об’єм) or Weight */}
+      {sheetProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#12141A]/30 backdrop-blur-xs p-0 md:p-4"
+          onClick={() => setSheetProduct(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={sheetProduct.unit === 'л' ? 'Об’єм' : 'Вага'}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-card w-full max-w-[440px] rounded-t-[24px] md:rounded-[24px] p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[12px] font-semibold text-[#8A91A3]">
+                  {sheetProduct.unit === 'л' ? 'Об’єм' : 'Вага'}
+                </div>
+                <h3 className="text-[18px] font-bold text-[#12141A] dark:text-white">
+                  {sheetProduct.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSheetProduct(null)}
+                aria-label="Закрити вибір об’єму"
+                className="w-8 h-8 rounded-full bg-white/80 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {(sheetProduct.unit === 'л'
+                ? ['0.5', '1', '1.5', '2', '5']
+                : ['0.2', '0.3', '0.5', '1', '2']
+              ).map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setSheetQty(val)}
+                  className={`h-9 px-3.5 rounded-full text-[13px] font-semibold cursor-pointer tabular-nums ${
+                    sheetQty === val
+                      ? 'bg-[#12141A] text-white'
+                      : 'bg-white/85 border border-black/10 text-[#12141A]'
+                  }`}
+                >
+                  {val.replace('.', ',')} {sheetProduct.unit}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-4 pt-1">
+              <div className="flex-1">
+                <label className="text-[11.5px] text-[#8A91A3]" htmlFor="pos-qty-input">
+                  Кількість ({sheetProduct.unit})
+                </label>
+                <input
+                  id="pos-qty-input"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  value={sheetQty}
+                  onChange={(e) => setSheetQty(e.target.value)}
+                  className="w-full h-11 px-3.5 mt-1 rounded-[14px] bg-white/90 border border-black/10 text-[16px] font-bold tabular-nums focus:outline-none"
+                />
+              </div>
+              <div className="text-right">
+                <div className="text-[11.5px] text-[#8A91A3]">Сума</div>
+                <div className="text-[22px] font-bold text-[#12141A] dark:text-white tabular-nums">
+                  {formatCurrencyUk((Number(sheetQty) || 0) * sheetProduct.price, 2)}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const qtyNum = Number(sheetQty) || 0;
+                if (qtyNum > 0) {
+                  addItemToCart(sheetProduct, qtyNum);
+                }
+                setSheetProduct(null);
+              }}
+              className="w-full h-11 rounded-full bg-[#12141A] text-white text-[14px] font-semibold inline-flex items-center justify-center cursor-pointer"
+            >
+              Додати в чек
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,123 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --canvas-start: #C8CEEA;
+    --canvas-end: #EEF0F8;
+    --canvas-glow: #F4E3E6;
+    --glass-bg: rgba(255, 255, 255, 0.75);
+    --glass-bg-strong: rgba(255, 255, 255, 0.88);
+    --glass-border: rgba(255, 255, 255, 0.92);
+    --ink: #12141A;
+    --muted: #8A91A3;
+    --accent: #8F94E8;
+    --accent-tint: #DADCF7;
+    --hero-pink: #F2C2D2;
+    --orange: #E0642B;
+    --yellow-chip: #FFE9A8;
+    --peach-card: #FDE7DC;
+    --green-progress: #3F9B5B;
+  }
+
+  .dark {
+    --canvas-start: #141724;
+    --canvas-end: #1B1F30;
+    --canvas-glow: #2A1E2B;
+    --glass-bg: rgba(28, 32, 48, 0.78);
+    --glass-bg-strong: rgba(34, 39, 58, 0.92);
+    --glass-border: rgba(255, 255, 255, 0.10);
+    --ink: #F2F4F8;
+    --muted: #9AA2B8;
+  }
+
+  html,
+  body {
+    font-family: 'Inter', 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--ink);
+    background: linear-gradient(135deg, var(--canvas-start) 0%, var(--canvas-end) 65%);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.pinta-canvas {
+  background:
+    radial-gradient(ellipse 680px 520px at 92% 90%, rgba(244, 227, 230, 0.88) 0%, rgba(244, 227, 230, 0) 70%),
+    linear-gradient(135deg, #C8CEEA 0%, #DCE0F2 42%, #EEF0F8 100%);
+}
+
+.dark .pinta-canvas {
+  background:
+    radial-gradient(ellipse 680px 520px at 92% 90%, rgba(92, 54, 72, 0.45) 0%, rgba(42, 30, 43, 0) 70%),
+    linear-gradient(135deg, #131622 0%, #191D2D 50%, #1F2337 100%);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 8px 28px -6px rgba(34, 42, 74, 0.06), 0 1px 2px rgba(34, 42, 74, 0.03);
+}
+
+.dark .glass-card {
+  background: rgba(28, 32, 48, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 10px 30px -6px rgba(0, 0, 0, 0.35);
+}
+
+.hero-kpi-card {
+  background: linear-gradient(135deg, rgba(143, 148, 232, 0.48) 0%, rgba(218, 220, 247, 0.78) 52%, rgba(242, 194, 210, 0.78) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 10px 28px -6px rgba(143, 148, 232, 0.18);
+}
+
+.dark .hero-kpi-card {
+  background: linear-gradient(135deg, rgba(143, 148, 232, 0.32) 0%, rgba(76, 80, 140, 0.42) 55%, rgba(168, 96, 126, 0.38) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.profit-kpi-card {
+  background: linear-gradient(135deg, rgba(212, 242, 222, 0.85) 0%, rgba(235, 250, 240, 0.80) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.dark .profit-kpi-card {
+  background: linear-gradient(135deg, rgba(63, 155, 91, 0.24) 0%, rgba(42, 92, 60, 0.24) 100%);
+  border: 1px solid rgba(63, 155, 91, 0.28);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Custom subtle horizontal scrollbar for Kanban */
+.thin-scroll::-webkit-scrollbar {
+  height: 7px;
+  width: 7px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(138, 145, 163, 0.35);
+  border-radius: 999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(18, 20, 26, 0.45);
+}

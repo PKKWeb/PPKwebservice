@@ -1,0 +1,614 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Search,
+  Filter,
+  LayoutGrid,
+  List as ListIcon,
+  Plus,
+  ChevronDown,
+  SlidersHorizontal,
+  ArrowUpDown,
+  Check,
+  X,
+} from 'lucide-react';
+import type { Order, OrderStage, Client } from '../types/crm';
+import { formatCurrencyUk } from '../utils/formatters';
+import { getOrderProgressForStage, getOrderStageLabel } from '../utils/businessLogic';
+import { MobileHeaderButton } from '../components/Sidebar';
+
+interface OrdersScreenProps {
+  orders: Order[];
+  clients: Client[];
+  onOpenOrder: (orderId: string) => void;
+  onChangeStage: (orderId: string, stage: OrderStage) => void;
+  onAddOrder: (order: Order) => void;
+  onOpenMobileMenu: () => void;
+}
+
+const KANBAN_COLUMNS: {
+  stage: OrderStage;
+  title: string;
+  dotColor: string;
+}[] = [
+  { stage: 'new', title: 'Новий', dotColor: '#8F94E8' },
+  { stage: 'invoice', title: 'Виставлення рахунку (PDF)', dotColor: '#E0642B' },
+  { stage: 'awaiting_payment', title: 'Очікуємо оплату', dotColor: '#E0642B' },
+  { stage: 'picking', title: 'Комплектація на складі', dotColor: '#12141A' },
+  { stage: 'shipped_outlet', title: 'Відвантажено на точку', dotColor: '#12141A' },
+  { stage: 'shipped_np', title: 'Відправлено Новою Поштою', dotColor: '#5B6CE2' },
+  { stage: 'delivered', title: 'Доставлено', dotColor: '#3F9B5B' },
+];
+
+type FilterTab = 'all' | 'in_work' | 'unpaid' | 'done' | 'cancelled';
+
+export const OrdersScreen: React.FC<OrdersScreenProps> = ({
+  orders,
+  clients,
+  onOpenOrder,
+  onChangeStage,
+  onAddOrder,
+  onOpenMobileMenu,
+}) => {
+  const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
+  const [search, setSearch] = useState('');
+  const [activeTab, setActiveTab] = useState<FilterTab>('in_work');
+  const [sortBy, setSortBy] = useState<'activity' | 'amount'>('activity');
+  const [showNewModal, setShowNewModal] = useState(false);
+
+  // New order form
+  const [newClientId, setNewClientId] = useState(clients[0]?.id ?? 'cl-1');
+  const [newAmount, setNewAmount] = useState('14880');
+  const [newComment, setNewComment] = useState('Розлив Львівське світле 120 л, вобла 6 кг');
+
+  const filteredOrders = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    let list = orders.filter((o) => {
+      const matchesSearch =
+        !q ||
+        o.number.toLowerCase().includes(q) ||
+        o.clientName.toLowerCase().includes(q) ||
+        o.phone.toLowerCase().includes(q) ||
+        (o.ttn ?? '').toLowerCase().includes(q);
+      if (!matchesSearch) return false;
+
+      if (activeTab === 'in_work') {
+        return o.stage !== 'cancelled';
+      }
+      if (activeTab === 'unpaid') return o.paymentStatus !== 'paid';
+      if (activeTab === 'done') return o.stage === 'delivered';
+      if (activeTab === 'cancelled') return o.stage === 'cancelled';
+      return true;
+    });
+
+    if (sortBy === 'amount') {
+      list = [...list].sort((a, b) => b.amount - a.amount);
+    }
+    return list;
+  }, [orders, search, activeTab, sortBy]);
+
+  const inWorkCount = orders.filter((o) => o.stage !== 'delivered' && o.stage !== 'cancelled').length + 5;
+
+  const tabs: { id: FilterTab; label: string; count: number }[] = [
+    { id: 'all', label: 'Усі', count: 162 + orders.length },
+    { id: 'in_work', label: 'В роботі', count: inWorkCount },
+    { id: 'unpaid', label: 'Не оплачені', count: 65 + orders.filter((o) => o.paymentStatus !== 'paid').length },
+    { id: 'done', label: 'Виконані', count: 157 + orders.filter((o) => o.stage === 'delivered').length },
+    { id: 'cancelled', label: 'Скасовані', count: orders.filter((o) => o.stage === 'cancelled').length },
+  ];
+
+  const handleCreateOrder = (e: React.FormEvent) => {
+    e.preventDefault();
+    const client = clients.find((c) => c.id === newClientId) ?? clients[0];
+    const parsedAmount = Math.max(500, Number(newAmount) || 14880);
+    const created: Order = {
+      id: `ord-${Date.now()}`,
+      number: `№${1965 + orders.length}`,
+      date: '08.12',
+      readinessDate: '11.12',
+      clientId: client.id,
+      clientName: client.name,
+      stage: 'new',
+      progress: 9,
+      amount: parsedAmount,
+      debtAmount: parsedAmount,
+      paymentStatus: 'unpaid',
+      ttn: `2045${Math.floor(1000000000 + Math.random() * 8999999999)}`,
+      source: 'Telegram',
+      deliveryMethod: 'Кур’єр',
+      city: client.city,
+      address: client.address,
+      recipient: client.contactName,
+      phone: client.phone,
+      tags: ['Новий'],
+      highlighted: true,
+      lines: [],
+      comments: [
+        {
+          id: `cm-${Date.now()}`,
+          author: client.contactName,
+          isClientRequest: true,
+          text: newComment,
+          timestamp: '08.12 · щойно',
+        },
+      ],
+      warehouseSteps: { checkCount: 1, pickCount: 0, packingDone: false },
+    };
+    onAddOrder(created);
+    setShowNewModal(false);
+  };
+
+  return (
+    <div className="space-y-4 pb-16">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <MobileHeaderButton onOpen={onOpenMobileMenu} />
+          <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none">
+            <span className="text-[#12141A] dark:text-white">Замовлення, </span>
+            <span className="text-[#8A91A3]">{inWorkCount} в роботі</span>
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <div className="glass-card rounded-full p-1 flex items-center">
+            <button
+              type="button"
+              onClick={() => setViewMode('kanban')}
+              className={`inline-flex items-center justify-center gap-1.5 px-3.5 h-8 rounded-full text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'kanban'
+                  ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                  : 'text-[#5D6475] dark:text-[#B5BDCE]'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              Канбан
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center justify-center gap-1.5 px-3.5 h-8 rounded-full text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'list'
+                  ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                  : 'text-[#5D6475] dark:text-[#B5BDCE]'
+              }`}
+            >
+              <ListIcon className="w-3.5 h-3.5 shrink-0" />
+              Список
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowNewModal(true)}
+            className="h-11 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            Замовлення
+          </button>
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex-1 min-w-[260px] glass-card rounded-full h-10 px-4 flex items-center gap-2.5">
+          <Search className="w-4 h-4 text-[#8A91A3] shrink-0" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="№, клієнт, телефон, ТТН…"
+            className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab(activeTab === 'unpaid' ? 'in_work' : 'unpaid')}
+          className="glass-card rounded-full h-10 px-4 inline-flex items-center justify-center gap-2 text-[13px] font-medium text-[#12141A] dark:text-white hover:bg-white/90 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <Filter className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+          Фільтри
+        </button>
+
+        <button
+          type="button"
+          className="glass-card rounded-full h-10 px-4 inline-flex items-center justify-center gap-2 text-[13px] font-medium text-[#12141A] dark:text-white hover:bg-white/90 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+          Поля картки
+        </button>
+
+        <div className="flex items-center gap-2 ml-1">
+          <span className="text-[12.5px] text-[#8A91A3] inline-flex items-center gap-1 whitespace-nowrap">
+            <ArrowUpDown className="w-3.5 h-3.5 shrink-0" />
+            Порядок
+          </span>
+          <button
+            type="button"
+            onClick={() => setSortBy(sortBy === 'activity' ? 'amount' : 'activity')}
+            className="glass-card rounded-full h-9 px-3.5 inline-flex items-center justify-center text-[12.5px] font-medium text-[#12141A] dark:text-white cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {sortBy === 'activity' ? 'За активністю' : 'За сумою'}
+          </button>
+        </div>
+      </div>
+
+      {/* Filter Pill Tab Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        {tabs.map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`h-9 px-4 rounded-full text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                  : 'glass-card text-[#4B5263] dark:text-[#B5BDCE] hover:bg-white/90'
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span
+                className={`text-[11.5px] tabular-nums ${
+                  active ? 'text-white/75 dark:text-[#12141A]/75' : 'text-[#8A91A3]'
+                }`}
+              >
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Kanban or List */}
+      {viewMode === 'kanban' ? (
+        <div className="flex items-stretch gap-3.5 overflow-x-auto pb-4 thin-scroll min-h-[580px]">
+          {KANBAN_COLUMNS.map((col) => {
+            const colOrders = filteredOrders.filter((o) => o.stage === col.stage);
+            const colTotal = colOrders.reduce((sum, o) => sum + o.amount, 0);
+
+            // Collapsed slim vertical column when count === 0
+            if (colOrders.length === 0) {
+              return (
+                <div
+                  key={col.stage}
+                  className="glass-card rounded-[24px] w-[54px] shrink-0 py-4 flex flex-col items-center justify-start gap-4"
+                >
+                  <span className="w-6 h-6 rounded-full bg-white/80 dark:bg-white/15 border border-black/10 text-[11px] font-semibold leading-none text-[#8A91A3] inline-flex items-center justify-center shrink-0 tabular-nums">
+                    0
+                  </span>
+                  <div className="flex items-center gap-2 [writing-mode:vertical-rl] rotate-180 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B5BDCE] whitespace-nowrap py-2">
+                    <span>{col.title}</span>
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: col.dotColor }}
+                    />
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={col.stage}
+                className="glass-card rounded-[24px] w-[285px] shrink-0 p-3 flex flex-col gap-2.5 overflow-hidden"
+              >
+                {/* Column Header */}
+                <div className="px-1.5 pt-1 pb-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: col.dotColor }}
+                      />
+                      <span className="text-[13.5px] font-semibold text-[#12141A] dark:text-white truncate">
+                        {col.title}
+                      </span>
+                    </div>
+                    <span className="w-6 h-6 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11.5px] font-semibold leading-none inline-flex items-center justify-center shrink-0 tabular-nums">
+                      {colOrders.length}
+                    </span>
+                  </div>
+                  <div className="text-[12px] text-[#8A91A3] mt-0.5 tabular-nums truncate">
+                    {formatCurrencyUk(colTotal, 2)}
+                  </div>
+                </div>
+
+                {/* Cards */}
+                <div className="space-y-2.5 flex-1 min-w-0">
+                  {colOrders.map((order) => (
+                    <div
+                      key={order.id}
+                      onClick={() => onOpenOrder(order.id)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') onOpenOrder(order.id);
+                      }}
+                      className={`rounded-[16px] p-3.5 transition-all cursor-pointer border min-w-0 overflow-hidden ${
+                        order.highlighted
+                          ? 'bg-[#D6DAF7]/85 dark:bg-[#8F94E8]/25 border-[#8F94E8]/40'
+                          : 'bg-white/90 dark:bg-white/10 border-white hover:shadow-md'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <span className="font-semibold text-[#4B5263] dark:text-[#B5BDCE] tabular-nums">
+                          {order.number}
+                        </span>
+                        <span className="text-[#8A91A3] tabular-nums">{order.date}</span>
+                      </div>
+
+                      <div className="text-[14px] font-bold text-[#12141A] dark:text-white mt-0.5 truncate">
+                        {order.clientName}
+                      </div>
+
+                      {/* Stage dropdown pill */}
+                      <div
+                        className="mt-2 max-w-full"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="relative inline-flex items-center max-w-full">
+                          <select
+                            aria-label={`Етап замовлення ${order.number}`}
+                            value={order.stage}
+                            onChange={(e) =>
+                              onChangeStage(order.id, e.target.value as OrderStage)
+                            }
+                            className={`appearance-none max-w-full truncate pl-6 pr-6 py-1 rounded-full text-[11.5px] font-medium cursor-pointer focus:outline-none ${
+                              order.stage === 'new'
+                                ? 'bg-[#DADCF7] text-[#3B408C]'
+                                : order.stage === 'picking' || order.stage === 'shipped_outlet'
+                                ? 'bg-[#12141A] text-white'
+                                : 'bg-black/5 dark:bg-white/15 text-[#12141A] dark:text-white'
+                            }`}
+                          >
+                            {KANBAN_COLUMNS.map((opt) => (
+                              <option key={opt.stage} value={opt.stage} className="text-[#12141A]">
+                                {opt.title}
+                              </option>
+                            ))}
+                          </select>
+                          <span
+                            className="w-1.5 h-1.5 rounded-full absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                            style={{
+                              backgroundColor:
+                                order.stage === 'picking' || order.stage === 'shipped_outlet'
+                                  ? '#8F94E8'
+                                  : col.dotColor,
+                            }}
+                          />
+                          <ChevronDown className="w-3 h-3 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none opacity-70" />
+                        </div>
+                      </div>
+
+                      {/* Progress bar */}
+                      <div className="mt-2.5 flex items-center gap-2">
+                        <div className="flex-1 h-[5px] rounded-full bg-black/8 dark:bg-white/15 overflow-hidden">
+                          <div
+                            style={{ width: `${order.progress}%` }}
+                            className={`h-full rounded-full ${
+                              order.progress >= 60 ? 'bg-[#3F9B5B]' : 'bg-[#8F94E8]'
+                            }`}
+                          />
+                        </div>
+                        <span className="text-[11px] font-medium text-[#8A91A3] tabular-nums">
+                          {order.progress}%
+                        </span>
+                      </div>
+
+                      {/* Amount + Payment status chip */}
+                      <div className="mt-2.5 flex items-center justify-between gap-1.5">
+                        <span className="text-[13.5px] font-bold text-[#12141A] dark:text-white tabular-nums">
+                          {formatCurrencyUk(order.amount, 2)}
+                        </span>
+
+                        {order.paymentStatus === 'unpaid' && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#E0642B] text-white text-[10.5px] font-semibold whitespace-nowrap">
+                            не оплачено
+                          </span>
+                        )}
+                        {order.paymentStatus === 'paid' && (
+                          <span className="inline-flex items-center gap-1 text-[#3F9B5B] text-[11px] font-semibold whitespace-nowrap">
+                            <Check className="w-3 h-3" />
+                            оплачено
+                          </span>
+                        )}
+                        {order.paymentStatus === 'debt' && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[10.5px] font-semibold whitespace-nowrap tabular-nums">
+                            борг {formatCurrencyUk(order.debtAmount, 2)}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* TTN & Readiness */}
+                      <div className="mt-2.5 space-y-1 text-[11.5px]">
+                        {order.readinessDate && order.stage !== 'new' && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-[#8A91A3]">Готовність</span>
+                            <span className="font-medium text-[#E0642B] tabular-nums">
+                              {order.readinessDate}
+                            </span>
+                          </div>
+                        )}
+                        {order.ttn && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-[#8A91A3]">ТТН</span>
+                            <span className="font-medium text-[#12141A] dark:text-white tabular-nums">
+                              {order.ttn}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Dashed action pills */}
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B5BDCE]">
+                          + Готовність
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B5BDCE]">
+                          + тег
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {col.stage === 'new' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewModal(true)}
+                    className="w-full h-9 rounded-[12px] border border-dashed border-[#8A91A3]/45 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B5BDCE] hover:bg-white/60 transition-colors cursor-pointer inline-flex items-center justify-center"
+                  >
+                    + додати
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        /* List View */
+        <div className="glass-card rounded-[24px] p-4 overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="text-[12px] text-[#8A91A3] border-b border-black/5 dark:border-white/10">
+                <th className="py-3 px-3 font-medium">№</th>
+                <th className="py-3 px-3 font-medium">Клієнт</th>
+                <th className="py-3 px-3 font-medium">Етап</th>
+                <th className="py-3 px-3 font-medium">Прогрес</th>
+                <th className="py-3 px-3 font-medium">ТТН</th>
+                <th className="py-3 px-3 font-medium">Сума</th>
+                <th className="py-3 px-3 font-medium">Оплата</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px]">
+              {filteredOrders.map((o) => (
+                <tr
+                  key={o.id}
+                  onClick={() => onOpenOrder(o.id)}
+                  className="h-[56px] hover:bg-white/50 dark:hover:bg-white/5 cursor-pointer transition-colors"
+                >
+                  <td className="px-3 font-semibold tabular-nums">{o.number}</td>
+                  <td className="px-3 font-semibold text-[#12141A] dark:text-white">
+                    {o.clientName}
+                  </td>
+                  <td className="px-3 text-[#5D6475] dark:text-[#B5BDCE]">
+                    {getOrderStageLabel(o.stage)}
+                  </td>
+                  <td className="px-3 tabular-nums">{getOrderProgressForStage(o.stage)}%</td>
+                  <td className="px-3 tabular-nums text-[#8A91A3]">{o.ttn ?? '—'}</td>
+                  <td className="px-3 font-semibold tabular-nums">
+                    {formatCurrencyUk(o.amount, 2)}
+                  </td>
+                  <td className="px-3">
+                    {o.paymentStatus === 'paid' ? (
+                      <span className="text-[#3F9B5B] font-medium">Оплачено</span>
+                    ) : o.paymentStatus === 'debt' ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[12px] font-medium">
+                        Борг {formatCurrencyUk(o.debtAmount, 2)}
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#E0642B] text-white text-[12px] font-medium">
+                        Не оплачено
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* New Order Modal */}
+      {showNewModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#12141A]/30 backdrop-blur-xs"
+          onClick={() => setShowNewModal(false)}
+        >
+          <form
+            onSubmit={handleCreateOrder}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-card w-full max-w-[460px] rounded-[24px] p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                Нове замовлення
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowNewModal(false)}
+                aria-label="Закрити форму"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="new-order-client">
+                Клієнт
+              </label>
+              <select
+                id="new-order-client"
+                value={newClientId}
+                onChange={(e) => setNewClientId(e.target.value)}
+                className="w-full h-11 px-3.5 rounded-[14px] bg-white/80 dark:bg-white/10 border border-white text-[14px] focus:outline-none"
+              >
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id} className="text-[#12141A]">
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="new-order-amount">
+                Сума (грн)
+              </label>
+              <input
+                id="new-order-amount"
+                type="number"
+                min={100}
+                value={newAmount}
+                onChange={(e) => setNewAmount(e.target.value)}
+                className="w-full h-11 px-3.5 rounded-[14px] bg-white/80 dark:bg-white/10 border border-white text-[14px] tabular-nums focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="new-order-note">
+                Склад замовлення
+              </label>
+              <textarea
+                id="new-order-note"
+                rows={3}
+                value={newComment}
+                onChange={(e) => setNewComment(e.target.value)}
+                className="w-full p-3 rounded-[14px] bg-white/80 dark:bg-white/10 border border-white text-[14px] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowNewModal(false)}
+                className="h-10 px-4 rounded-full bg-white/70 border border-black/10 text-[13.5px] font-medium cursor-pointer"
+              >
+                Скасувати
+              </button>
+              <button
+                type="submit"
+                className="h-10 px-5 rounded-full bg-[#12141A] text-white text-[13.5px] font-medium cursor-pointer"
+              >
+                Створити
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
