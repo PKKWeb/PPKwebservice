@@ -31,7 +31,7 @@ interface OrderDetailScreenProps {
 
 const STEPPER_STAGES: { stage: OrderStage; label: string }[] = [
   { stage: 'new', label: 'Новий' },
-  { stage: 'invoice', label: 'Виставлення рахунку (PDF)' },
+  { stage: 'invoice', label: 'Чек передзамовлення' },
   { stage: 'awaiting_payment', label: 'Очікуємо оплату' },
   { stage: 'picking', label: 'Комплектація на складі' },
   { stage: 'shipped_np', label: 'Відвантажено Новою Поштою' },
@@ -118,7 +118,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 className={`h-8 px-3.5 rounded-full text-[12.5px] font-semibold cursor-pointer ${
                   order.paymentStatus === 'paid'
                     ? 'bg-[#3F9B5B] text-white'
-                    : 'bg-[#E0642B] text-white'
+                    : 'bg-[#D93829] text-white'
                 }`}
               >
                 {order.paymentStatus === 'paid' ? 'Оплачено' : 'Не оплачено'}
@@ -187,8 +187,8 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                       isCurrent
                         ? 'bg-[#12141A] dark:bg-white'
                         : isPast
-                        ? 'bg-[#8F94E8]'
-                        : 'bg-black/8 dark:bg-white/15 group-hover:bg-[#8F94E8]/50'
+                        ? 'bg-[#1FA4DC]'
+                        : 'bg-black/8 dark:bg-white/15 group-hover:bg-[#1FA4DC]/50'
                     }`}
                   />
                   <div
@@ -209,14 +209,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             <button
               type="button"
               onClick={() => onChangeStage(order.id, 'defect')}
-              className="px-2.5 py-0.5 rounded-full bg-white/70 border border-black/10 text-[11.5px] text-[#5D6475] hover:text-[#E0642B] cursor-pointer"
+              className="px-2.5 py-0.5 rounded-full bg-white/70 border border-black/10 text-[11.5px] text-[#5D6475] hover:text-[#D93829] cursor-pointer"
             >
               × Брак
             </button>
             <button
               type="button"
               onClick={() => onChangeStage(order.id, 'cancelled')}
-              className="px-2.5 py-0.5 rounded-full bg-white/70 border border-black/10 text-[11.5px] text-[#5D6475] hover:text-[#E0642B] cursor-pointer"
+              className="px-2.5 py-0.5 rounded-full bg-white/70 border border-black/10 text-[11.5px] text-[#5D6475] hover:text-[#D93829] cursor-pointer"
             >
               × Скасовано
             </button>
@@ -231,7 +231,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             </span>
             <div className="flex-1 min-w-[260px] grid grid-cols-3 gap-2">
               <div>
-                <div className="h-[5px] rounded-full bg-[#8F94E8]" />
+                <div className="h-[5px] rounded-full bg-[#1FA4DC]" />
                 <div className="text-[11.5px] font-medium text-[#12141A] dark:text-white mt-1">
                   Перевірка {order.warehouseSteps.checkCount}
                 </div>
@@ -282,7 +282,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3.5 border border-black/5 space-y-1"
               >
                 <div className="text-[10.5px] font-semibold uppercase tracking-wide text-[#8A91A3]">
-                  {cm.isClientRequest ? 'ЗАПИТ КЛІЄНТА' : cm.author}
+                  {cm.isClientRequest ? 'ЗАПИТ ГОСТЯ' : cm.author}
                 </div>
                 <div className="text-[13.5px] text-[#12141A] dark:text-white">{cm.text}</div>
               </div>
@@ -342,19 +342,19 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
                 <div className="text-[11px] text-[#8A91A3]">На суму</div>
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums mt-1">
-                  {formatCurrencyUk(client?.totalRevenue ?? 795218.92, 2)}
+                  {formatCurrencyUk(client?.totalRevenue ?? 28450, 2)}
                 </div>
               </div>
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
                 <div className="text-[11px] text-[#8A91A3]">Прибуток</div>
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums mt-1">
-                  {formatCurrencyUk(client?.totalProfit ?? 391125.88, 2)}
+                  {formatCurrencyUk(client?.totalProfit ?? 10240, 2)}
                 </div>
               </div>
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
                 <div className="text-[11px] text-[#8A91A3]">Середній чек</div>
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums mt-1">
-                  {formatCurrencyUk(client?.avgCheck ?? 24850.59, 2)}
+                  {formatCurrencyUk(client?.avgCheck ?? 889.06, 2)}
                 </div>
               </div>
             </div>
@@ -365,8 +365,8 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
             <div className="space-y-2 pt-1">
               {[
-                { num: '№1949', amount: 126801.4, date: '30.11' },
-                { num: '№1939', amount: 45002.7, date: '24.11' },
+                { num: '№1949', amount: 1490, date: '30.11' },
+                { num: '№1939', amount: 920, date: '24.11' },
               ].map((past) => (
                 <div
                   key={past.num}
@@ -414,22 +414,34 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           </div>
 
           <div className="rounded-[16px] bg-white/75 dark:bg-white/10 p-3 flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-[10px] bg-[#DADCF7] text-[#3B408C] inline-flex items-center justify-center font-bold text-[13px] leading-none shrink-0">
-              ХГ
+            <span className="w-9 h-9 rounded-[10px] bg-[#DFF2FC] text-[#004B9B] inline-flex items-center justify-center font-bold text-[13px] leading-none shrink-0">
+              {order.clientName
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((w) => w[0])
+                .join('')
+                .toUpperCase()}
             </span>
             <div className="min-w-0">
               <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white truncate">
                 {order.clientName}
               </div>
               <div className="text-[11.5px] text-[#8A91A3] tabular-nums truncate">
-                ЄДРПОУ {client?.edrpou ?? '43576438'}
+                Картка лояльності {client?.loyaltyCard ?? 'ПК-1042'}
               </div>
             </div>
           </div>
 
           <div className="rounded-[16px] bg-white/75 dark:bg-white/10 p-3 flex items-center gap-3 min-w-0">
             <span className="w-9 h-9 rounded-full bg-[#12141A] text-white inline-flex items-center justify-center text-[13px] font-semibold leading-none shrink-0">
-              АК
+              {(client?.contactName ?? order.recipient)
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((w) => w[0])
+                .join('')
+                .toUpperCase()}
             </span>
             <div className="text-[13.5px] font-semibold text-[#12141A] dark:text-white truncate min-w-0">
               {client?.contactName ?? order.recipient}
@@ -439,7 +451,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           <div className="space-y-2.5 text-[13px] pt-1">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[#8A91A3]">Чат</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[12px] font-medium whitespace-nowrap">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[12px] font-medium whitespace-nowrap">
                 {order.source} (чат)
               </span>
             </div>
@@ -453,14 +465,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             <div className="flex items-center justify-between gap-2 min-w-0">
               <span className="text-[#8A91A3] shrink-0">Email</span>
               <span className="inline-flex items-center gap-2 font-medium min-w-0 truncate">
-                <span className="truncate">{client?.email ?? 'artem@hmilna.od.ua'}</span>
+                <span className="truncate">{client?.email ?? 'artem.koval@gmail.com'}</span>
                 <Mail className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 min-w-0">
               <span className="text-[#8A91A3] shrink-0">Telegram</span>
               <span className="inline-flex items-center gap-2 font-medium min-w-0 truncate">
-                <span className="truncate">{client?.telegram ?? '@artem_hmilna'}</span>
+                <span className="truncate">{client?.telegram ?? '@artem_koval_od'}</span>
                 <Send className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
               </span>
             </div>

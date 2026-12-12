@@ -1,28 +1,45 @@
 import React from 'react';
+import type { SparklineDataPoint } from '../types/crm';
 
 interface SparklineProps {
   points: number[];
+  series?: SparklineDataPoint[];
   strokeColor?: string;
   fillColor?: string;
   className?: string;
+  ariaLabel?: string;
+  testId?: string;
+  activeIndex?: number | null;
+  pinnedIndex?: number | null;
+  onHoverIndexChange?: (index: number | null) => void;
+  onTogglePinIndex?: (index: number) => void;
 }
 
 export const Sparkline: React.FC<SparklineProps> = ({
   points,
-  strokeColor = '#6B72D6',
-  fillColor = 'rgba(143, 148, 232, 0.16)',
+  series,
+  strokeColor = '#1FA4DC',
+  fillColor = 'rgba(31, 164, 220, 0.16)',
   className = '',
+  ariaLabel = 'Графік динаміки показника',
+  testId,
+  activeIndex = null,
+  pinnedIndex = null,
+  onHoverIndexChange,
+  onTogglePinIndex,
 }) => {
-  const width = 68;
-  const height = 28;
-  const padX = 5;
+  const gradId = React.useId().replace(/:/g, '');
+  const safePoints = points.length > 0 ? points : [0];
+  const width = 88;
+  const height = 32;
+  const padX = 6;
   const padY = 5;
-  const max = Math.max(...points);
-  const min = Math.min(...points);
+  const max = Math.max(...safePoints);
+  const min = Math.min(...safePoints);
   const range = Math.max(1, max - min);
 
-  const coords = points.map((val, i) => {
-    const x = (i / Math.max(1, points.length - 1)) * (width - padX * 2) + padX;
+  const coords = safePoints.map((val, i) => {
+    const x = (i / Math.max(1, safePoints.length - 1)) * (width - padX * 2) + padX;
     const y = height - padY - ((val - min) / range) * (height - padY * 2);
     return { x, y };
   });
@@ -33,29 +50,150 @@ export const Sparkline: React.FC<SparklineProps> = ({
   const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${height} L ${coords[0].x.toFixed(1)} ${height} Z`;
   const last = coords[coords.length - 1];
 
+  const resolvedIndex =
+    activeIndex !== null && activeIndex >= 0 && activeIndex < coords.length
+      ? activeIndex
+      : pinnedIndex !== null && pinnedIndex >= 0 && pinnedIndex < coords.length
+      ? pinnedIndex
+      : null;
+  const activeCoord = resolvedIndex !== null ? coords[resolvedIndex] : null;
+
+  const handleKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    if (coords.length === 0) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const base = resolvedIndex ?? coords.length - 1;
+      const delta = e.key === 'ArrowRight' ? 1 : -1;
+      const next = Math.max(0, Math.min(coords.length - 1, base + delta));
+      onHoverIndexChange?.(next);
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const target = resolvedIndex ?? coords.length - 1;
+      onTogglePinIndex?.(target);
+    } else if (e.key === 'Escape') {
+      onHoverIndexChange?.(null);
+      if (pinnedIndex !== null && pinnedIndex !== undefined) {
+        onTogglePinIndex?.(pinnedIndex);
+      }
+    }
+  };
+
   return (
     <svg
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
-      className={`shrink-0 overflow-hidden ${className}`}
-      aria-hidden="true"
+      role="img"
+      tabIndex={0}
+      aria-label={ariaLabel}
+      data-testid={testId}
+      data-active-index={resolvedIndex !== null ? String(resolvedIndex) : ''}
+      onMouseLeave={() => onHoverIndexChange?.(null)}
+      onKeyDown={handleKeyDown}
+      className={`shrink-0 overflow-hidden cursor-pointer select-none rounded-md transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1FA4DC]/70 ${className}`}
     >
-      <path d={areaPath} fill={fillColor} />
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={strokeColor} stopOpacity="0.28" />
+          <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
+        </linearGradient>
+      </defs>
+
+      <line
+        x1={padX}
+        y1={height - 2}
+        x2={width - padX}
+        y2={height - 2}
+        stroke="rgba(138,145,163,0.22)"
+        strokeWidth="0.8"
+      />
+
+      <path d={areaPath} fill={series ? `url(#${gradId})` : fillColor} />
       <path
         d={linePath}
         fill="none"
         stroke={strokeColor}
-        strokeWidth="1.8"
+        strokeWidth="1.9"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle
-        cx={last.x}
-        cy={last.y}
-        r="2.6"
-        className="fill-[#12141A] dark:fill-white"
-      />
+
+      {activeCoord ? (
+        <g>
+          <line
+            x1={activeCoord.x}
+            y1={2}
+            x2={activeCoord.x}
+            y2={height - 2}
+            stroke={strokeColor}
+            strokeOpacity="0.5"
+            strokeWidth="1"
+            strokeDasharray="2 2"
+          />
+          <circle
+            cx={activeCoord.x}
+            cy={activeCoord.y}
+            r="5.2"
+            fill={strokeColor}
+            fillOpacity="0.22"
+          />
+          <circle
+            cx={activeCoord.x}
+            cy={activeCoord.y}
+            r="2.8"
+            fill={strokeColor}
+            stroke="#FFFFFF"
+            strokeWidth="1.2"
+          />
+        </g>
+      ) : (
+        <g>
+          {coords.slice(0, -1).map((c, idx) => (
+            <circle
+              key={idx}
+              cx={c.x}
+              cy={c.y}
+              r="1.3"
+              fill={strokeColor}
+              fillOpacity="0.45"
+            />
+          ))}
+          <circle
+            cx={last.x}
+            cy={last.y}
+            r="2.7"
+            className="fill-[#12141A] dark:fill-white"
+          />
+        </g>
+      )}
+
+      {coords.map((c, idx) => {
+        const prevX = idx === 0 ? 0 : (coords[idx - 1].x + c.x) / 2;
+        const nextX =
+          idx === coords.length - 1 ? width : (c.x + coords[idx + 1].x) / 2;
+        const pointInfo = series?.[idx];
+        const tooltipText = pointInfo
+          ? `${pointInfo.label}: ${pointInfo.formattedValue}`
+          : String(safePoints[idx]);
+        return (
+          <rect
+            key={idx}
+            x={prevX}
+            y={0}
+            width={Math.max(4, nextX - prevX)}
+            height={height}
+            fill="transparent"
+            className="cursor-pointer"
+            onMouseEnter={() => onHoverIndexChange?.(idx)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePinIndex?.(idx);
+            }}
+          >
+            <title>{tooltipText}</title>
+          </rect>
+        );
+      })}
     </svg>
   );
 };
@@ -122,8 +260,8 @@ export const WeeklyBarChart: React.FC<WeeklyBarChartProps> = ({
                   style={{ height: `${pct}%` }}
                   className={`w-full max-w-[26px] rounded-t-[8px] transition-all duration-200 ${
                     bar.isCurrent
-                      ? 'bg-[#12141A] dark:bg-white'
-                      : 'bg-[#8F94E8] group-hover:bg-[#767CE0]'
+                      ? 'bg-[#004B9B] dark:bg-[#F4C44E]'
+                      : 'bg-[#1FA4DC] group-hover:bg-[#168CC0]'
                   }`}
                 />
               </div>
@@ -225,14 +363,14 @@ export const FinanceDailyChart: React.FC<FinanceDailyChartProps> = ({ days }) =>
               width="20"
               height={h}
               rx="6"
-              fill="#8F94E8"
+              fill="#1FA4DC"
               opacity={0.92}
             />
           );
         })}
 
         {/* Profit solid ink line + round markers */}
-        <path d={profitPath} fill="none" stroke="#12141A" strokeWidth="1.8" />
+        <path d={profitPath} fill="none" stroke="#E5A924" strokeWidth="2.2" />
         {days.map((d, i) => (
           <g key={`m-${d.day}`}>
             <circle cx={getX(i)} cy={getY(d.profit)} r="3.5" fill="#12141A" />

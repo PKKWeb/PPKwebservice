@@ -30,12 +30,12 @@ const KANBAN_COLUMNS: {
   title: string;
   dotColor: string;
 }[] = [
-  { stage: 'new', title: 'Новий', dotColor: '#8F94E8' },
-  { stage: 'invoice', title: 'Виставлення рахунку (PDF)', dotColor: '#E0642B' },
-  { stage: 'awaiting_payment', title: 'Очікуємо оплату', dotColor: '#E0642B' },
-  { stage: 'picking', title: 'Комплектація на складі', dotColor: '#12141A' },
-  { stage: 'shipped_outlet', title: 'Відвантажено на точку', dotColor: '#12141A' },
-  { stage: 'shipped_np', title: 'Відправлено Новою Поштою', dotColor: '#5B6CE2' },
+  { stage: 'new', title: 'Новий', dotColor: '#1FA4DC' },
+  { stage: 'invoice', title: 'Чек передзамовлення', dotColor: '#E5A924' },
+  { stage: 'awaiting_payment', title: 'Очікуємо оплату', dotColor: '#D93829' },
+  { stage: 'picking', title: 'Комплектація на складі', dotColor: '#004B9B' },
+  { stage: 'shipped_outlet', title: 'Передано на точку видачі', dotColor: '#12141A' },
+  { stage: 'shipped_np', title: 'Відправлено Новою Поштою', dotColor: '#1FA4DC' },
   { stage: 'delivered', title: 'Доставлено', dotColor: '#3F9B5B' },
 ];
 
@@ -57,8 +57,8 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
   // New order form
   const [newClientId, setNewClientId] = useState(clients[0]?.id ?? 'cl-1');
-  const [newAmount, setNewAmount] = useState('14880');
-  const [newComment, setNewComment] = useState('Розлив Львівське світле 120 л, вобла 6 кг');
+  const [newAmount, setNewAmount] = useState('950');
+  const [newComment, setNewComment] = useState('Львівське світле 5 л, вобла 1 кг (самовивіз Центр)');
 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -99,7 +99,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   const handleCreateOrder = (e: React.FormEvent) => {
     e.preventDefault();
     const client = clients.find((c) => c.id === newClientId) ?? clients[0];
-    const parsedAmount = Math.max(500, Number(newAmount) || 14880);
+    const parsedAmount = Math.max(150, Number(newAmount) || 950);
     const created: Order = {
       id: `ord-${Date.now()}`,
       number: `№${1965 + orders.length}`,
@@ -328,7 +328,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                       }}
                       className={`rounded-[16px] p-3.5 transition-all cursor-pointer border min-w-0 overflow-hidden ${
                         order.highlighted
-                          ? 'bg-[#D6DAF7]/85 dark:bg-[#8F94E8]/25 border-[#8F94E8]/40'
+                          ? 'bg-[#DFF2FC]/85 dark:bg-[#1FA4DC]/20 border-[#1FA4DC]/40'
                           : 'bg-white/90 dark:bg-white/10 border-white hover:shadow-md'
                       }`}
                     >
@@ -357,9 +357,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                             }
                             className={`appearance-none max-w-full truncate pl-6 pr-6 py-1 rounded-full text-[11.5px] font-medium cursor-pointer focus:outline-none ${
                               order.stage === 'new'
-                                ? 'bg-[#DADCF7] text-[#3B408C]'
+                                ? 'bg-[#DFF2FC] text-[#004B9B]'
                                 : order.stage === 'picking' || order.stage === 'shipped_outlet'
-                                ? 'bg-[#12141A] text-white'
+                                ? 'bg-[#004B9B] text-white'
                                 : 'bg-black/5 dark:bg-white/15 text-[#12141A] dark:text-white'
                             }`}
                           >
@@ -374,7 +374,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                             style={{
                               backgroundColor:
                                 order.stage === 'picking' || order.stage === 'shipped_outlet'
-                                  ? '#8F94E8'
+                                  ? '#F4C44E'
                                   : col.dotColor,
                             }}
                           />
@@ -388,7 +388,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                           <div
                             style={{ width: `${order.progress}%` }}
                             className={`h-full rounded-full ${
-                              order.progress >= 60 ? 'bg-[#3F9B5B]' : 'bg-[#8F94E8]'
+                              order.progress >= 60 ? 'bg-[#3F9B5B]' : 'bg-[#1FA4DC]'
                             }`}
                           />
                         </div>
@@ -404,7 +404,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                         </span>
 
                         {order.paymentStatus === 'unpaid' && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#E0642B] text-white text-[10.5px] font-semibold whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded-full bg-[#D93829] text-white text-[10.5px] font-semibold whitespace-nowrap">
                             не оплачено
                           </span>
                         )}
@@ -415,8 +415,8 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                           </span>
                         )}
                         {order.paymentStatus === 'debt' && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[10.5px] font-semibold whitespace-nowrap tabular-nums">
-                            борг {formatCurrencyUk(order.debtAmount, 2)}
+                          <span className="px-2 py-0.5 rounded-full bg-[#FFF5D6] text-[#7A5400] text-[10.5px] font-semibold whitespace-nowrap tabular-nums">
+                            післяплата {formatCurrencyUk(order.debtAmount, 2)}
                           </span>
                         )}
                       </div>
@@ -426,7 +426,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                         {order.readinessDate && order.stage !== 'new' && (
                           <div className="flex items-center justify-between">
                             <span className="text-[#8A91A3]">Готовність</span>
-                            <span className="font-medium text-[#E0642B] tabular-nums">
+                            <span className="font-medium text-[#D93829] tabular-nums">
                               {order.readinessDate}
                             </span>
                           </div>
@@ -506,10 +506,10 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                       <span className="text-[#3F9B5B] font-medium">Оплачено</span>
                     ) : o.paymentStatus === 'debt' ? (
                       <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[12px] font-medium">
-                        Борг {formatCurrencyUk(o.debtAmount, 2)}
+                        Післяплата {formatCurrencyUk(o.debtAmount, 2)}
                       </span>
                     ) : (
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#E0642B] text-white text-[12px] font-medium">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#D93829] text-white text-[12px] font-medium">
                         Не оплачено
                       </span>
                     )}

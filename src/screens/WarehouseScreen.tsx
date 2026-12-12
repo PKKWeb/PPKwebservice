@@ -45,9 +45,9 @@ const CATEGORIES: ('Усі' | ProductCategory)[] = [
 ];
 
 const SHIPMENT_COLUMNS: { stage: ShipmentStage; title: string; dotColor: string }[] = [
-  { stage: 'new', title: 'Нове', dotColor: '#8F94E8' },
-  { stage: 'picking', title: 'Комплектується', dotColor: '#E0642B' },
-  { stage: 'shipped', title: 'Відвантажено', dotColor: '#12141A' },
+  { stage: 'new', title: 'Нове', dotColor: '#1FA4DC' },
+  { stage: 'picking', title: 'Комплектується', dotColor: '#E5A924' },
+  { stage: 'shipped', title: 'Відвантажено', dotColor: '#004B9B' },
   { stage: 'accepted', title: 'Прийнято', dotColor: '#3F9B5B' },
 ];
 
@@ -207,7 +207,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
 
             <div className="glass-card rounded-[24px] p-5 space-y-2 min-w-0 overflow-hidden">
               <div className="flex items-center gap-2 text-[13px] text-[#8A91A3] min-w-0">
-                <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 inline-flex items-center justify-center shrink-0 text-[#E0642B]">
+                <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 inline-flex items-center justify-center shrink-0 text-[#D93829]">
                   <AlertTriangle className="w-4 h-4" />
                 </span>
                 <span className="truncate">Закінчується на точках</span>
@@ -216,7 +216,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                 <span className="text-[clamp(22px,1.8vw,28px)] font-semibold text-[#12141A] dark:text-white tabular-nums whitespace-nowrap">
                   7 позицій
                 </span>
-                <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#E0642B] text-white text-[11px] font-semibold whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#D93829] text-white text-[11px] font-semibold whitespace-nowrap shrink-0">
                   поповнити
                 </span>
               </div>
@@ -347,12 +347,12 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                           </span>
                         )}
                         {status === 'Мало' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[12px] font-semibold">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#FFF5D6] text-[#7A5400] text-[12px] font-semibold">
                             Мало
                           </span>
                         )}
                         {status === 'Немає' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#E0642B]/15 text-[#E0642B] text-[12px] font-semibold">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#FDE8E6] text-[#D93829] text-[12px] font-semibold">
                             Немає
                           </span>
                         )}
@@ -415,7 +415,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                           <span className="text-[14.5px] font-bold text-[#12141A] dark:text-white truncate">
                             {sh.number} · {sh.outletShort}
                           </span>
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11px] font-semibold whitespace-nowrap shrink-0">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-semibold whitespace-nowrap shrink-0">
                             {sh.outletShort}
                           </span>
                         </div>
@@ -427,7 +427,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                             <div
                               style={{ width: `${pct}%` }}
                               className={`h-full rounded-full ${
-                                pct === 100 ? 'bg-[#3F9B5B]' : 'bg-[#8F94E8]'
+                                pct === 100 ? 'bg-[#3F9B5B]' : 'bg-[#1FA4DC]'
                               }`}
                             />
                           </div>
@@ -634,7 +634,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                           {item.location} · {item.packingInstruction}
                         </div>
                         {item.lowStockWarning && (
-                          <div className="text-[11.5px] font-semibold text-[#E0642B] mt-0.5">
+                          <div className="text-[11.5px] font-semibold text-[#D93829] mt-0.5">
                             {item.lowStockWarning}
                           </div>
                         )}

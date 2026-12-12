@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Calendar, Sparkles } from 'lucide-react';
 import type {
   AssistantConversation,
   AssistantMessage,
@@ -18,6 +18,7 @@ import type {
   PosCartItem,
   PosReceipt,
   Product,
+  RetailOutlet,
   UserProfile,
   WarehouseReceipt,
   WarehouseShipment,
@@ -48,8 +49,11 @@ import {
   canAccessScreen,
   createOrderFromLeadData,
   DEFAULT_USER_PROFILE,
+  filterTasksForUserLocation,
+  getDefaultScreenForUser,
   getEmployeeClassDef,
   getOrderProgressForStage,
+  resolvePosOutletForUser,
 } from './utils/businessLogic';
 import { formatCurrencyUk } from './utils/formatters';
 import { Sidebar } from './components/Sidebar';
@@ -77,6 +81,7 @@ import {
 const POS_STORAGE_KEY = 'pinta_pos_receipts_v1';
 const AUTH_SESSION_KEY = 'pinta_auth_session_v1';
 const PROFILE_STORAGE_KEY = 'pinta_user_profile_v1';
+const THEME_STORAGE_KEY = 'pinta_dark_mode_v1';
 
 interface AuthSessionUser {
   displayName: string;
@@ -93,8 +98,15 @@ export default function App() {
       const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed.fullName === 'string' && typeof parsed.email === 'string') {
-          return { ...DEFAULT_USER_PROFILE, ...parsed };
+        if (
+          parsed &&
+          typeof parsed.fullName === 'string' &&
+          typeof parsed.email === 'string' &&
+          parsed.classId !== 'sales_manager' &&
+          parsed.employeeId !== 'emp-2'
+        ) {
+          const seedMatch = SEED_EMPLOYEES.find((e) => e.employeeId === parsed.employeeId);
+          return { ...DEFAULT_USER_PROFILE, ...seedMatch, ...parsed };
         }
       }
     } catch {
@@ -118,7 +130,9 @@ export default function App() {
     return null;
   });
 
-  const [activeScreen, setActiveScreen] = useState<NavScreenId>('home');
+  const [activeScreen, setActiveScreen] = useState<NavScreenId>(() =>
+    getDefaultScreenForUser(userProfile, EMPLOYEE_CLASSES)
+  );
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [warehouseInitialTab, setWarehouseInitialTab] = useState<
     'stock' | 'shipments' | 'receipts' | 'inventory'
@@ -126,7 +140,13 @@ export default function App() {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -188,6 +208,11 @@ export default function App() {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, String(darkMode));
+    } catch {
+      // Ignore storage errors
     }
   }, [darkMode]);
 
@@ -255,9 +280,12 @@ export default function App() {
     setUserProfile(nextProfile);
     syncAuthSession(nextProfile, payload.rememberSession);
 
-    const targetScreen = canAccessScreen(nextProfile.classId, payload.initialScreen, classesMap)
-      ? payload.initialScreen
-      : 'home';
+    const targetScreen =
+      nextProfile.classId === 'cashier'
+        ? getDefaultScreenForUser(nextProfile, classesMap)
+        : canAccessScreen(nextProfile.classId, payload.initialScreen, classesMap)
+        ? payload.initialScreen
+        : getDefaultScreenForUser(nextProfile, classesMap);
     setActiveScreen(targetScreen);
     setSelectedOrderId(null);
     if (targetScreen === 'warehouse') {
@@ -287,11 +315,12 @@ export default function App() {
     syncAuthSession(nextEmp, true);
     setSelectedOrderId(null);
 
-    if (!canAccessScreen(nextEmp.classId, activeScreen, classesMap)) {
-      setActiveScreen('home');
-    }
+    const nextDefault = getDefaultScreenForUser(nextEmp, classesMap);
+    setActiveScreen(nextDefault);
+
     const cls = getEmployeeClassDef(nextEmp.classId, classesMap);
-    showToast(`Активний клас: ${nextEmp.displayName} (${cls.shortName})`);
+    const outletTag = nextEmp.assignedOutlet ? ` · ${nextEmp.assignedOutlet}` : '';
+    showToast(`Активний акаунт: ${nextEmp.displayName} (${cls.shortName}${outletTag})`);
   };
 
   const handleSaveProfile = (updated: UserProfile) => {
@@ -576,16 +605,17 @@ export default function App() {
   };
 
   const handleRecordPosSale = (
-    outlet: string,
+    outlet: RetailOutlet,
     items: PosCartItem[],
     paymentMethod: 'Готівка' | 'Картка'
   ) => {
-    const nextNum = (posReceipts[0]?.number ?? 147) + 1;
+    const safeOutlet = resolvePosOutletForUser(userProfile, outlet);
+    const nextNum = Math.max(140, ...posReceipts.map((r) => r.number)) + 1;
     const total = calculatePosCartTotal(items);
     const receipt: PosReceipt = {
       id: `pos-${Date.now()}`,
       number: nextNum,
-      outlet,
+      outlet: safeOutlet,
       date: '08.12.2026',
       time: '16:05',
       items,
@@ -600,7 +630,7 @@ export default function App() {
         id: `op-${Date.now()}`,
         date: '09.12',
         document: `Чек №${nextNum}`,
-        counterparty: `Роздріб · ${outlet}`,
+        counterparty: `Роздріб · ${safeOutlet}`,
         type: 'Дохід',
         method: paymentMethod,
         amount: total,
@@ -612,16 +642,16 @@ export default function App() {
       prev.map((p) => {
         const sold = items.find((i) => i.productId === p.id);
         if (!sold) return p;
-        if (outlet === 'Точка «Центр»') {
+        if (safeOutlet === 'Точка «Центр»') {
           return { ...p, stockCenter: Math.max(0, Math.round((p.stockCenter - sold.qty) * 100) / 100) };
         }
-        if (outlet === 'Точка «Привоз»') {
+        if (safeOutlet === 'Точка «Привоз»') {
           return { ...p, stockPrivoz: Math.max(0, Math.round((p.stockPrivoz - sold.qty) * 100) / 100) };
         }
         return { ...p, stockTairova: Math.max(0, Math.round((p.stockTairova - sold.qty) * 100) / 100) };
       })
     );
-    showToast(`Чек №${nextNum} (${formatCurrencyUk(total, 2)}) збережено офлайн`);
+    showToast(`Чек №${nextNum} · ${safeOutlet} (${formatCurrencyUk(total, 2)}) збережено`);
   };
 
   const handleExport1C = () => {
@@ -649,12 +679,47 @@ export default function App() {
     );
   }
 
+  const activeNavKey =
+    effectiveScreen === 'warehouse' && warehouseInitialTab === 'shipments'
+      ? 'shipments'
+      : effectiveScreen;
+
+  const SHELL_SCREEN_TITLES: Record<string, string> = {
+    home: 'Головна',
+    orders: activeOrder ? `Замовлення ${activeOrder.number}` : 'Замовлення',
+    leads: 'Ліди',
+    chats: 'Чати',
+    clients: 'Клієнти',
+    products: 'Товари',
+    warehouse: 'Склад',
+    shipments: 'Відвантаження',
+    pos: 'Каса',
+    finance: 'Фінанси',
+    tasks: 'Задачі',
+    assistant: 'Асистент',
+    errors: 'Помилки',
+    trash: 'Кошик',
+    settings: 'Налаштування',
+  };
+  const currentWindowTitle = SHELL_SCREEN_TITLES[activeNavKey] ?? 'Пивна Кают Компанія';
+
   return (
-    <div className="pinta-canvas min-h-screen flex gap-3.5 p-2.5 md:p-[10px]">
+    <div className="emerald-shell-canvas h-screen overflow-hidden flex p-3 min-[860px]:p-[16px]">
       <Sidebar
         activeScreen={effectiveScreen}
+        activeNavKey={activeNavKey}
+        classId={userProfile.classId}
         allowedScreens={allowedScreens}
         onSelectScreen={handleSelectScreen}
+        onOpenShipments={() => {
+          if (!canAccessScreen(userProfile.classId, 'warehouse', classesMap)) {
+            showToast(`Розділ недоступний для класу «${activeClassDef.shortName}»`);
+            return;
+          }
+          setWarehouseInitialTab('shipments');
+          setActiveScreen('warehouse');
+          setSelectedOrderId(null);
+        }}
         leadsBadge={leadsBadge}
         chatsBadge={chatsBadge}
         collapsed={sidebarCollapsed}
@@ -666,12 +731,55 @@ export default function App() {
         onCloseMobile={() => setMobileMenuOpen(false)}
         userName={userProfile.displayName}
         userInitial={userProfile.initial}
-        userClassLabel={activeClassDef.shortName}
+        userClassLabel={
+          userProfile.assignedOutlet
+            ? `Каса · ${userProfile.assignedOutlet.replace('Точка «', '').replace('»', '')}`
+            : activeClassDef.shortName
+        }
         onOpenProfile={() => setProfileOpen(true)}
         onLogout={handleLogout}
       />
 
-      <main className="flex-1 min-w-0 px-1.5 md:px-3 pt-1.5">
+      <main
+        className={`emerald-main-window relative z-20 flex-1 min-w-0 flex flex-col overflow-hidden rounded-t-[24px] rounded-b-[20px] min-[860px]:rounded-[28px] transition-[margin-left] duration-[260ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+          sidebarCollapsed ? 'min-[860px]:ml-[16px]' : 'min-[860px]:-ml-[28px]'
+        }`}
+      >
+        {/* Fixed top-left window header with 36px outlined calendar button + section title */}
+        <div className="shrink-0 flex items-center justify-between gap-3 px-4 pt-3.5 pb-2.5 min-[860px]:px-7 min-[860px]:pt-4 min-[860px]:pb-3 border-b border-[#E6EAE8] dark:border-white/10">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (canAccessScreen(userProfile.classId, 'tasks', classesMap)) {
+                  handleSelectScreen('tasks');
+                } else {
+                  handleSelectScreen('home');
+                }
+              }}
+              aria-label="Календар та задачі на сьогодні"
+              title="Перейти до задач на сьогодні (08.12.2026)"
+              className="w-9 h-9 rounded-[10px] border border-[#DCE4EE] dark:border-white/15 bg-white dark:bg-white/5 hover:bg-[#F4F6F9] dark:hover:bg-white/10 text-[#12141A] dark:text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#004B9B] focus-visible:outline-offset-2"
+            >
+              <Calendar className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+            <div className="flex items-baseline gap-2 min-w-0">
+              <span className="text-[15px] font-semibold text-[#12141A] dark:text-white truncate">
+                {currentWindowTitle}
+              </span>
+              <span className="hidden sm:inline text-[12.5px] text-[#6C788C] truncate">
+                · Пивна Кают Компанія
+              </span>
+            </div>
+          </div>
+
+          <span className="text-[12px] font-medium text-[#8A91A3] tabular-nums shrink-0">
+            вт, 08.12.2026
+          </span>
+        </div>
+
+        {/* Scrollable page body inside the fixed window frame */}
+        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 pt-4 pb-24 min-[860px]:px-7 min-[860px]:py-5">
         {effectiveScreen === 'home' && (
           <HomeScreen
             period={dashboardPeriod}
@@ -688,7 +796,7 @@ export default function App() {
             onNavigate={handleSelectScreen}
             onOpenMyTelegramChat={handleOpenMyTelegramChat}
             onOpenProfile={() => setProfileOpen(true)}
-            onCreateShipmentFromLowStock={() => handleCreateShipment('Точка «Центр»')}
+            onCreateShipmentFromLowStock={(outlet) => handleCreateShipment(outlet)}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
@@ -829,6 +937,10 @@ export default function App() {
           <PosScreen
             products={products}
             receipts={posReceipts}
+            lockedOutlet={
+              userProfile.classId === 'cashier' ? userProfile.assignedOutlet : undefined
+            }
+            cashierName={userProfile.classId === 'cashier' ? userProfile.displayName : undefined}
             onRecordSale={handleRecordPosSale}
             onExport1C={handleExport1C}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -846,6 +958,8 @@ export default function App() {
         {effectiveScreen === 'tasks' && (
           <TasksScreen
             tasks={tasks}
+            currentUser={userProfile}
+            employees={employees}
             onToggleTask={(id) =>
               setTasks((prev) =>
                 prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t))
@@ -853,7 +967,7 @@ export default function App() {
             }
             onAddTask={(task) => {
               setTasks((prev) => [task, ...prev]);
-              showToast('Задачу додано');
+              showToast(`Задачу додано (${task.location})`);
             }}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
@@ -940,6 +1054,7 @@ export default function App() {
         {effectiveScreen === 'trash' && (
           <TrashScreen onOpenMobileMenu={() => setMobileMenuOpen(true)} />
         )}
+        </div>
       </main>
 
       {/* Global Search Modal */}
@@ -975,7 +1090,9 @@ export default function App() {
         activeOrdersCount={
           orders.filter((o) => o.stage !== 'delivered' && o.stage !== 'cancelled').length
         }
-        openTasksCount={tasks.filter((t) => !t.completed).length}
+        openTasksCount={
+          filterTasksForUserLocation(tasks, userProfile).filter((t) => !t.completed).length
+        }
       />
 
       {/* Fixed bottom-right Floating Pill Button 'Асистент' */}
@@ -985,10 +1102,10 @@ export default function App() {
           onClick={() => handleSelectScreen('assistant')}
           aria-label="Відкрити Асистент"
           className={`${
-            effectiveScreen === 'pos' ? 'hidden md:inline-flex' : 'inline-flex'
-          } fixed right-5 bottom-5 z-30 h-11 px-4 rounded-full items-center justify-center gap-2 bg-gradient-to-r from-[#8F94E8]/85 to-[#B6B8F4]/90 backdrop-blur-md border border-white/80 text-[#12141A] text-[13.5px] font-semibold shadow-lg hover:scale-[1.02] transition-transform cursor-pointer whitespace-nowrap`}
+            effectiveScreen === 'pos' ? 'hidden min-[860px]:inline-flex' : 'inline-flex'
+          } fixed right-5 min-[860px]:right-7 bottom-[84px] min-[860px]:bottom-6 z-30 h-11 px-4 rounded-full items-center justify-center gap-2 bg-[#004B9B] hover:bg-[#063B7A] border border-white/25 text-white text-[13.5px] font-semibold shadow-lg hover:scale-[1.02] transition-all cursor-pointer whitespace-nowrap`}
         >
-          <Sparkles className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+          <Sparkles className="w-4 h-4 text-[#F4C44E] shrink-0" strokeWidth={1.9} />
           Асистент
         </button>
       )}

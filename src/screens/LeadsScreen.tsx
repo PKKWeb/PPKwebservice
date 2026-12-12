@@ -29,18 +29,18 @@ const LEAD_COLUMNS: {
   dotColor: string;
   cardStyle: 'new' | 'normal' | 'orange_outline' | 'accent_outline' | 'dashed';
 }[] = [
-  { stage: 'new', title: 'Новий', dotColor: '#8F94E8', cardStyle: 'new' },
-  { stage: 'in_progress', title: 'В роботі', dotColor: '#12141A', cardStyle: 'normal' },
+  { stage: 'new', title: 'Новий', dotColor: '#1FA4DC', cardStyle: 'new' },
+  { stage: 'in_progress', title: 'В роботі', dotColor: '#004B9B', cardStyle: 'normal' },
   {
     stage: 'quote_sent',
     title: 'Розрахунок надіслано',
-    dotColor: '#E0642B',
+    dotColor: '#D93829',
     cardStyle: 'orange_outline',
   },
   {
     stage: 'thinking',
     title: 'Клієнт думає',
-    dotColor: '#8F94E8',
+    dotColor: '#E5A924',
     cardStyle: 'accent_outline',
   },
   { stage: 'postponed', title: 'Відклав', dotColor: '#8A91A3', cardStyle: 'dashed' },
@@ -99,7 +99,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
       need: formNeed.trim(),
       stage: newLeadModalStage ?? 'new',
       tasksCount: 1,
-      estimatedAmount: 9600,
+      estimatedAmount: 950,
     });
     setFormClient('');
     setFormNeed('');
@@ -239,11 +239,11 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                   {colLeads.map((lead) => {
                     const cardClass =
                       col.cardStyle === 'new'
-                        ? 'bg-[#D6DAF7]/85 dark:bg-[#8F94E8]/25 border-[#8F94E8]/35'
+                        ? 'bg-[#DFF2FC]/85 dark:bg-[#1FA4DC]/20 border-[#1FA4DC]/35'
                         : col.cardStyle === 'orange_outline'
-                        ? 'bg-white/90 dark:bg-white/10 border-[#E0642B]/55'
+                        ? 'bg-white/90 dark:bg-white/10 border-[#D93829]/55'
                         : col.cardStyle === 'accent_outline'
-                        ? 'bg-white/90 dark:bg-white/10 border-[#8F94E8]/55'
+                        ? 'bg-[#FFF5D6]/65 dark:bg-[#E5A924]/15 border-[#E5A924]/55'
                         : col.cardStyle === 'dashed'
                         ? 'bg-white/75 dark:bg-white/5 border-dashed border-[#8A91A3]/45'
                         : 'bg-white/92 dark:bg-white/10 border-white';
@@ -280,7 +280,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                             <button
                               type="button"
                               onClick={() => onConvertLeadToOrder(lead)}
-                              className="text-[11px] font-medium text-[#3B408C] hover:underline cursor-pointer"
+                              className="text-[11px] font-medium text-[#004B9B] dark:text-[#7CD4F8] hover:underline cursor-pointer"
                             >
                               → в замовлення
                             </button>
@@ -288,7 +288,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
 
                           <div className="flex items-center gap-2 text-[11.5px] tabular-nums">
                             {lead.overdueTasksCount && (
-                              <span className="inline-flex items-center gap-0.5 text-[#E0642B] font-semibold">
+                              <span className="inline-flex items-center gap-0.5 text-[#D93829] font-semibold">
                                 <CheckSquare className="w-3.5 h-3.5" />
                                 {lead.overdueTasksCount}
                               </span>
@@ -377,7 +377,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
 
             <div className="space-y-1">
               <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="lead-client">
-                Заклад / Клієнт
+                Покупець
               </label>
               <input
                 id="lead-client"
@@ -385,7 +385,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                 required
                 value={formClient}
                 onChange={(e) => setFormClient(e.target.value)}
-                placeholder="Наприклад: Бар «Порт»"
+                placeholder="Наприклад: Андрій Коваленко"
                 className="w-full h-10 px-3.5 rounded-[12px] bg-white/85 border border-black/10 text-[14px] focus:outline-none"
               />
             </div>
@@ -432,7 +432,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                 rows={3}
                 value={formNeed}
                 onChange={(e) => setFormNeed(e.target.value)}
-                placeholder="Що саме цікавить: кеги, пляшкове, снеки…"
+                placeholder="Що саме цікавить: розливне, пляшкове, снеки, самовивіз…"
                 className="w-full p-3 rounded-[12px] bg-white/85 border border-black/10 text-[13.5px] focus:outline-none"
               />
             </div>

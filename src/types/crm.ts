@@ -156,15 +156,15 @@ export interface ChatThread {
 export interface Client {
   id: string;
   name: string;
-  type: 'Бар' | 'Паб' | 'Ресторація' | 'Магазин' | 'Готель' | 'Дистриб’ютор';
-  edrpou: string;
+  type: 'VIP-картка' | 'Постійний гість' | 'Клуб лояльності' | 'Передзамовлення';
+  loyaltyCard: string;
   contactName: string;
   phone: string;
   email: string;
   telegram: string;
   city: string;
   address: string;
-  outletsCount: number;
+  preferredOutlet: RetailOutlet;
   ordersCount: number;
   totalRevenue: number;
   totalProfit: number;
@@ -244,6 +244,13 @@ export interface FinanceOperation {
 
 export type TaskPriority = 'high' | 'medium' | 'low';
 
+export type RetailOutlet = 'Точка «Центр»' | 'Точка «Таїрова»' | 'Точка «Привоз»';
+
+export type WorkLocation =
+  | RetailOutlet
+  | 'Головний склад'
+  | 'Офіс · Усі точки';
+
 export interface CrmTask {
   id: string;
   title: string;
@@ -257,6 +264,11 @@ export interface CrmTask {
   priority: TaskPriority;
   completed: boolean;
   groupClient?: string;
+  location: WorkLocation;
+  assignedBy: string;
+  assignedByRole: 'Керівник' | 'Самостійно' | 'Система';
+  assigneeEmployeeId?: string;
+  assigneeName?: string;
 }
 
 export interface AssistantMessage {
@@ -294,7 +306,6 @@ export interface AutomationRule {
 
 export type EmployeeClassId =
   | 'owner'
-  | 'sales_manager'
   | 'warehouse_keeper'
   | 'cashier'
   | 'accountant';
@@ -329,8 +340,15 @@ export interface UserProfile {
   hireDate: string;
   workSchedule: string;
   primaryOutlet: string;
+  assignedOutlet?: RetailOutlet;
   shiftStatus: 'На зміні' | 'У виїзді' | 'Поза офісом';
   telegramAlerts: boolean;
+}
+
+export interface SparklineDataPoint {
+  label: string;
+  value: number;
+  formattedValue: string;
 }
 
 export interface ClassHomeKpi {
@@ -341,6 +359,7 @@ export interface ClassHomeKpi {
   subText: string;
   isHero?: boolean;
   sparkline?: number[];
+  sparklinePoints?: SparklineDataPoint[];
   tone?: 'default' | 'accent' | 'warning' | 'success';
 }
 
@@ -354,6 +373,7 @@ export interface ClassHomeBreakdownItem {
 
 export interface ClassHomeStats {
   classId: EmployeeClassId;
+  activeLocation: string;
   sectionTitle: string;
   sectionSubtitle: string;
   periodLabel: string;
@@ -368,4 +388,5 @@ export interface ClassHomeStats {
   panelSummaryText: string;
   breakdown: ClassHomeBreakdownItem[];
 }
+
 

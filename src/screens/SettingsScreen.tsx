@@ -196,7 +196,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
                               {def.name}
                             </h3>
-                            <span className="px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11px] font-semibold">
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-semibold">
                               {def.allowedScreens.length} з 14 модулів
                             </span>
                           </div>
@@ -228,6 +228,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                       {emp.fullName}
                                     </div>
                                     <div className="text-[11.5px] text-[#5D6475] dark:text-[#B5BDCE] truncate">
+                                      {emp.assignedOutlet ? `${emp.assignedOutlet} · ` : ''}
                                       {emp.telegram} · {emp.email}
                                     </div>
                                   </div>
@@ -239,7 +240,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     onClick={() => onOpenEmployeeChat(emp.telegramThreadId)}
                                     className="h-8 px-2.5 rounded-full bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-white"
                                   >
-                                    <Send className="w-3 h-3 text-[#3B408C]" />
+                                    <Send className="w-3 h-3 text-[#004B9B]" />
                                     <span>Telegram</span>
                                   </button>
 
@@ -349,7 +350,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <div className="glass-card rounded-[24px] p-5 space-y-3 min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between gap-3 pb-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-8 h-8 rounded-[10px] bg-[#DADCF7] text-[#3B408C] inline-flex items-center justify-center shrink-0">
+                    <span className="w-8 h-8 rounded-[10px] bg-[#DFF2FC] text-[#004B9B] inline-flex items-center justify-center shrink-0">
                       <Send className="w-4 h-4" />
                     </span>
                     <div className="min-w-0">
@@ -467,7 +468,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[13.5px]">
                 <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
                   <div className="text-[12px] text-[#8A91A3]">Назва компанії</div>
-                  <div className="font-semibold">ТОВ «Пінта Південь» (Одеса)</div>
+                  <div className="font-semibold">ТОВ «Пивна Кают Компанія» (Одеса)</div>
                 </div>
                 <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
                   <div className="text-[12px] text-[#8A91A3]">Роль поточного користувача</div>

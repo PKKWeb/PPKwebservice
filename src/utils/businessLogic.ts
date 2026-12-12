@@ -12,8 +12,11 @@ import type {
   PosCartItem,
   PosReceipt,
   Product,
+  RetailOutlet,
+  SparklineDataPoint,
   UserProfile,
   WarehouseShipment,
+  WorkLocation,
 } from '../types/crm';
 import {
   EMPLOYEE_CLASSES,
@@ -21,6 +24,108 @@ import {
   SEED_EMPLOYEES,
 } from '../data/employeesData';
 import { formatCurrencyUk, formatNumberUk, formatQtyUk } from './formatters';
+
+export const RETAIL_OUTLETS: RetailOutlet[] = [
+  'Точка «Центр»',
+  'Точка «Таїрова»',
+  'Точка «Привоз»',
+];
+
+export const WORK_LOCATIONS: WorkLocation[] = [
+  'Точка «Центр»',
+  'Точка «Таїрова»',
+  'Точка «Привоз»',
+  'Головний склад',
+  'Офіс · Усі точки',
+];
+
+export const STANDARD_MAIN_NAV_ORDER: NavScreenId[] = [
+  'home',
+  'orders',
+  'leads',
+  'chats',
+  'clients',
+  'products',
+  'warehouse',
+  'pos',
+  'finance',
+  'tasks',
+  'assistant',
+];
+
+export const CASHIER_MAIN_NAV_ORDER: NavScreenId[] = [
+  'pos',
+  'home',
+  'products',
+  'chats',
+  'tasks',
+  'assistant',
+  'orders',
+  'leads',
+  'clients',
+  'warehouse',
+  'finance',
+];
+
+export function getOrderedMainNavIds(
+  classId: EmployeeClassId,
+  allowedScreens: NavScreenId[]
+): NavScreenId[] {
+  const order = classId === 'cashier' ? CASHIER_MAIN_NAV_ORDER : STANDARD_MAIN_NAV_ORDER;
+  return order.filter((id) => id === 'home' || allowedScreens.includes(id));
+}
+
+export function getDefaultScreenForUser(
+  user: Pick<UserProfile, 'classId'>,
+  customClasses: Record<EmployeeClassId, EmployeeClassDefinition> = EMPLOYEE_CLASSES
+): NavScreenId {
+  if (user.classId === 'cashier' && canAccessScreen('cashier', 'pos', customClasses)) {
+    return 'pos';
+  }
+  return 'home';
+}
+
+export function resolvePosOutletForUser(
+  user: Pick<UserProfile, 'classId' | 'assignedOutlet'>,
+  requestedOutlet: RetailOutlet
+): RetailOutlet {
+  if (user.classId === 'cashier' && user.assignedOutlet) {
+    return user.assignedOutlet;
+  }
+  return requestedOutlet;
+}
+
+export function getProductStockForOutlet(product: Product, outlet: RetailOutlet): number {
+  if (outlet === 'Точка «Центр»') return product.stockCenter;
+  if (outlet === 'Точка «Привоз»') return product.stockPrivoz;
+  return product.stockTairova;
+}
+
+export function canAssignTaskToLocation(
+  user: Pick<UserProfile, 'classId' | 'assignedOutlet'>,
+  targetLocation: WorkLocation
+): boolean {
+  if (user.classId === 'cashier') {
+    return Boolean(user.assignedOutlet && targetLocation === user.assignedOutlet);
+  }
+  return true;
+}
+
+export function filterTasksForUserLocation(
+  tasks: CrmTask[],
+  user: Pick<UserProfile, 'classId' | 'employeeId' | 'assignedOutlet'>,
+  locationFilter: string = 'Усі локації'
+): CrmTask[] {
+  if (user.classId === 'cashier' && user.assignedOutlet) {
+    return tasks.filter(
+      (t) => t.location === user.assignedOutlet || t.assigneeEmployeeId === user.employeeId
+    );
+  }
+  if (!locationFilter || locationFilter === 'Усі локації') {
+    return tasks;
+  }
+  return tasks.filter((t) => t.location === locationFilter);
+}
 
 export interface DashboardMetrics {
   periodLabel: string;
@@ -280,10 +385,10 @@ export function getOrderProgressForStage(stage: OrderStage): number {
 export function getOrderStageLabel(stage: OrderStage): string {
   const map: Record<OrderStage, string> = {
     new: 'Новий',
-    invoice: 'Виставлення рахунку (PDF)',
+    invoice: 'Чек передзамовлення',
     awaiting_payment: 'Очікуємо оплату',
     picking: 'Комплектація на складі',
-    shipped_outlet: 'Відвантажено на точку',
+    shipped_outlet: 'Передано на точку видачі',
     shipped_np: 'Відправлено Новою Поштою',
     shipped_courier: 'Відправлено нашим кур’єром',
     ready_warehouse: 'Готово · на складі',
@@ -381,7 +486,7 @@ export function createOrderFromLeadData(
       {
         productId: 'prod-1',
         productName: 'Львівське світле (розлив)',
-        qty: 90,
+        qty: 5,
         unit: 'л',
         price: 62,
       },
@@ -595,6 +700,62 @@ const PERIOD_SCALE: Record<DashboardPeriod, number> = {
   year: 3.7,
 };
 
+interface OutletProfileConfig {
+  share: number;
+  seededSum: number;
+  seededCount: number;
+  cardPct: number;
+  cashPct: number;
+  deltaPct: string;
+  avgSec: number;
+  topBeer: string;
+  snacksPct: string;
+  kasaTitle: string;
+  color: string;
+}
+
+const OUTLET_STAT_CONFIG: Record<RetailOutlet, OutletProfileConfig> = {
+  'Точка «Центр»': {
+    share: 0.44,
+    seededSum: 1618,
+    seededCount: 3,
+    cardPct: 58,
+    cashPct: 42,
+    deltaPct: '↑ 17%',
+    avgSec: 52,
+    topBeer: 'Львівське світле',
+    snacksPct: '64%',
+    kasaTitle: 'Каса №1',
+    color: '#1FA4DC',
+  },
+  'Точка «Таїрова»': {
+    share: 0.33,
+    seededSum: 1213,
+    seededCount: 2,
+    cardPct: 64,
+    cashPct: 36,
+    deltaPct: '↑ 14%',
+    avgSec: 48,
+    topBeer: 'Чернігівське Біле',
+    snacksPct: '69%',
+    kasaTitle: 'Каса №2',
+    color: '#12141A',
+  },
+  'Точка «Привоз»': {
+    share: 0.23,
+    seededSum: 795,
+    seededCount: 2,
+    cardPct: 49,
+    cashPct: 51,
+    deltaPct: '↑ 11%',
+    avgSec: 44,
+    topBeer: 'Одеський Пільзнер',
+    snacksPct: '57%',
+    kasaTitle: 'Каса №3',
+    color: '#3F9B5B',
+  },
+};
+
 export interface ClassStatsContext {
   orders: Order[];
   products: Product[];
@@ -602,6 +763,207 @@ export interface ClassStatsContext {
   posReceipts: PosReceipt[];
   shipments?: WarehouseShipment[];
   leads?: Lead[];
+  userOutlet?: RetailOutlet;
+  selectedLocation?: string;
+}
+
+function distributeTotalAcrossBars(
+  total: number,
+  bars: { label: string; value: number }[]
+): number[] {
+  if (bars.length === 0) return [];
+  const safeTotal = Math.max(0, Math.round(total));
+  const sumWeights = bars.reduce((s, b) => s + Math.max(0, b.value), 0);
+  if (sumWeights <= 0) {
+    const base = Math.floor(safeTotal / bars.length);
+    const rem = safeTotal - base * bars.length;
+    return bars.map((_, i) => base + (i === bars.length - 1 ? rem : 0));
+  }
+  const raw = bars.map((b) => (Math.max(0, b.value) / sumWeights) * safeTotal);
+  const floored = raw.map((v) => Math.floor(v));
+  let remainder = safeTotal - floored.reduce((s, v) => s + v, 0);
+  const rankedIndices = raw
+    .map((v, idx) => ({ idx, frac: v - floored[idx] }))
+    .sort((a, b) => b.frac - a.frac);
+  for (let i = 0; i < rankedIndices.length && remainder > 0; i += 1) {
+    floored[rankedIndices[i].idx] += 1;
+    remainder -= 1;
+  }
+  return floored;
+}
+
+function buildSparklineFromValues(
+  bars: { label: string }[],
+  values: number[],
+  formatter: (val: number) => string
+): { sparkline: number[]; sparklinePoints: SparklineDataPoint[] } {
+  const sparkline = values.map((v) => Number(v.toFixed(2)));
+  const sparklinePoints = bars.map((b, idx) => {
+    const val = sparkline[idx] ?? 0;
+    return {
+      label: b.label,
+      value: val,
+      formattedValue: formatter(val),
+    };
+  });
+  return { sparkline, sparklinePoints };
+}
+
+function buildRetailOutletStats(
+  outlet: RetailOutlet,
+  period: DashboardPeriod,
+  context: ClassStatsContext,
+  classId: EmployeeClassId = 'cashier'
+): ClassHomeStats {
+  const m = getDashboardMetricsForPeriod(period);
+  const scale = PERIOD_SCALE[period];
+  const cfg = OUTLET_STAT_CONFIG[outlet];
+
+  const outletReceipts = context.posReceipts.filter((r) => r.outlet === outlet);
+  const outletReceiptsSum = outletReceipts.reduce((s, r) => s + r.total, 0);
+  const extraSum = Math.max(0, outletReceiptsSum - cfg.seededSum);
+  const extraCount = outletReceipts.length - cfg.seededCount;
+
+  const totalNetworkBase = 562235;
+  const outletRevenue = Math.round(totalNetworkBase * cfg.share * scale) + extraSum;
+  const outletChecks = Math.max(2, Math.round(1482 * cfg.share * scale) + extraCount);
+  const outletAvgCheck = Math.round(outletRevenue / Math.max(1, outletChecks));
+  const outletLitres = Math.round(5420 * cfg.share * scale);
+
+  const outletOffline = outletReceipts.filter((r) => r.offlineSaved).length;
+  const outletPending1C = outletReceipts.filter((r) => !r.exportedTo1C).length;
+  const outletLowStock = context.products.filter(
+    (p) => getProductStockForOutlet(p, outlet) <= Math.min(p.minStock, 20)
+  ).length;
+  const outletOpenTasks = context.tasks.filter(
+    (t) => !t.completed && t.location === outlet
+  ).length;
+  const outletOverdueTasks = context.tasks.filter(
+    (t) => !t.completed && t.isOverdue && t.location === outlet
+  ).length;
+
+  const outletBars = m.weeklyBars.map((b, idx) => {
+    const baseVal = Math.round(b.value * 0.31 * cfg.share);
+    const isLast = b.isCurrent || idx === m.weeklyBars.length - 1;
+    return {
+      ...b,
+      value: isLast ? baseVal + extraSum : baseVal,
+    };
+  });
+  const outletRevSeries = buildSparklineFromValues(
+    outletBars,
+    outletBars.map((b) => b.value),
+    (v) => formatCurrencyUk(v)
+  );
+  const outletCheckCounts = distributeTotalAcrossBars(outletChecks, outletBars);
+  const outletChecksSeries = buildSparklineFromValues(
+    outletBars,
+    outletCheckCounts,
+    (v) => `${formatNumberUk(v)} чек.`
+  );
+
+  return {
+    classId,
+    activeLocation: outlet,
+    sectionTitle: `Каса POS · ${outlet}`,
+    sectionSubtitle: `${cfg.kasaTitle} · продажі, чеки та задачі саме цієї локації`,
+    periodLabel: m.periodLabel,
+    chartTitle: `Виторг локації: ${outlet}`,
+    chartTargetScreen: classId === 'cashier' ? 'pos' : 'finance',
+    chartSummary: [
+      { label: 'виторг точки', valueText: formatCurrencyUk(outletRevenue) },
+      { label: 'пробито чеків', valueText: formatNumberUk(outletChecks) },
+      { label: 'середній чек', valueText: formatCurrencyUk(outletAvgCheck) },
+    ],
+    chartBars: outletBars,
+    kpis: [
+      {
+        id: 'pos_rev',
+        label: `Виторг (${outlet.replace('Точка ', '')})`,
+        valueText: formatCurrencyUk(outletRevenue),
+        deltaText: `${cfg.deltaPct} ${m.comparisonChip}`,
+        subText: `${formatNumberUk(outletChecks)} чеків на локації`,
+        isHero: true,
+        ...outletRevSeries,
+      },
+      {
+        id: 'pos_avg',
+        label: 'Середній чек точки',
+        valueText: formatCurrencyUk(outletAvgCheck),
+        deltaText: '↑ 8% до вчора',
+        subText: `${cfg.kasaTitle} · пиво + снеки`,
+      },
+      {
+        id: 'pos_receipts',
+        label: 'Чеки локації',
+        valueText: formatNumberUk(outletChecks),
+        deltaText: `${cfg.deltaPct} ${m.comparisonChip}`,
+        subText: `середній час чеку ${cfg.avgSec} сек`,
+        ...outletChecksSeries,
+      },
+      {
+        id: 'pay_split',
+        label: 'Картка / Готівка',
+        valueText: `${cfg.cardPct}% / ${cfg.cashPct}%`,
+        deltaText: `${outletReceipts.length} чеків у журналі`,
+        subText: `оплата по ${outlet.replace('Точка ', '')}`,
+      },
+      {
+        id: 'offline_q',
+        label: 'Офлайн-чеків локації',
+        valueText: `${outletOffline} чек.`,
+        subText: `${outletPending1C} очікують вивантаження в 1С`,
+        tone: outletPending1C > 0 ? 'warning' : 'success',
+      },
+      {
+        id: 'litres_sold',
+        label: 'Налито на точці',
+        valueText: formatQtyUk(outletLitres, 'л'),
+        subText: `лідер: ${cfg.topBeer}`,
+      },
+      {
+        id: 'outlet_low',
+        label: 'Закінчується на точці',
+        valueText: `${outletLowStock} поз.`,
+        subText: `нижче мінімуму на ${outlet.replace('Точка ', '')}`,
+        tone: outletLowStock > 0 ? 'warning' : 'success',
+      },
+      {
+        id: 'outlet_tasks',
+        label: 'Задачі локації',
+        valueText: `${outletOpenTasks} відкр.`,
+        subText:
+          outletOverdueTasks > 0
+            ? `${outletOverdueTasks} прострочена · снеки ${cfg.snacksPct}`
+            : `усі в графіку · снеки ${cfg.snacksPct}`,
+        tone: outletOverdueTasks > 0 ? 'warning' : 'success',
+      },
+    ],
+    panelTitle: 'Частка локацій мережі',
+    panelSubtitle: `активна: ${outlet}`,
+    panelTargetScreen: classId === 'cashier' ? 'pos' : 'finance',
+    panelSummaryText: `${formatCurrencyUk(outletRevenue)} — ${Math.round(
+      cfg.share * 100
+    )}% роздробу мережі`,
+    breakdown: RETAIL_OUTLETS.map((ro) => {
+      const roCfg = OUTLET_STAT_CONFIG[ro];
+      const roRev =
+        Math.round(totalNetworkBase * roCfg.share * scale) +
+        Math.max(
+          0,
+          context.posReceipts
+            .filter((r) => r.outlet === ro)
+            .reduce((s, r) => s + r.total, 0) - roCfg.seededSum
+        );
+      return {
+        label: `${ro} (${roCfg.kasaTitle})${ro === outlet ? ' · ваша' : ''}`,
+        subLabel: `${Math.round(roCfg.share * 100)}% роздрібного потоку`,
+        amountText: formatCurrencyUk(roRev),
+        pct: Math.round(roCfg.share * 100),
+        color: roCfg.color,
+      };
+    }),
+  };
 }
 
 export function getClassHomeStats(
@@ -629,15 +991,42 @@ export function getClassHomeStats(
     .reduce((s, p) => s + p.stockWarehouse, 0);
 
   const pending1CReceipts = context.posReceipts.filter((r) => !r.exportedTo1C).length;
-  const offlineReceipts = context.posReceipts.filter((r) => r.offlineSaved).length;
-  const posLiveExtra = context.posReceipts.reduce((s, r) => s + r.total, 0);
   const openTasks = context.tasks.filter((t) => !t.completed).length;
 
   if (classId === 'owner') {
+    const selectedLoc = context.selectedLocation;
+    if (selectedLoc && (RETAIL_OUTLETS as string[]).includes(selectedLoc)) {
+      return buildRetailOutletStats(selectedLoc as RetailOutlet, period, context, 'owner');
+    }
+
+    if (selectedLoc === 'Головний склад') {
+      const warehouseBase = getClassHomeStats('warehouse_keeper', period, context);
+      return {
+        ...warehouseBase,
+        classId: 'owner',
+        activeLocation: 'Головний склад',
+        sectionTitle: 'Бізнес · Головний склад',
+        sectionSubtitle: 'залишки по зонах, відвантаження кег та задачі складу',
+      };
+    }
+
+    const ownerRevSeries = buildSparklineFromValues(
+      m.weeklyBars,
+      m.weeklyBars.map((b) => b.value),
+      (v) => formatCurrencyUk(v)
+    );
+    const ownerOrderCounts = distributeTotalAcrossBars(m.ordersCount, m.weeklyBars);
+    const ownerOrdersSeries = buildSparklineFromValues(
+      m.weeklyBars,
+      ownerOrderCounts,
+      (v) => `${formatNumberUk(v)} зам.`
+    );
+
     return {
       classId: 'owner',
+      activeLocation: 'Усі локації',
       sectionTitle: 'Бізнес',
-      sectionSubtitle: 'замовлення, гроші, клієнти',
+      sectionSubtitle: 'замовлення, гроші, клієнти · усі локації',
       periodLabel: m.periodLabel,
       chartTitle: 'Виручка по тижнях',
       chartTargetScreen: 'finance',
@@ -655,7 +1044,7 @@ export function getClassHomeStats(
           deltaText: m.revenueDelta,
           subText: `${m.ordersCount} замовлень періоду`,
           isHero: true,
-          sparkline: [28, 34, 31, 42, 39, 55, 48],
+          ...ownerRevSeries,
         },
         {
           id: 'profit',
@@ -670,7 +1059,7 @@ export function getClassHomeStats(
           valueText: String(m.ordersCount),
           deltaText: m.ordersDelta,
           subText: `мин. період: ${m.ordersPrevCount}`,
-          sparkline: [12, 19, 15, 22, 27, 25, 21],
+          ...ownerOrdersSeries,
         },
         {
           id: 'avg_check',
@@ -688,9 +1077,9 @@ export function getClassHomeStats(
         },
         {
           id: 'receivables',
-          label: 'Дебіторка',
-          valueText: formatCurrencyUk(m.receivables),
-          subText: `${m.debtOrdersCount} замовлень періоду з боргом`,
+          label: 'Післяплата',
+          valueText: formatCurrencyUk(liveReceivables),
+          subText: `${liveDebtOrders.length} замовлень при отриманні`,
           tone: 'warning',
         },
         {
@@ -716,139 +1105,23 @@ export function getClassHomeStats(
       breakdown: [
         {
           label: 'Нові',
-          subLabel: 'дебіторка 36 743 грн',
-          amountText: '36 743 грн',
+          subLabel: 'післяплата 950 грн',
+          amountText: '1 490 грн',
           pct: 12,
-          color: '#8F94E8',
+          color: '#1FA4DC',
         },
         {
-          label: 'Рахунок / оплата',
+          label: 'Чек / оплата',
           amountText: '0 грн',
           pct: 0,
-          color: '#E0642B',
+          color: '#D93829',
         },
         {
           label: 'У роботі',
-          subLabel: 'дебіторка 134 392 грн',
-          amountText: '279 098 грн',
+          subLabel: 'післяплата 3 020 грн',
+          amountText: '6 084 грн',
           pct: 62,
-          color: '#12141A',
-        },
-      ],
-    };
-  }
-
-  if (classId === 'sales_manager') {
-    const b2bRevenue = Math.round(1248400 * scale);
-    const b2bOrders = Math.max(3, Math.round(42 * scale));
-    const b2bAvg = Math.round(b2bRevenue / b2bOrders);
-    const commission = Math.round(b2bRevenue * 0.05);
-    const activeLeadsCount = (context.leads ?? []).filter(
-      (l) => l.stage !== 'won' && l.stage !== 'lost'
-    ).length;
-
-    return {
-      classId: 'sales_manager',
-      sectionTitle: 'Продажі B2B',
-      sectionSubtitle: 'угоди з барами, ліди та комерційні пропозиції',
-      periodLabel: m.periodLabel,
-      chartTitle: 'B2B продажі за періодом',
-      chartTargetScreen: 'orders',
-      chartSummary: [
-        { label: 'B2B виручка', valueText: formatCurrencyUk(b2bRevenue) },
-        { label: 'бонус 5%', valueText: formatCurrencyUk(commission) },
-        { label: 'активних лідів', valueText: `${activeLeadsCount} шт` },
-      ],
-      chartBars: m.weeklyBars.map((b) => ({
-        ...b,
-        value: Math.round(b.value * 0.69),
-      })),
-      kpis: [
-        {
-          id: 'b2b_rev',
-          label: 'Мої продажі B2B',
-          valueText: formatCurrencyUk(b2bRevenue),
-          deltaText: `↑ 24% ${m.comparisonChip}`,
-          subText: `${b2bOrders} оптових відвантажень HoReCa`,
-          isHero: true,
-          sparkline: [22, 29, 34, 38, 41, 49, 53],
-        },
-        {
-          id: 'commission',
-          label: 'Очікувана премія (5%)',
-          valueText: formatCurrencyUk(commission),
-          deltaText: `↑ 19% ${m.comparisonChip}`,
-          subText: 'нараховується з оплачених замовлень',
-          tone: 'success',
-        },
-        {
-          id: 'b2b_orders',
-          label: 'Угод HoReCa',
-          valueText: String(b2bOrders),
-          deltaText: `↑ 16% ${m.comparisonChip}`,
-          subText: `${liveActiveOrders.length} активних замовлень в роботі`,
-          sparkline: [10, 14, 18, 16, 21, 24, 26],
-        },
-        {
-          id: 'b2b_avg',
-          label: 'Середній чек B2B',
-          valueText: formatCurrencyUk(b2bAvg),
-          deltaText: `↑ 7% ${m.comparisonChip}`,
-          subText: 'середня партія 6–8 кег + снеки',
-        },
-        {
-          id: 'conversion',
-          label: 'Конверсія лідів',
-          valueText: '46%',
-          deltaText: '↑ 5 в.п.',
-          subText: `${activeLeadsCount} відкритих лідів у роботі`,
-        },
-        {
-          id: 'repeat_rate',
-          label: 'Повторні паби',
-          valueText: '74%',
-          deltaText: '↑ 8%',
-          subText: 'заклади, що замовляють щотижня',
-        },
-        {
-          id: 'b2b_debt',
-          label: 'Нагадати про оплату',
-          valueText: formatCurrencyUk(liveReceivables),
-          subText: `${liveDebtOrders.length} закладів з відстрочкою`,
-          tone: 'warning',
-        },
-        {
-          id: 'tg_chats',
-          label: 'Діалоги Telegram',
-          valueText: `${Math.max(12, Math.round(128 * scale))}`,
-          subText: `${openTasks} задач на відповідь сьогодні`,
-        },
-      ],
-      panelTitle: 'Канали залучення B2B',
-      panelSubtitle: 'конверсія месенджерів',
-      panelTargetScreen: 'leads',
-      panelSummaryText: `${activeLeadsCount} активних лідів · 46% у замовлення`,
-      breakdown: [
-        {
-          label: 'Telegram HoReCa',
-          subLabel: '48% усіх заявок',
-          amountText: formatCurrencyUk(Math.round(b2bRevenue * 0.48)),
-          pct: 48,
-          color: '#8F94E8',
-        },
-        {
-          label: 'Instagram та Viber',
-          subLabel: '34% нових барів',
-          amountText: formatCurrencyUk(Math.round(b2bRevenue * 0.34)),
-          pct: 34,
-          color: '#E0642B',
-        },
-        {
-          label: 'Прямі дзвінки і сайт',
-          subLabel: '18% замовлень',
-          amountText: formatCurrencyUk(Math.round(b2bRevenue * 0.18)),
-          pct: 18,
-          color: '#12141A',
+          color: '#E5A924',
         },
       ],
     };
@@ -860,8 +1133,30 @@ export function getClassHomeStats(
     const snacksKg = Math.round(640 * scale);
     const pendingShipments = (context.shipments ?? []).filter((s) => s.stage !== 'shipped').length;
 
+    const whBars = m.weeklyBars.map((b) => ({
+      ...b,
+      value: Math.round(b.value / 35),
+    }));
+    const whLitresSeries = buildSparklineFromValues(
+      whBars,
+      whBars.map((b) => b.value),
+      (v) => formatQtyUk(v, 'л')
+    );
+    const maxWhBar = Math.max(...whBars.map((b) => b.value), 1);
+    const whSlaValues = whBars.map((b, idx) =>
+      idx === whBars.length - 1
+        ? 98.4
+        : Number((95.4 + (b.value / maxWhBar) * 3.4).toFixed(1))
+    );
+    const whOnTimeSeries = buildSparklineFromValues(
+      whBars,
+      whSlaValues,
+      (v) => `${v.toFixed(1).replace('.', ',')}%`
+    );
+
     return {
       classId: 'warehouse_keeper',
+      activeLocation: 'Головний склад',
       sectionTitle: 'Склад і логістика',
       sectionSubtitle: 'кеги 30 л, залишки по зонах та комплектація рейсів',
       periodLabel: m.periodLabel,
@@ -872,10 +1167,7 @@ export function getClassHomeStats(
         { label: 'кег по 30 л', valueText: `${shippedKegs} шт` },
         { label: 'заявок на збірці', valueText: `${Math.max(1, pendingShipments)} рейси` },
       ],
-      chartBars: m.weeklyBars.map((b) => ({
-        ...b,
-        value: Math.round(b.value / 35),
-      })),
+      chartBars: whBars,
       kpis: [
         {
           id: 'shipped_l',
@@ -884,7 +1176,7 @@ export function getClassHomeStats(
           deltaText: `↑ 14% ${m.comparisonChip}`,
           subText: `${shippedKegs} кег по 30 л скомплектовано`,
           isHero: true,
-          sparkline: [320, 390, 410, 460, 520, 580, 610],
+          ...whLitresSeries,
         },
         {
           id: 'warehouse_stock',
@@ -899,8 +1191,8 @@ export function getClassHomeStats(
           label: 'Відправка вчасно',
           valueText: '98,4%',
           deltaText: '↑ 1,2% до норми',
-          subText: 'рейси до барів і власних точок',
-          sparkline: [95, 96, 97, 97, 98, 98, 99],
+          subText: 'доставка на власні роздрібні точки',
+          ...whOnTimeSeries,
         },
         {
           id: 'low_stock',
@@ -919,7 +1211,7 @@ export function getClassHomeStats(
           id: 'picking_queue',
           label: 'Черга комплектації',
           valueText: `${Math.max(1, pendingShipments)} рейси`,
-          subText: 'Точка «Таїрова» та B2B кур’єр',
+          subText: 'Точка «Таїрова» та Точка «Привоз»',
         },
         {
           id: 'pick_speed',
@@ -949,137 +1241,29 @@ export function getClassHomeStats(
           subLabel: 'температура +4°C · норма',
           amountText: formatQtyUk(totalWarehouseLitres, 'л'),
           pct: 76,
-          color: '#8F94E8',
+          color: '#1FA4DC',
         },
         {
           label: 'Стелаж B (Пляшкове 0,5 л)',
           subLabel: 'у ящиках по 12 пляшок',
           amountText: '768 шт',
           pct: 58,
-          color: '#12141A',
+          color: '#004B9B',
         },
         {
           label: 'Стелаж C/D (Риба та снеки)',
           subLabel: 'потребує фісташок (3 кг)',
           amountText: formatQtyUk(totalWarehouseKg, 'кг'),
           pct: 34,
-          color: '#E0642B',
+          color: '#E5A924',
         },
       ],
     };
   }
 
   if (classId === 'cashier') {
-    const posRevenue = Math.round(562235 * scale) + Math.max(0, posLiveExtra - 2736);
-    const receiptsCount = Math.max(12, Math.round(1482 * scale) + (context.posReceipts.length - 5));
-    const avgPosCheck = Math.round(posRevenue / Math.max(1, receiptsCount));
-    const centerLow = context.products.filter((p) => p.stockCenter <= p.minStock).length;
-
-    return {
-      classId: 'cashier',
-      sectionTitle: 'Каса POS · Точка «Центр»',
-      sectionSubtitle: 'роздрібний продаж, офлайн-чеки та залишки точки',
-      periodLabel: m.periodLabel,
-      chartTitle: 'Виторг роздрібних кас',
-      chartTargetScreen: 'pos',
-      chartSummary: [
-        { label: 'роздрібний виторг', valueText: formatCurrencyUk(posRevenue) },
-        { label: 'пробито чеків', valueText: formatNumberUk(receiptsCount) },
-        { label: 'середній чек', valueText: formatCurrencyUk(avgPosCheck) },
-      ],
-      chartBars: m.weeklyBars.map((b) => ({
-        ...b,
-        value: Math.round(b.value * 0.31),
-      })),
-      kpis: [
-        {
-          id: 'pos_rev',
-          label: 'Виторг зміни та мережі',
-          valueText: formatCurrencyUk(posRevenue),
-          deltaText: `↑ 15% ${m.comparisonChip}`,
-          subText: `${formatNumberUk(receiptsCount)} роздрібних чеків`,
-          isHero: true,
-          sparkline: [14, 19, 17, 25, 31, 29, 34],
-        },
-        {
-          id: 'pos_avg',
-          label: 'Середній чек POS',
-          valueText: formatCurrencyUk(avgPosCheck),
-          deltaText: '↑ 9% до вчора',
-          subText: '1,8 л пива + 0,25 кг снеків у чеку',
-        },
-        {
-          id: 'pos_receipts',
-          label: 'Чеки за період',
-          valueText: formatNumberUk(receiptsCount),
-          deltaText: `↑ 11% ${m.comparisonChip}`,
-          subText: 'середній час обслуговування 52 сек',
-          sparkline: [32, 38, 35, 44, 51, 47, 54],
-        },
-        {
-          id: 'pay_split',
-          label: 'Картка / Готівка',
-          valueText: '58% / 42%',
-          deltaText: 'безготівка +4%',
-          subText: 'термінал ПриватБанк активний',
-        },
-        {
-          id: 'offline_q',
-          label: 'Офлайн-чеків у базі',
-          valueText: `${offlineReceipts} чек.`,
-          subText: `${pending1CReceipts} очікують вивантаження в 1С`,
-          tone: pending1CReceipts > 0 ? 'warning' : 'success',
-        },
-        {
-          id: 'litres_sold',
-          label: 'Налито розливного',
-          valueText: formatQtyUk(Math.round(5420 * scale), 'л'),
-          subText: 'лідер точки: Львівське світле',
-        },
-        {
-          id: 'outlet_low',
-          label: 'Закінчується на точці',
-          valueText: `${centerLow} поз.`,
-          subText: 'передано запит складу в Telegram',
-          tone: 'warning',
-        },
-        {
-          id: 'snacks_attach',
-          label: 'Снеки в кожному чеку',
-          valueText: '64%',
-          deltaText: '↑ 6% до плану',
-          subText: 'вобла, фісташки, джерки яловичі',
-          tone: 'success',
-        },
-      ],
-      panelTitle: 'Виторг по власних точках',
-      panelSubtitle: 'розподіл роздробу',
-      panelTargetScreen: 'pos',
-      panelSummaryText: `${formatCurrencyUk(posRevenue)} по 3 точках мережі`,
-      breakdown: [
-        {
-          label: 'Точка «Центр» (Каса №1)',
-          subLabel: '44% роздрібного потоку',
-          amountText: formatCurrencyUk(Math.round(posRevenue * 0.44)),
-          pct: 44,
-          color: '#8F94E8',
-        },
-        {
-          label: 'Точка «Таїрова» (Каса №2)',
-          subLabel: '33% роздрібного потоку',
-          amountText: formatCurrencyUk(Math.round(posRevenue * 0.33)),
-          pct: 33,
-          color: '#12141A',
-        },
-        {
-          label: 'Точка «Привоз» (Каса №3)',
-          subLabel: '23% роздрібного потоку',
-          amountText: formatCurrencyUk(Math.round(posRevenue * 0.23)),
-          pct: 23,
-          color: '#3F9B5B',
-        },
-      ],
-    };
+    const outlet: RetailOutlet = context.userOutlet ?? 'Точка «Центр»';
+    return buildRetailOutletStats(outlet, period, context, 'cashier');
   }
 
   // accountant
@@ -1090,16 +1274,30 @@ export function getClassHomeStats(
     (exportedCount / Math.max(1, context.posReceipts.length)) * 100
   );
 
+  const accPayValues = distributeTotalAcrossBars(m.paymentsReceived, m.weeklyBars);
+  const accPaySeries = buildSparklineFromValues(
+    m.weeklyBars,
+    accPayValues,
+    (v) => formatCurrencyUk(v)
+  );
+  const accTaxValues = distributeTotalAcrossBars(taxAmount, m.weeklyBars);
+  const accTaxSeries = buildSparklineFromValues(
+    m.weeklyBars,
+    accTaxValues,
+    (v) => formatCurrencyUk(v)
+  );
+
   return {
     classId: 'accountant',
+    activeLocation: 'Офіс · Усі точки',
     sectionTitle: 'Бухгалтерія, 1С та податки',
-    sectionSubtitle: 'платіжна дисципліна, дебіторка та фінансова звітність',
+    sectionSubtitle: 'касова дисципліна, післяплата та фінансова звітність',
     periodLabel: m.periodLabel,
     chartTitle: 'Грошові надходження по періодах',
     chartTargetScreen: 'finance',
     chartSummary: [
       { label: 'надійшло на рахунок', valueText: formatCurrencyUk(m.paymentsReceived) },
-      { label: 'дебіторка зараз', valueText: formatCurrencyUk(liveReceivables) },
+      { label: 'післяплата зараз', valueText: formatCurrencyUk(liveReceivables) },
       { label: 'податок ФОП 6%', valueText: formatCurrencyUk(taxAmount) },
     ],
     chartBars: m.weeklyBars,
@@ -1111,13 +1309,13 @@ export function getClassHomeStats(
         deltaText: m.paymentsDelta,
         subText: 'усі підтверджені банківські та POS платежі',
         isHero: true,
-        sparkline: [42, 48, 44, 59, 63, 72, 68],
+        ...accPaySeries,
       },
       {
         id: 'acc_debt',
-        label: 'Дебіторка до стягнення',
+        label: 'Оплата при отриманні',
         valueText: formatCurrencyUk(liveReceivables),
-        subText: `${liveDebtOrders.length} контрагентів потребують звірки`,
+        subText: `${liveDebtOrders.length} замовлень очікують звірки`,
         tone: 'warning',
       },
       {
@@ -1126,6 +1324,7 @@ export function getClassHomeStats(
         valueText: formatCurrencyUk(taxAmount),
         deltaText: 'офіційний розрахунок',
         subText: `від оподатковуваної бази ${formatCurrencyUk(m.revenue)}`,
+        ...accTaxSeries,
       },
       {
         id: 'acc_margin',
@@ -1171,24 +1370,87 @@ export function getClassHomeStats(
         subLabel: '61,8% від виручки',
         amountText: formatCurrencyUk(costOfGoods),
         pct: 62,
-        color: '#8F94E8',
+        color: '#E5A924',
       },
       {
         label: 'Чистий прибуток компанії',
         subLabel: '33,9% маржа після витрат',
         amountText: formatCurrencyUk(m.netProfit),
         pct: 34,
-        color: '#3F9B5B',
+        color: '#1FA4DC',
       },
       {
         label: 'Податок ФОП 6% та логістика',
         subLabel: 'податок + доставка кур’єром',
         amountText: formatCurrencyUk(taxAmount),
         pct: 12,
-        color: '#E0642B',
+        color: '#D93829',
       },
     ],
   };
+}
+
+export interface LocationSummaryRow {
+  location: WorkLocation;
+  label: string;
+  responsibleName: string;
+  headlineMetric: string;
+  secondaryText: string;
+  openTasksCount: number;
+  lowStockCount: number;
+  badgeColor: string;
+}
+
+export function getLocationComparisonStats(
+  period: DashboardPeriod,
+  context: ClassStatsContext
+): LocationSummaryRow[] {
+  const retailRows: LocationSummaryRow[] = RETAIL_OUTLETS.map((outlet) => {
+    const stats = buildRetailOutletStats(outlet, period, context, 'cashier');
+    const cashier = SEED_EMPLOYEES.find(
+      (e) => e.classId === 'cashier' && e.assignedOutlet === outlet
+    );
+    const openTasksCount = context.tasks.filter(
+      (t) => !t.completed && t.location === outlet
+    ).length;
+    const lowStockCount = context.products.filter(
+      (p) => getProductStockForOutlet(p, outlet) <= Math.min(p.minStock, 20)
+    ).length;
+    const cfg = OUTLET_STAT_CONFIG[outlet];
+
+    return {
+      location: outlet,
+      label: `${outlet} (${cfg.kasaTitle})`,
+      responsibleName: cashier?.fullName ?? 'Касир',
+      headlineMetric: stats.kpis[0].valueText,
+      secondaryText: `${stats.kpis[2].valueText} чеків · ${stats.kpis[3].valueText}`,
+      openTasksCount,
+      lowStockCount,
+      badgeColor: cfg.color,
+    };
+  });
+
+  const warehouseLitres = context.products
+    .filter((p) => p.unit === 'л')
+    .reduce((s, p) => s + p.stockWarehouse, 0);
+  const warehouseLow = context.products.filter((p) => p.stockWarehouse <= p.minStock).length;
+  const warehouseTasks = context.tasks.filter(
+    (t) => !t.completed && t.location === 'Головний склад'
+  ).length;
+
+  return [
+    ...retailRows,
+    {
+      location: 'Головний склад',
+      label: 'Головний склад (Холодна зона A)',
+      responsibleName: 'Максим Бойко',
+      headlineMetric: formatQtyUk(warehouseLitres, 'л'),
+      secondaryText: `${Math.round(warehouseLitres / 30)} кег · крит. позицій: ${warehouseLow}`,
+      openTasksCount: warehouseTasks,
+      lowStockCount: warehouseLow,
+      badgeColor: '#E5A924',
+    },
+  ];
 }
 
 export interface ClassSummaryRow {

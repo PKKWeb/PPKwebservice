@@ -54,7 +54,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
   );
 
   const handleDownloadOps1C = () => {
-    const header = 'Дата;Документ;Контрагент;Тип;Спосіб;Сума;В_1С';
+    const header = 'Дата;Документ;Покупець / Постачальник;Тип;Спосіб;Сума;В_1С';
     const lines = filteredOps.map(
       (o) =>
         `${o.date};${o.document};"${o.counterparty}";${o.type};${o.method};${o.amount
@@ -111,13 +111,13 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
           </div>
 
           {subView === 'analytics' ? (
-            <div className="px-4 py-2 rounded-[16px] bg-[#FDE7DC] border border-[#E0642B]/20 text-[#12141A] flex items-center gap-2.5 shrink-0">
-              <span className="w-7 h-7 rounded-[8px] bg-white/70 flex items-center justify-center shrink-0 text-[#E0642B]">
+            <div className="px-4 py-2 rounded-[16px] bg-[#FDE8E6] border border-[#D93829]/20 text-[#12141A] flex items-center gap-2.5 shrink-0">
+              <span className="w-7 h-7 rounded-[8px] bg-white/75 flex items-center justify-center shrink-0 text-[#D93829]">
                 <Wallet className="w-4 h-4" />
               </span>
               <div className="leading-tight">
-                <div className="text-[11px] text-[#8A91A3]">Дебіторка зараз</div>
-                <div className="text-[13.5px] font-bold tabular-nums whitespace-nowrap">205 973,62 грн</div>
+                <div className="text-[11px] text-[#8A91A3]">Післяплата зараз</div>
+                <div className="text-[13.5px] font-bold tabular-nums whitespace-nowrap">3 970,00 грн</div>
               </div>
             </div>
           ) : (
@@ -218,7 +218,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 456 617 грн
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] font-semibold whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] font-semibold whitespace-nowrap shrink-0">
                   ↑ 89%
                 </span>
                 <span className="text-[#5D6475] dark:text-[#B5BDCE] whitespace-nowrap">раніше 241 654</span>
@@ -237,7 +237,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 150 318 грн
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] font-semibold whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] font-semibold whitespace-nowrap shrink-0">
                   ↑ 96%
                 </span>
                 <span className="text-[#5D6475] dark:text-[#B5BDCE] whitespace-nowrap">раніше 76 812</span>
@@ -256,7 +256,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 32,9%
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] font-semibold whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] font-semibold whitespace-nowrap shrink-0">
                   ↑ 1,1 п.п.
                 </span>
                 <span className="text-[#8A91A3] whitespace-nowrap">раніше 31,8%</span>
@@ -275,7 +275,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 306 299 грн
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] font-semibold whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] font-semibold whitespace-nowrap shrink-0">
                   ↑ 12%
                 </span>
                 <span className="text-[#8A91A3] whitespace-nowrap">раніше 164 841</span>
@@ -294,7 +294,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 12
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] font-semibold whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] font-semibold whitespace-nowrap shrink-0">
                   ↑ 50%
                 </span>
                 <span className="text-[#8A91A3] whitespace-nowrap">раніше 8</span>
@@ -313,7 +313,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 38 051 грн
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] font-semibold whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] font-semibold whitespace-nowrap shrink-0">
                   ↑ 26%
                 </span>
                 <span className="text-[#8A91A3] whitespace-nowrap">раніше 30 207</span>
@@ -334,10 +334,10 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 'Виручка 456 617 грн — на 89 % більше, ніж минулого місяця (241 654 грн).',
                 'Прибуток 150 318 грн — на 96 % вищий, ніж минулого місяця.',
                 'Найбільше заробили на «Пиво розливне»: 94 210 грн понад собівартість (8 замовлень).',
-                'Найбільший клієнт — Готель «Карпати»: 115 774 грн (25 % виручки).',
-                'Нових клієнтів — 5 з 12; ті, хто повернувся, принесли 255 978 грн.',
-                'Головне джерело — Telegram: 4 замовлення, 37 % виручки.',
-                'Дебіторка — 172 380 грн (4 замовлення цього періоду не оплачено повністю) — варто нагадати клієнтам.',
+                'Найбільший постійний гість — Артем Коваль: 28 450 грн (VIP-картка).',
+                'Нових покупців — 5 з 12; постійні гості принесли 255 978 грн.',
+                'Головне джерело — Telegram: 4 передзамовлення та каси точок.',
+                'Післяплата — 3 970 грн (3 замовлення при отриманні) — очікується звірка на точках.',
                 'Єдиний податок — 17 051 грн, це 3,7 % виручки.',
                 'Середній чек 38 051 грн — зріс на 26 %.',
                 'Найкращий день — 6 груд 2026: 125 003 грн виручки.',
@@ -364,11 +364,11 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
 
               <div className="flex items-center gap-4 text-[12px] text-[#5D6475]">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-xs bg-[#8F94E8]" />
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#1FA4DC]" />
                   Виручка
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3 h-0.5 bg-[#12141A] dark:bg-white" />
+                  <span className="w-3 h-0.5 bg-[#E5A924]" />
                   Прибуток
                 </span>
                 <span className="inline-flex items-center gap-1.5">
@@ -410,7 +410,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                     <div className="h-[5px] rounded-full bg-black/5 overflow-hidden">
                       <div
                         style={{ width: `${Math.max(3, row.pct)}%` }}
-                        className="h-full rounded-full bg-[#8F94E8]"
+                        className="h-full rounded-full bg-[#1FA4DC]"
                       />
                     </div>
                   </div>
@@ -432,9 +432,9 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 <ArrowUpRight className="w-4 h-4 text-[#8A91A3]" />
               </div>
 
-              <div className="h-2.5 rounded-full bg-[#FDE7DC] overflow-hidden flex">
-                <div className="h-full w-[62.2%] bg-[#8F94E8]" />
-                <div className="h-full flex-1 bg-[#E0642B]" />
+              <div className="h-2.5 rounded-full bg-[#FDE8E6] overflow-hidden flex">
+                <div className="h-full w-[62.2%] bg-[#1FA4DC]" />
+                <div className="h-full flex-1 bg-[#D93829]" />
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
@@ -443,10 +443,10 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                   <div className="text-[18px] font-bold tabular-nums mt-0.5">284 237 грн</div>
                   <div className="text-[11px] text-[#8A91A3]">62,2%</div>
                 </div>
-                <div className="rounded-[14px] bg-[#FDE7DC] p-3 text-[#12141A]">
-                  <div className="text-[11.5px] text-[#E0642B] font-semibold">● Дебіторка</div>
-                  <div className="text-[18px] font-bold tabular-nums mt-0.5">172 380 грн</div>
-                  <div className="text-[11px] text-[#8A91A3]">4 шт</div>
+                <div className="rounded-[14px] bg-[#FDE8E6] p-3 text-[#12141A]">
+                  <div className="text-[11.5px] text-[#D93829] font-semibold">● Післяплата</div>
+                  <div className="text-[18px] font-bold tabular-nums mt-0.5">3 970 грн</div>
+                  <div className="text-[11px] text-[#8A91A3]">3 зам.</div>
                 </div>
               </div>
 
@@ -456,7 +456,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 <strong className="text-[#12141A] dark:text-white">3</strong> без оплати
               </div>
 
-              <div className="rounded-[14px] bg-[#DADCF7]/70 p-3 text-[12px] text-[#12141A]">
+              <div className="rounded-[14px] bg-[#DFF2FC]/80 p-3 text-[12px] text-[#12141A]">
                 <div className="font-semibold">
                   Надійшло на рахунок за ці дні: 334 606 грн
                 </div>
@@ -488,8 +488,8 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 </div>
               </div>
 
-              <div className="h-2 rounded-full bg-[#12141A] overflow-hidden flex">
-                <div className="h-full w-[44%] bg-[#8F94E8]" />
+              <div className="h-2 rounded-full bg-[#004B9B] overflow-hidden flex">
+                <div className="h-full w-[44%] bg-[#E5A924]" />
               </div>
 
               <div className="text-[12px] text-[#8A91A3]">
@@ -599,8 +599,8 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
           {/* 4 KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="glass-card rounded-[24px] p-5 space-y-1.5">
-              <div className="text-[13px] text-[#8A91A3]">Дебіторка</div>
-              <div className="text-[28px] font-semibold tabular-nums">205 708 грн</div>
+              <div className="text-[13px] text-[#8A91A3]">Післяплата</div>
+              <div className="text-[28px] font-semibold tabular-nums">3 970 грн</div>
             </div>
             <div className="glass-card rounded-[24px] p-5 space-y-1.5">
               <div className="text-[13px] text-[#8A91A3]">Кредиторка</div>
@@ -627,7 +627,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                   <tr className="text-[12px] text-[#8A91A3] border-b border-black/5">
                     <th className="py-3 px-3 font-medium">Дата</th>
                     <th className="py-3 px-3 font-medium">Документ</th>
-                    <th className="py-3 px-3 font-medium">Контрагент</th>
+                    <th className="py-3 px-3 font-medium">Покупець / Постачальник</th>
                     <th className="py-3 px-3 font-medium">Тип</th>
                     <th className="py-3 px-3 font-medium">Спосіб</th>
                     <th className="py-3 px-3 font-medium text-right">Сума</th>
@@ -645,7 +645,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                           className={`px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold ${
                             op.type === 'Дохід'
                               ? 'bg-[#3F9B5B]/15 text-[#3F9B5B]'
-                              : 'bg-[#E0642B]/15 text-[#E0642B]'
+                              : 'bg-[#D93829]/15 text-[#D93829]'
                           }`}
                         >
                           {op.type}
@@ -654,7 +654,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                       <td className="px-3 text-[#5D6475]">{op.method}</td>
                       <td
                         className={`px-3 text-right font-bold tabular-nums ${
-                          op.amount > 0 ? 'text-[#3F9B5B]' : 'text-[#E0642B]'
+                          op.amount > 0 ? 'text-[#3F9B5B]' : 'text-[#D93829]'
                         }`}
                       >
                         {op.amount > 0 ? '+' : ''}
@@ -716,7 +716,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 Вивантажити в 1С
               </button>
 
-              <div className="rounded-[14px] bg-[#DADCF7]/70 p-3 flex items-center gap-2 text-[12px] text-[#3B408C]">
+              <div className="rounded-[14px] bg-[#DFF2FC]/80 p-3 flex items-center gap-2 text-[12px] text-[#004B9B]">
                 <Send className="w-4 h-4 shrink-0" />
                 Файл надійде вам у Telegram
               </div>

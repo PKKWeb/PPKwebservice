@@ -32,7 +32,7 @@ export const ClientsScreen: React.FC<{
           <MobileHeaderButton onOpen={onOpenMobileMenu} />
           <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none">
             <span className="text-[#12141A] dark:text-white">Клієнти, </span>
-            <span className="text-[#8A91A3]">{clients.length} закладів</span>
+            <span className="text-[#8A91A3]">{clients.length} гостей</span>
           </h1>
         </div>
       </div>
@@ -43,7 +43,7 @@ export const ClientsScreen: React.FC<{
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Пошук закладу, контакту…"
+          placeholder="Пошук гостя, телефону…"
           className="w-full min-w-0 bg-transparent text-[13.5px] focus:outline-none"
         />
       </div>
@@ -54,7 +54,7 @@ export const ClientsScreen: React.FC<{
             <div className="space-y-2 min-w-0">
               <div className="flex items-start justify-between gap-2 min-w-0">
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <span className="w-9 h-9 rounded-[10px] bg-[#DADCF7] text-[#3B408C] inline-flex items-center justify-center shrink-0">
+                  <span className="w-9 h-9 rounded-[10px] bg-[#DFF2FC] text-[#004B9B] inline-flex items-center justify-center shrink-0">
                     <Building2 className="w-4 h-4" />
                   </span>
                   <div className="min-w-0">
@@ -62,13 +62,13 @@ export const ClientsScreen: React.FC<{
                       {c.name}
                     </div>
                     <div className="text-[11.5px] text-[#8A91A3] truncate">
-                      {c.type} · ЄДРПОУ {c.edrpou}
+                      {c.type} · Картка {c.loyaltyCard} · {c.preferredOutlet}
                     </div>
                   </div>
                 </div>
                 {c.debt > 0 && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 leading-none">
-                    борг {formatCurrencyUk(c.debt, 2)}
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFF5D6] text-[#7A5400] text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 leading-none">
+                    післяплата {formatCurrencyUk(c.debt, 2)}
                   </span>
                 )}
               </div>
@@ -191,7 +191,7 @@ export const ErrorsScreen: React.FC<{ onOpenMobileMenu: () => void }> = ({ onOpe
       </h1>
     </div>
     <div className="glass-card rounded-[24px] p-8 flex flex-col items-center justify-center text-center gap-3 min-w-0 overflow-hidden">
-      <span className="w-12 h-12 rounded-full bg-[#DADCF7] text-[#3B408C] inline-flex items-center justify-center shrink-0">
+      <span className="w-12 h-12 rounded-full bg-[#DFF2FC] text-[#004B9B] inline-flex items-center justify-center shrink-0">
         <AlertTriangle className="w-6 h-6" />
       </span>
       <div className="text-[16px] font-bold">Критичних помилок інтеграцій немає</div>

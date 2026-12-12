@@ -8,18 +8,32 @@ import {
   ShoppingBag,
   Receipt as ReceiptIcon,
   Package,
+  Lock,
   X,
 } from 'lucide-react';
-import type { PosCartItem, PosReceipt, Product, ProductCategory } from '../types/crm';
+import type {
+  PosCartItem,
+  PosReceipt,
+  Product,
+  ProductCategory,
+  RetailOutlet,
+} from '../types/crm';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
-import { calculatePosCartTotal, exportReceiptsTo1CCsv } from '../utils/businessLogic';
+import {
+  calculatePosCartTotal,
+  exportReceiptsTo1CCsv,
+  getProductStockForOutlet,
+  RETAIL_OUTLETS,
+} from '../utils/businessLogic';
 import { MobileHeaderButton } from '../components/Sidebar';
 
 interface PosScreenProps {
   products: Product[];
   receipts: PosReceipt[];
+  lockedOutlet?: RetailOutlet;
+  cashierName?: string;
   onRecordSale: (
-    outlet: string,
+    outlet: RetailOutlet,
     items: PosCartItem[],
     paymentMethod: 'Готівка' | 'Картка'
   ) => void;
@@ -40,13 +54,19 @@ const POS_CATEGORIES: ('Усі' | ProductCategory)[] = [
 export const PosScreen: React.FC<PosScreenProps> = ({
   products,
   receipts,
+  lockedOutlet,
+  cashierName,
   onRecordSale,
   onExport1C,
   onOpenMobileMenu,
 }) => {
-  const [outlet, setOutlet] = useState<'Точка «Центр»' | 'Точка «Привоз»' | 'Точка «Таїрова»'>(
-    'Точка «Центр»'
-  );
+  const [outlet, setOutlet] = useState<RetailOutlet>(lockedOutlet ?? 'Точка «Центр»');
+  useEffect(() => {
+    if (lockedOutlet) {
+      setOutlet(lockedOutlet);
+    }
+  }, [lockedOutlet]);
+  const effectiveOutlet: RetailOutlet = lockedOutlet ?? outlet;
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'Усі' | ProductCategory>('Усі');
   const [paymentMethod, setPaymentMethod] = useState<'Готівка' | 'Картка'>('Готівка');
@@ -85,13 +105,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  const nextReceiptNumber = (receipts[0]?.number ?? 147) + 1;
+  const nextReceiptNumber = Math.max(140, ...receipts.map((r) => r.number)) + 1;
+  const outletReceipts = useMemo(
+    () => receipts.filter((r) => r.outlet === effectiveOutlet),
+    [receipts, effectiveOutlet]
+  );
 
-  const getOutletStock = (p: Product) => {
-    if (outlet === 'Точка «Центр»') return p.stockCenter;
-    if (outlet === 'Точка «Привоз»') return p.stockPrivoz;
-    return p.stockTairova;
-  };
+  const getOutletStock = (p: Product) => getProductStockForOutlet(p, effectiveOutlet);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -151,53 +171,70 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   const handleCompleteSale = () => {
     if (cart.length === 0) return;
-    onRecordSale(outlet, cart, paymentMethod);
+    onRecordSale(effectiveOutlet, cart, paymentMethod);
     setCart([]);
   };
 
   const handleDownload1CCsv = () => {
-    const csv = exportReceiptsTo1CCsv(receipts);
+    const csv = exportReceiptsTo1CCsv(outletReceipts);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `pinta-1c-${outlet.replace(/[^\wа-яА-ЯіІїЇєЄ]+/g, '_')}.csv`;
+    a.download = `pinta-1c-${effectiveOutlet.replace(/[^\wа-яА-ЯіІїЇєЄ]+/g, '_')}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     onExport1C();
   };
 
-  const unexportedReceipts = receipts.filter((r) => !r.exportedTo1C);
+  const unexportedReceipts = outletReceipts.filter((r) => !r.exportedTo1C);
   const unexportedSum = unexportedReceipts.reduce((s, r) => s + r.total, 0);
 
   return (
     <div className="space-y-4 pb-20 md:pb-16">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <MobileHeaderButton onOpen={onOpenMobileMenu} />
-          <h1 className="text-[28px] md:text-[40px] font-bold tracking-[-0.02em] leading-none">
+          <h1 className="text-[28px] md:text-[40px] font-bold tracking-[-0.02em] leading-none truncate">
             <span className="text-[#12141A] dark:text-white">Каса, </span>
-            <span className="text-[#8A91A3]">точка «{outlet.replace('Точка «', '').replace('»', '')}»</span>
+            <span className="text-[#8A91A3]">
+              точка «{effectiveOutlet.replace('Точка «', '').replace('»', '')}»
+            </span>
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="px-3.5 py-1.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[12.5px] font-semibold inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#E0642B]" />
-            офлайн: усе зберігається на пристрої
+          <span className="px-3.5 py-1.5 rounded-full bg-[#FFF5D6] text-[#7A5400] text-[12.5px] font-semibold inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#D93829]" />
+            офлайн: {outletReceipts.length} чеків локації
           </span>
 
-          <select
-            aria-label="Вибрати точку продажу"
-            value={outlet}
-            onChange={(e) => setOutlet(e.target.value as typeof outlet)}
-            className="hidden md:block glass-card rounded-full h-10 px-4 text-[13px] font-medium focus:outline-none cursor-pointer"
-          >
-            <option value="Точка «Центр»">Точка «Центр»</option>
-            <option value="Точка «Привоз»">Точка «Привоз»</option>
-            <option value="Точка «Таїрова»">Точка «Таїрова»</option>
-          </select>
+          {lockedOutlet ? (
+            <span
+              data-testid="pos-locked-outlet"
+              className="glass-card rounded-full h-10 px-4 text-[13px] font-semibold text-[#12141A] dark:text-white inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <Lock className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
+              <span>
+                {effectiveOutlet}
+                {cashierName ? ` · ${cashierName}` : ' · закріплена каса'}
+              </span>
+            </span>
+          ) : (
+            <select
+              aria-label="Вибрати точку продажу"
+              value={effectiveOutlet}
+              onChange={(e) => setOutlet(e.target.value as RetailOutlet)}
+              className="hidden md:block glass-card rounded-full h-10 px-4 text-[13px] font-medium focus:outline-none cursor-pointer"
+            >
+              {RETAIL_OUTLETS.map((ro) => (
+                <option key={ro} value={ro}>
+                  {ro}
+                </option>
+              ))}
+            </select>
+          )}
 
           <button
             type="button"
@@ -258,7 +295,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                       {p.name}
                     </div>
                     {(p.unit === 'л' || p.unit === 'кг') && (
-                      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11px] font-bold leading-none shrink-0">
+                      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-bold leading-none shrink-0">
                         {p.unit}
                       </span>
                     )}
@@ -437,8 +474,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           <div className="space-y-3">
             <div className="glass-card rounded-[20px] p-4 space-y-3">
               <div className="text-[14px] font-semibold text-[#12141A] tabular-nums">
-                {Math.max(12, unexportedReceipts.length + 10)} чеків ·{' '}
-                {formatCurrencyUk(Math.max(6480, unexportedSum), 2)} не вивантажено в 1С
+                {unexportedReceipts.length} чеків ·{' '}
+                {formatCurrencyUk(unexportedSum, 2)} не вивантажено в 1С ({effectiveOutlet})
               </div>
               <button
                 type="button"
@@ -450,7 +487,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </div>
 
             <div className="glass-card rounded-[20px] divide-y divide-black/6">
-              {receipts.map((r) => (
+              {outletReceipts.map((r) => (
                 <div key={r.id} className="px-4 py-3 flex items-center justify-between text-[13px]">
                   <div>
                     <div className="font-semibold">

@@ -159,7 +159,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     profile.shiftStatus === 'На зміні'
       ? 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091]'
       : profile.shiftStatus === 'У виїзді'
-      ? 'bg-[#DADCF7] text-[#3B408C] dark:bg-[#8F94E8]/25 dark:text-[#D5D8FF]'
+      ? 'bg-[#DFF2FC] text-[#004B9B] dark:bg-[#1FA4DC]/25 dark:text-[#7CD4F8]'
       : 'bg-black/8 text-[#5D6475] dark:bg-white/10 dark:text-[#B5BDCE]';
 
   return (
@@ -248,10 +248,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="text"
                   value={draft.fullName}
                   onChange={(e) => setDraft({ ...draft, fullName: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
                 {errors.fullName && (
-                  <p className="text-[11.5px] text-[#E0642B]">{errors.fullName}</p>
+                  <p className="text-[11.5px] text-[#D93829]">{errors.fullName}</p>
                 )}
               </div>
 
@@ -264,10 +264,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="text"
                   value={draft.position}
                   onChange={(e) => setDraft({ ...draft, position: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
                 {errors.position && (
-                  <p className="text-[11.5px] text-[#E0642B]">{errors.position}</p>
+                  <p className="text-[11.5px] text-[#D93829]">{errors.position}</p>
                 )}
               </div>
 
@@ -280,10 +280,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="email"
                   value={draft.email}
                   onChange={(e) => setDraft({ ...draft, email: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
                 {errors.email && (
-                  <p className="text-[11.5px] text-[#E0642B]">{errors.email}</p>
+                  <p className="text-[11.5px] text-[#D93829]">{errors.email}</p>
                 )}
               </div>
 
@@ -296,10 +296,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="text"
                   value={draft.phone}
                   onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
                 {errors.phone && (
-                  <p className="text-[11.5px] text-[#E0642B]">{errors.phone}</p>
+                  <p className="text-[11.5px] text-[#D93829]">{errors.phone}</p>
                 )}
               </div>
 
@@ -312,7 +312,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="text"
                   value={draft.department}
                   onChange={(e) => setDraft({ ...draft, department: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
               </div>
 
@@ -325,7 +325,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="text"
                   value={draft.primaryOutlet}
                   onChange={(e) => setDraft({ ...draft, primaryOutlet: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
               </div>
 
@@ -338,7 +338,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="text"
                   value={draft.telegram}
                   onChange={(e) => setDraft({ ...draft, telegram: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
               </div>
 
@@ -351,7 +351,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="text"
                   value={draft.city}
                   onChange={(e) => setDraft({ ...draft, city: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
               </div>
 
@@ -364,7 +364,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="text"
                   value={draft.birthDate}
                   onChange={(e) => setDraft({ ...draft, birthDate: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
               </div>
 
@@ -377,7 +377,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   type="text"
                   value={draft.workSchedule}
                   onChange={(e) => setDraft({ ...draft, workSchedule: e.target.value })}
-                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60"
+                  className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60"
                 />
               </div>
 
@@ -395,7 +395,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         shiftStatus: e.target.value as UserProfile['shiftStatus'],
                       })
                     }
-                    className="w-full min-w-0 h-10 pl-3.5 pr-9 appearance-none rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#8F94E8]/60 cursor-pointer"
+                    className="w-full min-w-0 h-10 pl-3.5 pr-9 appearance-none rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/60 cursor-pointer"
                   >
                     <option value="На зміні" className="bg-white text-[#12141A] dark:bg-[#1B1E2B] dark:text-white">
                       На зміні
@@ -441,7 +441,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             <div className="rounded-[18px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-3.5 space-y-2.5 min-w-0 overflow-hidden">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-[12.5px] font-bold text-[#12141A] dark:text-white">
-                  <Users className="w-4 h-4 text-[#3B408C] dark:text-[#B6B8F4] shrink-0" />
+                  <Users className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
                   <span>Перемкнути співробітника (Клас доступу)</span>
                 </div>
                 <span className="text-[11px] text-[#8A91A3]">одразу змінює права та статистику</span>
@@ -449,6 +449,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               <div className="flex flex-wrap gap-1.5">
                 {employees.map((emp) => {
                   const active = emp.employeeId === profile.employeeId;
+                  const roleLabel = emp.assignedOutlet
+                    ? `Каса ${emp.assignedOutlet.replace('Точка «', '').replace('»', '')}`
+                    : emp.accessLevel.split(' · ')[0];
                   return (
                     <button
                       key={emp.employeeId}
@@ -462,7 +465,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     >
                       <span className="font-bold">{emp.displayName}</span>
                       <span className={active ? 'text-white/75 dark:text-[#12141A]/75' : 'text-[#8A91A3]'}>
-                        · {emp.accessLevel.split(' · ')[0]}
+                        · {roleLabel}
                       </span>
                     </button>
                   );
@@ -478,17 +481,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   onClose();
                   onOpenMyTelegramChat();
                 }}
-                className="rounded-[16px] bg-[#DADCF7]/70 dark:bg-[#8F94E8]/20 border border-white dark:border-white/15 p-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#DADCF7] dark:hover:bg-[#8F94E8]/30 transition-colors cursor-pointer min-w-0"
+                className="rounded-[16px] bg-[#DFF2FC]/80 dark:bg-[#1FA4DC]/20 border border-white dark:border-white/15 p-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#DFF2FC] dark:hover:bg-[#1FA4DC]/30 transition-colors cursor-pointer min-w-0"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-9 h-9 rounded-[10px] bg-white/80 dark:bg-white/15 text-[#3B408C] dark:text-[#D5D8FF] inline-flex items-center justify-center shrink-0">
+                  <span className="w-9 h-9 rounded-[10px] bg-white/85 dark:bg-white/15 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0">
                     <Send className="w-4 h-4" />
                   </span>
                   <div className="min-w-0">
                     <div className="text-[13px] font-bold text-[#12141A] dark:text-white truncate">
                       Мій Telegram у сервісі
                     </div>
-                    <div className="text-[11.5px] text-[#3B408C] dark:text-[#B6B8F4] truncate">
+                    <div className="text-[11.5px] text-[#004B9B] dark:text-[#7CD4F8] truncate">
                       {profile.telegram} · відкрити чат
                     </div>
                   </div>
@@ -504,7 +507,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 className="rounded-[16px] bg-white/85 dark:bg-white/10 border border-white dark:border-white/15 p-3.5 flex items-center justify-between gap-3 text-left hover:bg-white dark:hover:bg-white/15 transition-colors cursor-pointer min-w-0"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-9 h-9 rounded-[10px] bg-[#DADCF7] dark:bg-[#8F94E8]/25 text-[#3B408C] dark:text-[#D5D8FF] inline-flex items-center justify-center shrink-0">
+                  <span className="w-9 h-9 rounded-[10px] bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#F4C44E] inline-flex items-center justify-center shrink-0">
                     <Sparkles className="w-4 h-4" />
                   </span>
                   <div className="min-w-0">
@@ -522,7 +525,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             {/* Compact Live Activity Summary */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-[16px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-3.5 flex items-center gap-3 min-w-0 overflow-hidden">
-                <span className="w-9 h-9 rounded-[10px] bg-[#DADCF7] dark:bg-[#8F94E8]/25 text-[#3B408C] dark:text-[#D5D8FF] inline-flex items-center justify-center shrink-0">
+                <span className="w-9 h-9 rounded-[10px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0">
                   <FileText className="w-4 h-4" strokeWidth={1.6} />
                 </span>
                 <div className="min-w-0">
@@ -600,7 +603,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               {/* Посада та робочі параметри */}
               <div className="rounded-[18px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-4 space-y-3 min-w-0 overflow-hidden">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-7 h-7 rounded-[9px] bg-[#DADCF7] dark:bg-[#8F94E8]/25 text-[#3B408C] dark:text-[#D5D8FF] inline-flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-[9px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0">
                     <Briefcase className="w-3.5 h-3.5" strokeWidth={1.6} />
                   </span>
                   <h3 className="text-[14px] font-bold text-[#12141A] dark:text-white truncate">
@@ -642,7 +645,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               {/* Особисті дані та контакти */}
               <div className="rounded-[18px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-4 space-y-3 min-w-0 overflow-hidden">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-7 h-7 rounded-[9px] bg-[#DADCF7] dark:bg-[#8F94E8]/25 text-[#3B408C] dark:text-[#D5D8FF] inline-flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-[9px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0">
                     <User className="w-3.5 h-3.5" strokeWidth={1.6} />
                   </span>
                   <h3 className="text-[14px] font-bold text-[#12141A] dark:text-white truncate">
@@ -692,7 +695,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             {/* Operational Preferences */}
             <div className="rounded-[18px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0 overflow-hidden">
               <div className="flex items-center gap-3 min-w-0">
-                <span className="w-8 h-8 rounded-[10px] bg-[#DADCF7] dark:bg-[#8F94E8]/25 text-[#3B408C] dark:text-[#D5D8FF] inline-flex items-center justify-center shrink-0">
+                <span className="w-8 h-8 rounded-[10px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0">
                   <Bell className="w-4 h-4" strokeWidth={1.6} />
                 </span>
                 <div className="min-w-0">
@@ -750,7 +753,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   onClose();
                   onLogout();
                 }}
-                className="h-9 px-4 rounded-full bg-[#FDE7DC] dark:bg-[#E0642B]/20 text-[#9B3910] dark:text-[#FF9D72] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer hover:opacity-90 transition-opacity"
+                className="h-9 px-4 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer hover:opacity-90 transition-opacity"
               >
                 <LogOut className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
                 <span>Вийти із системи</span>

@@ -8,6 +8,7 @@ import {
   CreditCard,
   FileText,
   Lock,
+  MapPin,
   Receipt,
   Send,
   ShieldCheck,
@@ -25,13 +26,18 @@ import type {
   Order,
   PosReceipt,
   Product,
+  RetailOutlet,
   UserProfile,
   WarehouseShipment,
 } from '../types/crm';
 import {
   canAccessScreen,
+  filterTasksForUserLocation,
   getAllClassesSummaryStats,
   getClassHomeStats,
+  getLocationComparisonStats,
+  getProductStockForOutlet,
+  RETAIL_OUTLETS,
 } from '../utils/businessLogic';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import { Sparkline, WeeklyBarChart } from '../components/Charts';
@@ -52,7 +58,7 @@ interface HomeScreenProps {
   onNavigate: (screen: NavScreenId) => void;
   onOpenMyTelegramChat: () => void;
   onOpenProfile: () => void;
-  onCreateShipmentFromLowStock: () => void;
+  onCreateShipmentFromLowStock: (outlet: WarehouseShipment['outlet']) => void;
   onOpenMobileMenu: () => void;
 }
 
@@ -93,22 +99,66 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onCreateShipmentFromLowStock,
   onOpenMobileMenu,
 }) => {
-  const statsContext = { orders, products, tasks, posReceipts, shipments, leads };
+  const [selectedLocation, setSelectedLocation] = React.useState<string>('Усі локації');
+  const [hoveredPointByKpi, setHoveredPointByKpi] = React.useState<Record<string, number | null>>({});
+  const [pinnedPointByKpi, setPinnedPointByKpi] = React.useState<Record<string, number | null>>({});
+
+  React.useEffect(() => {
+    setHoveredPointByKpi({});
+    setPinnedPointByKpi({});
+  }, [period, selectedLocation, userProfile.employeeId]);
+
+  const statsContext = {
+    orders,
+    products,
+    tasks,
+    posReceipts,
+    shipments,
+    leads,
+    userOutlet: userProfile.assignedOutlet,
+    selectedLocation: userProfile.classId === 'owner' ? selectedLocation : undefined,
+  };
   const stats = getClassHomeStats(userProfile.classId, period, statsContext);
   const allClassSummaries = getAllClassesSummaryStats(period, statsContext, allClasses);
+  const locationComparisons = getLocationComparisonStats(period, statsContext);
 
-  const lowStockProducts = products
-    .filter((p) => p.stockCenter <= p.minStock || p.stockWarehouse <= p.minStock || p.stockTairova <= 1)
-    .slice(0, 5);
+  const isOutletScoped =
+    userProfile.classId === 'cashier' ||
+    (userProfile.classId === 'owner' && (RETAIL_OUTLETS as string[]).includes(selectedLocation));
+
+  const activeRetailOutlet: RetailOutlet =
+    userProfile.classId === 'cashier' && userProfile.assignedOutlet
+      ? userProfile.assignedOutlet
+      : (RETAIL_OUTLETS as string[]).includes(selectedLocation)
+      ? (selectedLocation as RetailOutlet)
+      : 'Точка «Центр»';
+
+  const lowStockProducts = isOutletScoped
+    ? [...products]
+        .sort(
+          (a, b) =>
+            getProductStockForOutlet(a, activeRetailOutlet) -
+            getProductStockForOutlet(b, activeRetailOutlet)
+        )
+        .slice(0, 5)
+    : products
+        .filter((p) => p.stockCenter <= p.minStock || p.stockWarehouse <= p.minStock || p.stockTairova <= 1)
+        .slice(0, 5);
 
   const categoriesSold = [
-    { name: 'Пиво розливне (кеги 30 л)', amount: 1122594, pct: 62, color: '#8F94E8' },
-    { name: 'Пиво пляшкове (ящики по 12)', amount: 452658, pct: 25, color: '#12141A' },
-    { name: 'Пивні снеки (риба, м’ясо, чипси)', amount: 235383, pct: 13, color: '#E0642B' },
+    { name: 'Пиво розливне', amount: 1122594, pct: 62, color: '#E5A924' },
+    { name: 'Пиво пляшкове', amount: 452658, pct: 25, color: '#004B9B' },
+    { name: 'Пивні снеки (риба, м’ясо, чипси)', amount: 235383, pct: 13, color: '#D93829' },
   ];
 
   const debtOrders = orders.filter((o) => o.debtAmount > 0).slice(0, 4);
-  const openTasksList = tasks.filter((t) => !t.completed).slice(0, 4);
+  const openTasksList = filterTasksForUserLocation(
+    tasks,
+    userProfile,
+    userProfile.classId === 'owner' ? selectedLocation : 'Усі локації'
+  )
+    .filter((t) => !t.completed)
+    .slice(0, 4);
   const canWarehouse = canAccessScreen(userProfile.classId, 'warehouse', allClasses);
 
   return (
@@ -146,10 +196,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </span>
             </button>
 
+            <div
+              data-testid="home-active-location-pill"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-card text-[12px] font-semibold text-[#12141A] dark:text-white"
+            >
+              <MapPin className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" strokeWidth={1.7} />
+              <span>Локація: {stats.activeLocation}</span>
+            </div>
+
             <button
               type="button"
               onClick={onOpenMyTelegramChat}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-card hover:bg-white/90 dark:hover:bg-white/15 text-[12px] font-medium text-[#3B408C] dark:text-[#D5D8FF] cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-card hover:bg-white/90 dark:hover:bg-white/15 text-[12px] font-medium text-[#004B9B] dark:text-[#7CD4F8] cursor-pointer transition-colors"
             >
               <Send className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
               <span>Telegram: {userProfile.telegram}</span>
@@ -158,7 +216,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('assistant')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#DADCF7]/85 dark:bg-[#8F94E8]/25 text-[#3B408C] dark:text-[#D5D8FF] text-[12px] font-semibold hover:opacity-90 cursor-pointer transition-opacity"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/20 text-[#7A5400] dark:text-[#F4C44E] border border-[#E5A924]/30 text-[12px] font-semibold hover:opacity-90 cursor-pointer transition-opacity"
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
               <span>Мій асистент</span>
@@ -207,7 +265,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       </div>
 
       {/* Section Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 pt-1">
         <div className="flex items-center gap-2.5">
           <span className="w-8 h-8 rounded-[10px] bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] flex items-center justify-center shrink-0">
             <BarChart2 className="w-4 h-4" strokeWidth={1.7} />
@@ -220,9 +278,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
 
-        <span className="text-[12px] text-[#8A91A3] truncate">
-          {userProfile.position} · {userProfile.primaryOutlet}
-        </span>
+        {userProfile.classId === 'owner' ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                'Усі локації',
+                'Точка «Центр»',
+                'Точка «Таїрова»',
+                'Точка «Привоз»',
+                'Головний склад',
+              ] as const
+            ).map((loc) => {
+              const active = selectedLocation === loc;
+              const short = loc.startsWith('Точка «')
+                ? loc.replace('Точка «', '').replace('»', '')
+                : loc === 'Головний склад'
+                ? 'Склад'
+                : loc;
+              return (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => setSelectedLocation(loc)}
+                  className={`h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                      : 'glass-card text-[#4B5263] dark:text-[#B5BDCE] hover:bg-white/90'
+                  }`}
+                >
+                  {short}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="text-[12px] text-[#8A91A3] truncate">
+            {userProfile.position.includes(stats.activeLocation)
+              ? userProfile.position
+              : `${userProfile.position} · ${stats.activeLocation}`}
+          </span>
+        )}
       </div>
 
       {/* 8 KPI Cards (2 rows of 4) */}
@@ -232,10 +327,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           const isHero = Boolean(kpi.isHero);
           const iconColorClass =
             kpi.tone === 'warning'
-              ? 'text-[#E0642B]'
+              ? 'text-[#D93829]'
               : kpi.tone === 'success'
               ? 'text-[#3F9B5B]'
-              : 'text-[#12141A] dark:text-white';
+              : 'text-[#004B9B] dark:text-white';
+
+          const hoveredIdx = hoveredPointByKpi[kpi.id] ?? null;
+          const pinnedIdx = pinnedPointByKpi[kpi.id] ?? null;
+          const activePointIdx = hoveredIdx ?? pinnedIdx;
+          const isPinned = pinnedIdx !== null;
+          const activePoint =
+            activePointIdx !== null ? kpi.sparklinePoints?.[activePointIdx] ?? null : null;
 
           return (
             <div
@@ -264,21 +366,62 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </div>
 
               <div className="flex items-end justify-between gap-2 my-2 min-w-0">
-                <div className="text-[clamp(20px,1.55vw,26px)] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-tight min-w-0 truncate">
-                  {kpi.valueText}
+                <div
+                  data-testid={`kpi-value-${kpi.id}`}
+                  className="text-[clamp(20px,1.55vw,26px)] font-semibold tracking-tight text-[#12141A] dark:text-white tabular-nums leading-tight min-w-0 truncate"
+                >
+                  {activePoint ? activePoint.formattedValue : kpi.valueText}
                 </div>
                 {kpi.sparkline && (
                   <Sparkline
                     points={kpi.sparkline}
-                    strokeColor={isHero ? '#5B6CE2' : '#8F94E8'}
-                    className="w-[56px] 2xl:w-[68px] h-[26px]"
+                    series={kpi.sparklinePoints}
+                    strokeColor={isHero ? '#004B9B' : '#1FA4DC'}
+                    className="w-[82px] 2xl:w-[90px] h-[32px]"
+                    ariaLabel={`${kpi.label} — інтерактивний графік`}
+                    testId={`kpi-sparkline-${kpi.id}`}
+                    activeIndex={hoveredIdx}
+                    pinnedIndex={pinnedIdx}
+                    onHoverIndexChange={(nextIdx) =>
+                      setHoveredPointByKpi((prev) => ({ ...prev, [kpi.id]: nextIdx }))
+                    }
+                    onTogglePinIndex={(targetIdx) =>
+                      setPinnedPointByKpi((prev) => ({
+                        ...prev,
+                        [kpi.id]: prev[kpi.id] === targetIdx ? null : targetIdx,
+                      }))
+                    }
                   />
                 )}
               </div>
 
               <div className="space-y-1.5 min-w-0">
-                {kpi.deltaText ? (
-                  <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#DADCF7] text-[#3B408C] text-[11.5px] font-semibold tabular-nums whitespace-nowrap max-w-full truncate">
+                {activePoint ? (
+                  isPinned ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPinnedPointByKpi((prev) => ({ ...prev, [kpi.id]: null }))
+                      }
+                      title="Скинути закріплену точку графіка"
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11.5px] font-semibold tabular-nums whitespace-nowrap max-w-full truncate cursor-pointer"
+                    >
+                      <span>{activePoint.label} · закріплено</span>
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] dark:bg-[#1FA4DC]/20 dark:text-[#7CD4F8] text-[11.5px] font-semibold tabular-nums whitespace-nowrap max-w-full truncate">
+                      Період: {activePoint.label}
+                    </span>
+                  )
+                ) : kpi.deltaText ? (
+                  <span
+                    className={`inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold tabular-nums whitespace-nowrap max-w-full truncate ${
+                      isHero
+                        ? 'bg-[#FFF5D6] text-[#7A5400] dark:bg-[#E5A924]/25 dark:text-[#F4C44E]'
+                        : 'bg-[#DFF2FC] text-[#004B9B] dark:bg-[#1FA4DC]/20 dark:text-[#7CD4F8]'
+                    }`}
+                  >
                     {kpi.deltaText}
                   </span>
                 ) : (
@@ -289,7 +432,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     isHero ? 'text-[#5D6475] dark:text-[#B5BDCE]' : 'text-[#8A91A3]'
                   }`}
                 >
-                  {kpi.subText}
+                  {activePoint ? `Разом: ${kpi.valueText}` : kpi.subText}
                 </div>
               </div>
             </div>
@@ -499,62 +642,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         )}
 
-        {/* Right bottom panel: Low stock / warehouse or class operational tasks & debt */}
-        {userProfile.classId === 'sales_manager' ? (
+        {/* Right bottom panel: Low stock / warehouse or class operational postpayment */}
+        {userProfile.classId === 'accountant' ? (
           <div className="lg:col-span-6 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
                 <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
-                  Відкриті задачі по продажах
+                  Оплата при отриманні
                 </h3>
                 <span className="text-[12.5px] text-[#8A91A3]">
-                  комерційні пропозиції та переговори в чатах
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('tasks')}
-                className="px-4 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                Усі задачі
-              </button>
-            </div>
-            <div className="divide-y divide-black/5 dark:divide-white/10">
-              {openTasksList.map((t) => (
-                <div
-                  key={t.id}
-                  className="py-3 flex items-center justify-between gap-3 text-[13px] min-w-0"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-[#12141A] dark:text-white truncate">
-                      {t.title}
-                    </div>
-                    <div className="text-[11.5px] text-[#8A91A3] truncate">
-                      {t.clientName} · {t.dueLabel}
-                    </div>
-                  </div>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
-                      t.isOverdue
-                        ? 'bg-[#FDE7DC] text-[#9B3910]'
-                        : 'bg-[#DADCF7] text-[#3B408C]'
-                    }`}
-                  >
-                    {t.tag}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : userProfile.classId === 'accountant' ? (
-          <div className="lg:col-span-6 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <div>
-                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
-                  Контроль дебіторської заборгованості
-                </h3>
-                <span className="text-[12.5px] text-[#8A91A3]">
-                  замовлення з несплаченим залишком для звірки
+                  замовлення із самовивозом або кур’єрською післяплатою
                 </span>
               </div>
               <button
@@ -589,16 +686,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
                 <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
-                  Закінчується на складі
+                  {isOutletScoped
+                    ? `Залишки на точці (${activeRetailOutlet.replace('Точка «', '').replace('»', '')})`
+                    : 'Закінчується на складі'}
                 </h3>
                 <span className="text-[12.5px] text-[#8A91A3]">
-                  позиції нижче мінімуму на точках та складі
+                  {isOutletScoped
+                    ? `позиції з найменшим залишком саме на ${activeRetailOutlet}`
+                    : 'позиції нижче мінімуму на точках та складі'}
                 </span>
               </div>
               {canWarehouse ? (
                 <button
                   type="button"
-                  onClick={onCreateShipmentFromLowStock}
+                  onClick={() => onCreateShipmentFromLowStock(activeRetailOutlet)}
                   className="px-4 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
                 >
                   Створити відвантаження
@@ -606,77 +707,151 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={onOpenMyTelegramChat}
+                  onClick={() => onNavigate('tasks')}
                   className="px-4 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Запросити в Telegram</span>
+                  <span>Задачі локації ({openTasksList.length})</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
 
             <div className="divide-y divide-black/5 dark:divide-white/10">
-              {lowStockProducts.map((item) => (
-                <div
-                  key={item.id}
-                  className="h-[48px] flex items-center justify-between gap-3 text-[13.5px]"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-[#12141A] dark:text-white truncate">
-                      {item.name}
+              {lowStockProducts.map((item) => {
+                const outletQty = getProductStockForOutlet(item, activeRetailOutlet);
+                const outletShort = activeRetailOutlet.replace('Точка «', '').replace('»', '');
+                return (
+                  <div
+                    key={item.id}
+                    className="h-[48px] flex items-center justify-between gap-3 text-[13.5px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-[#12141A] dark:text-white truncate">
+                        {item.name}
+                      </div>
+                      <div className="text-[11.5px] text-[#8A91A3]">{item.zone}</div>
                     </div>
-                    <div className="text-[11.5px] text-[#8A91A3]">{item.zone}</div>
+                    <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                      <span className="text-[#8A91A3] text-[12px]">
+                        Склад: {formatQtyUk(item.stockWarehouse, item.unit)}
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[11.5px] font-semibold">
+                        {outletShort}: {formatQtyUk(outletQty, item.unit)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                    <span className="text-[#8A91A3] text-[12px]">
-                      Склад: {formatQtyUk(item.stockWarehouse, item.unit)}
-                    </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[11.5px] font-semibold">
-                      Центр: {formatQtyUk(item.stockCenter, item.unit)}
-                    </span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
       </div>
 
-      {/* Owner also retains Sold by Category summary */}
+      {/* Owner: Location-specific Stats & Tasks Overview + Sold by Category */}
       {userProfile.classId === 'owner' && (
-        <div className="glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
-              Продано за категоріями
-            </h3>
-            <span className="text-[12.5px] text-[#8A91A3]">розливне, пляшкове, снеки</span>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-7 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                  Статистика та задачі по локаціях
+                </h3>
+                <span className="text-[12.5px] text-[#8A91A3]">
+                  натисніть на локацію, щоб переглянути її показники вище
+                </span>
+              </div>
+              {selectedLocation !== 'Усі локації' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedLocation('Усі локації')}
+                  className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 text-[12px] font-medium cursor-pointer"
+                >
+                  Скинути до всієї мережі
+                </button>
+              )}
+            </div>
+
+            <div className="divide-y divide-black/5 dark:divide-white/10">
+              {locationComparisons.map((locRow) => {
+                const isSelected = selectedLocation === locRow.location;
+                return (
+                  <button
+                    key={locRow.location}
+                    type="button"
+                    onClick={() =>
+                      setSelectedLocation(isSelected ? 'Усі локації' : locRow.location)
+                    }
+                    className={`w-full py-2.5 px-2.5 rounded-[14px] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#DFF2FC]/80 dark:bg-[#1FA4DC]/20'
+                        : 'hover:bg-white/60 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        style={{ backgroundColor: locRow.badgeColor }}
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-semibold text-[#12141A] dark:text-white truncate">
+                          {locRow.label}
+                        </div>
+                        <div className="text-[11.5px] text-[#8A91A3] truncate">
+                          {locRow.responsibleName} · {locRow.secondaryText}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="px-2 py-0.5 rounded-full bg-white/80 dark:bg-white/10 text-[11px] font-medium text-[#5D6475] dark:text-[#D1D6E3] tabular-nums">
+                        {locRow.openTasksCount} задач
+                      </span>
+                      <span className="font-bold text-[13.5px] text-[#12141A] dark:text-white tabular-nums">
+                        {locRow.headlineMetric}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {categoriesSold.map((cat, idx) => (
-              <div key={cat.name} className="space-y-2 min-w-0">
-                <div className="flex items-center justify-between gap-2 text-[13px]">
-                  <span className="flex items-center gap-2 font-medium text-[#12141A] dark:text-white min-w-0">
-                    <span className="w-5 h-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11px] font-semibold leading-none inline-flex items-center justify-center shrink-0">
-                      {idx + 1}
-                    </span>
-                    <span className="truncate">{cat.name}</span>
-                  </span>
-                  <span className="tabular-nums font-semibold text-[#12141A] dark:text-white shrink-0">
-                    {cat.pct}%
-                  </span>
-                </div>
-                <div className="h-[6px] rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
-                  <div
-                    style={{ width: `${cat.pct}%`, backgroundColor: cat.color }}
-                    className="h-full rounded-full"
-                  />
-                </div>
-                <div className="text-[12px] text-[#8A91A3] tabular-nums">
-                  {formatCurrencyUk(cat.amount)}
-                </div>
+          <div className="lg:col-span-5 glass-card rounded-[24px] p-6 min-w-0 overflow-hidden flex flex-col justify-between">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                  Продано за категоріями
+                </h3>
+                <span className="text-[12.5px] text-[#8A91A3]">розливне, пляшкове, снеки</span>
               </div>
-            ))}
+
+              <div className="space-y-4">
+                {categoriesSold.map((cat, idx) => (
+                  <div key={cat.name} className="space-y-1.5 min-w-0">
+                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                      <span className="flex items-center gap-2 font-medium text-[#12141A] dark:text-white min-w-0">
+                        <span className="w-5 h-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11px] font-semibold leading-none inline-flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <span className="truncate">{cat.name}</span>
+                      </span>
+                      <span className="tabular-nums font-semibold text-[#12141A] dark:text-white shrink-0">
+                        {cat.pct}%
+                      </span>
+                    </div>
+                    <div className="h-[6px] rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+                      <div
+                        style={{ width: `${cat.pct}%`, backgroundColor: cat.color }}
+                        className="h-full rounded-full"
+                      />
+                    </div>
+                    <div className="text-[12px] text-[#8A91A3] tabular-nums">
+                      {formatCurrencyUk(cat.amount)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       )}

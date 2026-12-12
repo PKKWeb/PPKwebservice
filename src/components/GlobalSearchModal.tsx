@@ -146,7 +146,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   className="w-full flex items-center justify-between px-3 py-2 rounded-[12px] hover:bg-white/75 dark:hover:bg-white/10 text-left transition-colors cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5">
-                    <FileText className="w-4 h-4 text-[#8F94E8]" />
+                    <FileText className="w-4 h-4 text-[#1FA4DC]" />
                     <span className="text-[13.5px] font-semibold text-[#12141A] dark:text-white">
                       {o.number} {o.clientName}
                     </span>
@@ -202,7 +202,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   className="w-full flex items-center justify-between px-3 py-2 rounded-[12px] hover:bg-white/75 dark:hover:bg-white/10 text-left transition-colors cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5">
-                    <Package className="w-4 h-4 text-[#E0642B]" />
+                    <Package className="w-4 h-4 text-[#E5A924]" />
                     <span className="text-[13.5px] font-medium text-[#12141A] dark:text-white">
                       {p.name}
                     </span>
@@ -231,7 +231,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   className="w-full flex items-center justify-between px-3 py-2 rounded-[12px] hover:bg-white/75 dark:hover:bg-white/10 text-left transition-colors cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5">
-                    <Target className="w-4 h-4 text-[#8F94E8]" />
+                    <Target className="w-4 h-4 text-[#004B9B]" />
                     <span className="text-[13.5px] font-medium text-[#12141A] dark:text-white">
                       {l.clientName}
                     </span>

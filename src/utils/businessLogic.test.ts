@@ -6,17 +6,24 @@ import {
   buildUserProfileFromLogin,
   calculatePosCartTotal,
   canAccessScreen,
+  canAssignTaskToLocation,
   canCompleteShipment,
   createOrderFromLeadData,
   DEFAULT_USER_PROFILE,
   exportReceiptsTo1CCsv,
   extractDisplayAndInitial,
+  filterTasksForUserLocation,
   getAllClassesSummaryStats,
   getClassHomeStats,
   getDashboardMetricsForPeriod,
+  getDefaultScreenForUser,
+  getLocationComparisonStats,
+  getOrderedMainNavIds,
   resolveLoginUser,
+  resolvePosOutletForUser,
   validateUserProfileDraft,
 } from './businessLogic';
+import { EMPLOYEE_CLASSES, SEED_EMPLOYEES } from '../data/employeesData';
 import { SEED_ORDERS, SEED_POS_RECEIPTS, SEED_PRODUCTS, SEED_TASKS } from '../data/seedData';
 import type { Lead, PosReceipt, Product, WarehouseShipment } from '../types/crm';
 
@@ -110,18 +117,18 @@ test('Lead to order creation preserves channel and estimate', () => {
     id: 'l-1',
     channel: 'Viber',
     date: '08.12',
-    clientName: 'Бар «Хмільна гавань»',
+    clientName: 'Артем Коваль',
     phone: '+380 67 718 14 63',
-    need: 'Розлив Львівське світле 120 л, вобла 6 кг',
+    need: 'Розлив Львівське світле 10 л, вобла 1,5 кг',
     stage: 'new',
     tasksCount: 1,
-    estimatedAmount: 11280,
+    estimatedAmount: 1580,
   };
 
   const order = createOrderFromLeadData(lead, [], 1965);
   assert.equal(order.number, '№1965');
   assert.equal(order.source, 'Viber');
-  assert.equal(order.amount, 11280);
+  assert.equal(order.amount, 1580);
   assert.equal(order.stage, 'new');
 });
 
@@ -148,7 +155,7 @@ test('1C CSV export formats Ukrainian headers and semicolon columns', () => {
 test('Login user resolution supports empty submission and parses custom names or emails', () => {
   assert.deepEqual(resolveLoginUser(''), { displayName: 'Даніїл', initial: 'Д' });
   assert.deepEqual(resolveLoginUser('   '), { displayName: 'Даніїл', initial: 'Д' });
-  assert.deepEqual(resolveLoginUser('олена'), { displayName: 'Олена', initial: 'О' });
+  assert.deepEqual(resolveLoginUser('оксана'), { displayName: 'Оксана', initial: 'О' });
   assert.deepEqual(resolveLoginUser('taras.koval@pinta.ua'), { displayName: 'Taras', initial: 'T' });
 });
 
@@ -159,17 +166,21 @@ test('User profile login mapping resolves roster employees and custom emails acc
   assert.equal(defaultProf.classId, 'owner');
   assert.equal(defaultProf.telegramThreadId, 'tg-emp-1');
 
-  const olenaProf = buildUserProfileFromLogin('olena.melnyk@pinta.ua');
-  assert.equal(olenaProf.displayName, 'Олена');
-  assert.equal(olenaProf.classId, 'sales_manager');
-  assert.equal(olenaProf.telegram, '@olena_sales_pinta');
+  const maksymProf = buildUserProfileFromLogin('maksym.boiko@pinta.ua');
+  assert.equal(maksymProf.displayName, 'Максим');
+  assert.equal(maksymProf.classId, 'warehouse_keeper');
+  assert.equal(maksymProf.telegram, '@maksym_sklad_pinta');
+
+  const tairovaCashier = buildUserProfileFromLogin('tetiana.moroz@pinta.ua');
+  assert.equal(tairovaCashier.classId, 'cashier');
+  assert.equal(tairovaCashier.assignedOutlet, 'Точка «Таїрова»');
 
   const customEmailProf = buildUserProfileFromLogin('taras.koval@pinta.ua');
   assert.equal(customEmailProf.displayName, 'Taras');
   assert.equal(customEmailProf.email, 'taras.koval@pinta.ua');
 
-  assert.deepEqual(extractDisplayAndInitial('Олена Мельник'), {
-    displayName: 'Олена',
+  assert.deepEqual(extractDisplayAndInitial('Оксана Коваль'), {
+    displayName: 'Оксана',
     initial: 'О',
   });
 
@@ -195,12 +206,12 @@ test('User profile login mapping resolves roster employees and custom emails acc
   }
 
   const goodValidation = validateUserProfileDraft({
-    fullName: '  Олена Мельник ',
-    position: ' Старший менеджер B2B ',
-    department: 'Продажі',
-    email: ' olena@pinta.ua ',
+    fullName: '  Оксана Коваль ',
+    position: ' Касир роздрібної точки ',
+    department: 'Роздрібна мережа',
+    email: ' oksana@pinta.ua ',
     phone: '+380 67 111 22 33',
-    telegram: '@olena_pinta',
+    telegram: '@oksana_pinta',
     city: 'Одеса',
     birthDate: '21.08.1995',
     workSchedule: 'Пн–Пт · 09:00–18:00',
@@ -209,21 +220,17 @@ test('User profile login mapping resolves roster employees and custom emails acc
   });
   assert.equal(goodValidation.valid, true);
   if (goodValidation.valid) {
-    assert.equal(goodValidation.normalized.fullName, 'Олена Мельник');
-    assert.equal(goodValidation.normalized.email, 'olena@pinta.ua');
+    assert.equal(goodValidation.normalized.fullName, 'Оксана Коваль');
+    assert.equal(goodValidation.normalized.email, 'oksana@pinta.ua');
   }
 });
 
-test('Employee classes enforce distinct screen access permissions', () => {
+test('Employee classes enforce distinct screen access permissions and cashier tab order', () => {
   assert.equal(canAccessScreen('owner', 'finance'), true);
   assert.equal(canAccessScreen('owner', 'settings'), true);
-
-  assert.equal(canAccessScreen('sales_manager', 'leads'), true);
-  assert.equal(canAccessScreen('sales_manager', 'chats'), true);
-  assert.equal(canAccessScreen('sales_manager', 'assistant'), true);
-  assert.equal(canAccessScreen('sales_manager', 'finance'), false);
-  assert.equal(canAccessScreen('sales_manager', 'warehouse'), false);
-  assert.equal(canAccessScreen('sales_manager', 'pos'), false);
+  assert.equal(canAccessScreen('owner', 'leads'), true);
+  assert.equal(canAccessScreen('owner', 'chats'), true);
+  assert.equal(canAccessScreen('owner', 'assistant'), true);
 
   assert.equal(canAccessScreen('warehouse_keeper', 'warehouse'), true);
   assert.equal(canAccessScreen('warehouse_keeper', 'finance'), false);
@@ -237,6 +244,85 @@ test('Employee classes enforce distinct screen access permissions', () => {
   assert.equal(canAccessScreen('accountant', 'errors'), true);
   assert.equal(canAccessScreen('accountant', 'pos'), false);
   assert.equal(canAccessScreen('accountant', 'leads'), false);
+
+  // Cashiers must have Каса ('pos') as 1st tab and Головна ('home') as 2nd tab
+  const cashierNav = getOrderedMainNavIds('cashier', EMPLOYEE_CLASSES.cashier.allowedScreens);
+  assert.equal(cashierNav[0], 'pos');
+  assert.equal(cashierNav[1], 'home');
+
+  const ownerNav = getOrderedMainNavIds('owner', EMPLOYEE_CLASSES.owner.allowedScreens);
+  assert.equal(ownerNav[0], 'home');
+
+  const cashier = SEED_EMPLOYEES.find((e) => e.employeeId === 'emp-6')!;
+  assert.equal(getDefaultScreenForUser(cashier), 'pos');
+  assert.equal(getDefaultScreenForUser(DEFAULT_USER_PROFILE), 'home');
+});
+
+test('Cashiers have one account per location and cannot record sales for other locations', () => {
+  const cashiers = SEED_EMPLOYEES.filter((e) => e.classId === 'cashier');
+  assert.equal(cashiers.length, 3);
+  const assignedOutlets = cashiers.map((c) => c.assignedOutlet);
+  assert.deepEqual(assignedOutlets, ['Точка «Центр»', 'Точка «Таїрова»', 'Точка «Привоз»']);
+
+  const tairovaCashier = cashiers.find((c) => c.assignedOutlet === 'Точка «Таїрова»')!;
+  const privozCashier = cashiers.find((c) => c.assignedOutlet === 'Точка «Привоз»')!;
+
+  // Attempting to record a sale for Центр while logged in as Таїрова enforces Таїрова
+  assert.equal(resolvePosOutletForUser(tairovaCashier, 'Точка «Центр»'), 'Точка «Таїрова»');
+  assert.equal(resolvePosOutletForUser(privozCashier, 'Точка «Таїрова»'), 'Точка «Привоз»');
+
+  // Owner can choose any outlet
+  assert.equal(resolvePosOutletForUser(DEFAULT_USER_PROFILE, 'Точка «Привоз»'), 'Точка «Привоз»');
+});
+
+test('Statistics and tasks vary strictly by location and respect assignment permissions', () => {
+  const ctx = {
+    orders: SEED_ORDERS,
+    products: SEED_PRODUCTS,
+    tasks: SEED_TASKS,
+    posReceipts: SEED_POS_RECEIPTS,
+  };
+
+  const centerStats = getClassHomeStats('cashier', 'quarter', {
+    ...ctx,
+    userOutlet: 'Точка «Центр»',
+  });
+  const tairovaStats = getClassHomeStats('cashier', 'quarter', {
+    ...ctx,
+    userOutlet: 'Точка «Таїрова»',
+  });
+  const privozStats = getClassHomeStats('cashier', 'quarter', {
+    ...ctx,
+    userOutlet: 'Точка «Привоз»',
+  });
+
+  assert.equal(centerStats.activeLocation, 'Точка «Центр»');
+  assert.equal(tairovaStats.activeLocation, 'Точка «Таїрова»');
+  assert.equal(privozStats.activeLocation, 'Точка «Привоз»');
+  assert.notEqual(centerStats.kpis[0].valueText, tairovaStats.kpis[0].valueText);
+  assert.notEqual(tairovaStats.kpis[0].valueText, privozStats.kpis[0].valueText);
+
+  const locStats = getLocationComparisonStats('quarter', ctx);
+  assert.equal(locStats.length, 4);
+  assert.notEqual(locStats[0].headlineMetric, locStats[1].headlineMetric);
+
+  // Tasks vary by location
+  const tairovaCashier = SEED_EMPLOYEES.find((e) => e.assignedOutlet === 'Точка «Таїрова»')!;
+  const privozCashier = SEED_EMPLOYEES.find((e) => e.assignedOutlet === 'Точка «Привоз»')!;
+
+  const tairovaTasks = filterTasksForUserLocation(SEED_TASKS, tairovaCashier);
+  const privozTasks = filterTasksForUserLocation(SEED_TASKS, privozCashier);
+
+  assert.ok(tairovaTasks.length > 0);
+  assert.ok(privozTasks.length > 0);
+  assert.ok(tairovaTasks.every((t) => t.location === 'Точка «Таїрова»'));
+  assert.ok(privozTasks.every((t) => t.location === 'Точка «Привоз»'));
+
+  // Assignment rules: supervisor can assign anywhere; cashier only to own outlet
+  assert.equal(canAssignTaskToLocation(DEFAULT_USER_PROFILE, 'Точка «Таїрова»'), true);
+  assert.equal(canAssignTaskToLocation(DEFAULT_USER_PROFILE, 'Точка «Привоз»'), true);
+  assert.equal(canAssignTaskToLocation(tairovaCashier, 'Точка «Таїрова»'), true);
+  assert.equal(canAssignTaskToLocation(tairovaCashier, 'Точка «Центр»'), false);
 });
 
 test('Each employee class computes distinct Home statistics and chart navigation targets', () => {
@@ -248,29 +334,90 @@ test('Each employee class computes distinct Home statistics and chart navigation
   };
 
   const ownerStats = getClassHomeStats('owner', 'quarter', ctx);
-  const salesStats = getClassHomeStats('sales_manager', 'quarter', ctx);
   const warehouseStats = getClassHomeStats('warehouse_keeper', 'quarter', ctx);
-  const cashierStats = getClassHomeStats('cashier', 'quarter', ctx);
+  const cashierStats = getClassHomeStats('cashier', 'quarter', {
+    ...ctx,
+    userOutlet: 'Точка «Центр»',
+  });
   const accountantStats = getClassHomeStats('accountant', 'quarter', ctx);
 
   assert.equal(ownerStats.kpis[0].valueText, '1\u2009810\u2009635 грн');
-  assert.equal(salesStats.kpis[0].label, 'Мої продажі B2B');
   assert.equal(warehouseStats.kpis[0].label, 'Відвантажено розливу');
-  assert.equal(cashierStats.kpis[0].label, 'Виторг зміни та мережі');
+  assert.ok(cashierStats.kpis[0].label.includes('Виторг'));
   assert.equal(accountantStats.kpis[0].label, 'Оплати на рахунок і касу');
 
   // Every class chart & panel target must stay inside its allowed screens
-  for (const s of [ownerStats, salesStats, warehouseStats, cashierStats, accountantStats]) {
+  for (const s of [ownerStats, warehouseStats, cashierStats, accountantStats]) {
     assert.equal(s.kpis.length, 8);
     assert.equal(canAccessScreen(s.classId, s.chartTargetScreen), true);
     assert.equal(canAccessScreen(s.classId, s.panelTargetScreen), true);
   }
 
   // Month scaling produces different primary metrics than quarter
-  const salesMonth = getClassHomeStats('sales_manager', 'month', ctx);
-  assert.notEqual(salesMonth.kpis[0].valueText, salesStats.kpis[0].valueText);
+  const warehouseMonth = getClassHomeStats('warehouse_keeper', 'month', ctx);
+  assert.notEqual(warehouseMonth.kpis[0].valueText, warehouseStats.kpis[0].valueText);
 
   // All-classes summary builds rows for every class
   const summary = getAllClassesSummaryStats('quarter', ctx);
-  assert.equal(summary.length, 5);
+  assert.equal(summary.length, 4);
 });
+
+test('KPI sparklines reflect real period bars, count totals, and live outlet POS receipts', () => {
+  const ctx = {
+    orders: SEED_ORDERS,
+    products: SEED_PRODUCTS,
+    tasks: SEED_TASKS,
+    posReceipts: SEED_POS_RECEIPTS,
+  };
+
+  const quarterOwner = getClassHomeStats('owner', 'quarter', ctx);
+  const weekOwner = getClassHomeStats('owner', 'week', ctx);
+
+  // KPI 0 sparkline matches chartBars exactly
+  assert.deepEqual(
+    quarterOwner.kpis[0].sparkline,
+    quarterOwner.chartBars.map((b) => b.value)
+  );
+  assert.equal(
+    quarterOwner.kpis[0].sparklinePoints?.[0].label,
+    quarterOwner.chartBars[0].label
+  );
+
+  // KPI 2 (Замовлень) distributed points sum to exact period order count (65)
+  const quarterOrdersSum = (quarterOwner.kpis[2].sparkline ?? []).reduce((a, b) => a + b, 0);
+  assert.equal(quarterOrdersSum, 65);
+  const weekOrdersSum = (weekOwner.kpis[2].sparkline ?? []).reduce((a, b) => a + b, 0);
+  assert.equal(weekOrdersSum, 14);
+
+  // Adding a POS receipt at Таїрова updates Таїрова KPI 0 sparkline final point and check sum
+  const baseTairova = getClassHomeStats('cashier', 'quarter', {
+    ...ctx,
+    userOutlet: 'Точка «Таїрова»',
+  });
+  const newReceipt: PosReceipt = {
+    id: 'rec-extra-test',
+    number: 999,
+    outlet: 'Точка «Таїрова»',
+    date: '08.12.2026',
+    time: '16:10',
+    items: [{ productId: 'p1', name: 'Львівське світле (розлив)', unit: 'л', price: 62, qty: 10 }],
+    total: 620,
+    paymentMethod: 'Картка',
+    exportedTo1C: false,
+    offlineSaved: true,
+  };
+  const updatedTairova = getClassHomeStats('cashier', 'quarter', {
+    ...ctx,
+    posReceipts: [newReceipt, ...SEED_POS_RECEIPTS],
+    userOutlet: 'Точка «Таїрова»',
+  });
+
+  const baseLastRev = baseTairova.kpis[0].sparkline!.at(-1)!;
+  const updatedLastRev = updatedTairova.kpis[0].sparkline!.at(-1)!;
+  assert.equal(updatedLastRev - baseLastRev, 620);
+
+  const baseChecksSum = baseTairova.kpis[2].sparkline!.reduce((a, b) => a + b, 0);
+  const updatedChecksSum = updatedTairova.kpis[2].sparkline!.reduce((a, b) => a + b, 0);
+  assert.equal(updatedChecksSum - baseChecksSum, 1);
+});
+
