@@ -6,6 +6,7 @@ import {
   Send,
   Minimize2,
   Trash2,
+  Sparkles,
 } from 'lucide-react';
 import type {
   AssistantConversation,
@@ -68,6 +69,8 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
   const [convTab, setConvTab] = useState<'open' | 'closed' | 'memory'>('open');
   const [mode, setMode] = useState<'fast' | 'normal' | 'smart'>('smart');
   const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [mobilePanel, setMobilePanel] = useState<'list' | 'thread'>('list');
   const [prevConvCount, setPrevConvCount] = useState(conversations.length);
 
@@ -165,12 +168,50 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
     };
   };
 
-  const handleSubmit = (textToSend?: string) => {
+  const handleSubmit = async (textToSend?: string) => {
     const prompt = (textToSend ?? input).trim();
-    if (!prompt || !activeConv) return;
-    const reply = buildSmartReply(prompt);
-    onSendPrompt(activeConv.id, prompt, reply);
+    if (!prompt || !activeConv || loading) return;
     if (!textToSend) setInput('');
+    setLoading(true);
+    setAiNotice(null);
+
+    try {
+      const res = await fetch('/api/assistant/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          conversationHistory: activeConv.messages,
+          mode,
+          userContext: {
+            role: classDefinition.shortName,
+            name: currentUser.displayName,
+            classId: currentUser.classId,
+            outlet: currentUser.primaryOutlet || 'Одеса · Усі точки',
+          },
+        }),
+      });
+
+      const json = await res.json();
+      if (res.ok && json.data) {
+        onSendPrompt(activeConv.id, prompt, json.data);
+      } else {
+        const errorMsg = json.message || 'ШІ тимчасово недоступний';
+        setAiNotice(errorMsg);
+        const fallback = buildSmartReply(prompt);
+        onSendPrompt(activeConv.id, prompt, {
+          ...fallback,
+          note: fallback.note ? `${fallback.note} • (${errorMsg})` : `(${errorMsg})`,
+        });
+      }
+    } catch (err: any) {
+      console.warn('AI request fallback:', err);
+      setAiNotice('Мережевий збій — відповідь сформовано в офлайн-режимі');
+      const fallback = buildSmartReply(prompt);
+      onSendPrompt(activeConv.id, prompt, fallback);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -195,6 +236,10 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] text-[12px] font-semibold border border-[#3F9B5B]/25">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Gemini AI</span>
+          </span>
           <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-card text-[12px] font-semibold text-[#12141A] dark:text-white">
             <span
               style={{ backgroundColor: classDefinition.badgeColor }}
@@ -457,22 +502,56 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                               {msg.footerAction}
                             </div>
                           )}
+
+                          {msg.model && (
+                            <div className="pt-1 flex items-center gap-1.5 text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                              <Sparkles className="w-3 h-3 text-[#3F9B5B]" />
+                              <span>{msg.model}</span>
+                            </div>
+                          )}
                         </div>
                       </div>
                     )
                   )
                 )}
+
+                {loading && (
+                  <div className="flex justify-start min-w-0" data-testid="assistant-thinking-indicator">
+                    <div className="rounded-[20px] bg-white/95 dark:bg-white/10 border border-white dark:border-white/12 p-3.5 px-4.5 flex items-center gap-3 text-[13px] text-[#5D6475] dark:text-[#B8C5D9] shadow-xs">
+                      <span className="flex gap-1 items-center">
+                        <span className="w-2 h-2 rounded-full bg-[#004B9B] dark:bg-[#7CD4F8] animate-bounce" />
+                        <span className="w-2 h-2 rounded-full bg-[#004B9B] dark:bg-[#7CD4F8] animate-bounce [animation-delay:150ms]" />
+                        <span className="w-2 h-2 rounded-full bg-[#004B9B] dark:bg-[#7CD4F8] animate-bounce [animation-delay:300ms]" />
+                      </span>
+                      <span>Асистент формує відповідь через Gemini AI…</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Quick Prompt Chips + Input */}
               <div className="shrink-0 pt-2 space-y-2 border-t border-black/5 dark:border-white/10">
+                {aiNotice && (
+                  <div className="px-3.5 py-1.5 rounded-[12px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/20 text-[#004B9B] dark:text-[#7CD4F8] text-[12px] flex items-center justify-between gap-2">
+                    <span className="truncate">{aiNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAiNotice(null)}
+                      className="cursor-pointer text-xs font-bold shrink-0 hover:opacity-75"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5">
                   {quickPrompts.map((chip) => (
                     <button
                       key={chip}
                       type="button"
+                      disabled={loading}
                       onClick={() => handleSubmit(chip)}
-                      className="h-8 px-3 rounded-full bg-white/85 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#4B5263] dark:text-[#D1D6E3] hover:bg-white dark:hover:bg-white/15 inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer"
+                      className="h-8 px-3 rounded-full bg-white/85 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#4B5263] dark:text-[#D1D6E3] hover:bg-white dark:hover:bg-white/15 inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {chip}
                     </button>
@@ -490,19 +569,25 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                     <Paperclip className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                     <input
                       type="text"
+                      disabled={loading}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder={`Запитайте асистента (${classDefinition.shortName})…`}
-                      className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
+                      className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none disabled:opacity-60"
                     />
                   </div>
                   <button
                     type="submit"
+                    disabled={loading || !input.trim()}
                     aria-label="Надіслати"
-                    className="h-10 sm:h-11 px-4 sm:px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    className={`h-10 sm:h-11 px-4 sm:px-5 rounded-full text-white dark:text-[#12141A] text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-opacity ${
+                      loading || !input.trim()
+                        ? 'bg-[#8A91A3] dark:bg-[#A8B7CE] opacity-60 cursor-not-allowed'
+                        : 'bg-[#12141A] dark:bg-white cursor-pointer hover:opacity-90'
+                    }`}
                   >
                     <Send className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Надіслати</span>
+                    <span className="hidden sm:inline">{loading ? 'Обробка…' : 'Надіслати'}</span>
                   </button>
                 </form>
               </div>

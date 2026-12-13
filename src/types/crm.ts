@@ -300,6 +300,7 @@ export interface AssistantMessage {
   note?: string;
   clientQuote?: string;
   footerAction?: string;
+  model?: string;
 }
 
 export interface AssistantConversation {
