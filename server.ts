@@ -14,9 +14,41 @@ const port = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '10mb' }));
 
+import fs from 'fs';
+
+// Helper to resolve a valid Gemini API key from environment or local env files
+const resolveApiKey = (): string | null => {
+  const envKey = process.env.GEMINI_API_KEY?.trim();
+  if (envKey && !envKey.startsWith('__AISTUDIO_SECRET_')) {
+    return envKey;
+  }
+
+  const candidateFiles = ['.env', '.env.local', '.env.example'];
+  for (const fileName of candidateFiles) {
+    try {
+      const filePath = path.resolve(__dirname, fileName);
+      if (fs.existsSync(filePath)) {
+        const fileContent = fs.readFileSync(filePath, 'utf8');
+        const match = fileContent.match(/GEMINI_API_KEY=["']?([^"'\r\n]+)["']?/);
+        if (match && match[1]) {
+          const val = match[1].trim();
+          if (val && !val.startsWith('__AISTUDIO_SECRET_')) {
+            process.env.GEMINI_API_KEY = val;
+            return val;
+          }
+        }
+      }
+    } catch {
+      // Ignore read errors
+    }
+  }
+
+  return envKey && !envKey.startsWith('__AISTUDIO_SECRET_') ? envKey : null;
+};
+
 // Server-side Gemini AI client instance
 const getAiClient = () => {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = resolveApiKey();
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
@@ -30,7 +62,8 @@ const getAiClient = () => {
 
 // Status endpoint for checking AI readiness
 app.get('/api/ai/status', (_req, res) => {
-  const hasKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim() !== '');
+  const apiKey = resolveApiKey();
+  const hasKey = Boolean(apiKey && !apiKey.startsWith('__AISTUDIO_SECRET_'));
   res.json({
     ok: true,
     hasApiKey: hasKey,
@@ -170,12 +203,37 @@ app.post('/api/assistant/chat', async (req, res) => {
       },
     });
   } catch (error: any) {
-    console.error('Gemini API assistant error:', error);
-    const status = error?.status || 500;
-    const message = error?.message || 'Помилка виклику моделі Gemini API';
+    console.error('Gemini API assistant error:', error?.message || error);
+    let status = error?.status || 500;
+    let rawMessage = error?.message || '';
+    let parsedMessage = rawMessage;
+
+    try {
+      const parsed = JSON.parse(rawMessage);
+      if (parsed?.error?.message) {
+        parsedMessage = parsed.error.message;
+      }
+      if (parsed?.error?.code && typeof parsed.error.code === 'number') {
+        status = parsed.error.code;
+      }
+    } catch {
+      // Not JSON string
+    }
+
+    let userFriendly = 'Помилка виклику моделі Gemini AI';
+    if (status === 401 || parsedMessage.includes('API key not valid')) {
+      userFriendly = 'Недійсний або непідтримуваний API-ключ Gemini. Перевірте налаштування GEMINI_API_KEY.';
+    } else if (status === 429) {
+      userFriendly = 'Перевищено ліміт запитів Gemini AI. Будь ласка, зачекайте хвилину.';
+    } else if (status === 503) {
+      userFriendly = 'Сервери Gemini тимчасово перевантажені. Спробуйте ще раз через мить.';
+    } else if (parsedMessage) {
+      userFriendly = `ШІ: ${parsedMessage}`;
+    }
+
     return res.status(status).json({
       error: 'GEMINI_API_ERROR',
-      message,
+      message: userFriendly,
     });
   }
 });
