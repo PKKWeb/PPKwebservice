@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Plus,
   ArrowLeft,
@@ -68,6 +68,15 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
   const [convTab, setConvTab] = useState<'open' | 'closed' | 'memory'>('open');
   const [mode, setMode] = useState<'fast' | 'normal' | 'smart'>('smart');
   const [input, setInput] = useState('');
+  const [mobilePanel, setMobilePanel] = useState<'list' | 'thread'>('list');
+  const [prevConvCount, setPrevConvCount] = useState(conversations.length);
+
+  useEffect(() => {
+    if (conversations.length > prevConvCount && conversations[0]) {
+      setActiveId(conversations[0].id);
+    }
+    setPrevConvCount(conversations.length);
+  }, [conversations, prevConvCount]);
 
   const activeConv = conversations.find((c) => c.id === activeId) ?? conversations[0];
   const quickPrompts = CLASS_QUICK_PROMPTS[currentUser.classId] ?? CLASS_QUICK_PROMPTS.owner;
@@ -165,12 +174,20 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
   };
 
   return (
-    <div className="h-[calc(100vh-30px)] flex flex-col gap-4 pb-2">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div
+      data-testid="assistant-workspace"
+      className="h-full min-h-0 flex flex-col gap-3 overflow-hidden"
+    >
+      {/* Top Title Row (hidden on mobile thread view so AI chat uses full screen cleanly) */}
+      <div
+        className={`${
+          mobilePanel === 'thread' ? 'hidden lg:flex' : 'flex'
+        } shrink-0 flex-wrap items-center justify-between gap-2.5`}
+      >
         <div className="flex items-center gap-3 min-w-0">
           <MobileHeaderButton onOpen={onOpenMobileMenu} />
           <div className="min-w-0">
-            <h1 className="text-[28px] md:text-[40px] font-bold tracking-[-0.02em] leading-[1.1] truncate">
+            <h1 className="text-[22px] md:text-[32px] font-bold tracking-[-0.02em] leading-[1.1] truncate">
               <span className="text-[#12141A] dark:text-white">Асистент, </span>
               <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{currentUser.displayName}</span>
             </h1>
@@ -178,30 +195,41 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-card text-[12px] font-semibold text-[#12141A] dark:text-white">
+          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-card text-[12px] font-semibold text-[#12141A] dark:text-white">
             <span
               style={{ backgroundColor: classDefinition.badgeColor }}
               className="w-2 h-2 rounded-full shrink-0"
             />
             <span>{classDefinition.shortName}</span>
-            <span className="text-[#8A91A3] dark:text-[#A8B7CE] font-normal">· {currentUser.telegram}</span>
+            <span className="hidden sm:inline text-[#8A91A3] dark:text-[#A8B7CE] font-normal">
+              · {currentUser.telegram}
+            </span>
           </span>
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Left Card: Conversations */}
-        <div className="lg:col-span-4 xl:col-span-3 glass-card rounded-[24px] p-4 flex flex-col gap-3 min-h-0 min-w-0 overflow-hidden">
+      {/* Telegram-style Master-Detail Grid */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden">
+        {/* Left Card: Conversations List (Step 1 on mobile) */}
+        <div
+          data-testid="assistant-list-panel"
+          className={`${
+            mobilePanel === 'list' ? 'flex' : 'hidden lg:flex'
+          } lg:col-span-4 xl:col-span-3 glass-card rounded-[24px] p-3.5 sm:p-4 flex-col gap-3 min-h-0 min-w-0 overflow-hidden`}
+        >
           <button
             type="button"
-            onClick={onNewConversation}
-            className="w-full h-11 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+            onClick={() => {
+              onNewConversation();
+              setMobilePanel('thread');
+            }}
+            className="w-full h-11 shrink-0 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4 shrink-0" />
             Нова розмова
           </button>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {[
               { id: 'open', label: 'Відкриті' },
               { id: 'closed', label: 'Закриті' },
@@ -222,22 +250,30 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
             ))}
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-2 thin-scroll">
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 thin-scroll">
             {conversations.map((c) => {
               const active = c.id === activeConv?.id;
               return (
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => setActiveId(c.id)}
+                  data-testid={`assistant-conv-item-${c.id}`}
+                  onClick={() => {
+                    setActiveId(c.id);
+                    setMobilePanel('thread');
+                  }}
                   className={`w-full text-left rounded-[16px] p-3 transition-colors cursor-pointer min-w-0 overflow-hidden ${
-                    active ? 'bg-white/95 dark:bg-white/15 shadow-xs border border-white dark:border-white/20' : 'hover:bg-white/60 dark:hover:bg-white/10'
+                    active
+                      ? 'bg-white/95 dark:bg-white/15 shadow-xs border border-white dark:border-white/20'
+                      : 'hover:bg-white/60 dark:hover:bg-white/10'
                   }`}
                 >
                   <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white truncate">
                     {c.title}
                   </div>
-                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2 mt-0.5">{c.preview}</div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2 mt-0.5">
+                    {c.preview}
+                  </div>
                   <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1">{c.time}</div>
                 </button>
               );
@@ -245,19 +281,33 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
           </div>
         </div>
 
-        {/* Right Card: Chat Workspace */}
-        <div className="lg:col-span-8 xl:col-span-9 glass-card rounded-[24px] p-4 md:p-5 flex flex-col min-h-0 min-w-0 overflow-hidden">
+        {/* Right Card: Chat Workspace (Step 2 on mobile with Back Arrow) */}
+        <div
+          data-testid="assistant-thread-panel"
+          className={`${
+            mobilePanel === 'thread' ? 'flex' : 'hidden lg:flex'
+          } lg:col-span-8 xl:col-span-9 glass-card rounded-[24px] p-3.5 sm:p-4 md:p-5 flex-col min-h-0 min-w-0 overflow-hidden`}
+        >
           {activeConv && (
             <>
               {/* Top Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-black/5 dark:border-white/10">
-                <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-                  <span className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1.5 max-w-full min-w-0">
-                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-black/5 dark:border-white/10">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setMobilePanel('list')}
+                    aria-label="Назад до списку розмов"
+                    data-testid="assistant-mobile-back"
+                    className="lg:hidden w-9 h-9 rounded-full bg-white/85 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+
+                  <span className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1.5 min-w-0 max-w-full">
                     <span className="truncate">{activeConv.title}</span>
                   </span>
 
-                  <div className="bg-white/60 dark:bg-white/10 rounded-full p-0.5 flex items-center">
+                  <div className="hidden sm:flex bg-white/60 dark:bg-white/10 rounded-full p-0.5 items-center shrink-0">
                     {[
                       { id: 'fast', label: 'Швидко' },
                       { id: 'normal', label: 'Звичайно' },
@@ -268,7 +318,9 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                         type="button"
                         onClick={() => setMode(m.id as typeof mode)}
                         className={`px-3 h-7 rounded-full text-[12px] font-medium inline-flex items-center justify-center cursor-pointer whitespace-nowrap ${
-                          mode === m.id ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]' : 'text-[#5D6475] dark:text-[#C5D2E6]'
+                          mode === m.id
+                            ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                            : 'text-[#5D6475] dark:text-[#C5D2E6]'
                         }`}
                       >
                         {m.label}
@@ -277,7 +329,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="hidden sm:flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => handleSubmit(quickPrompts[0])}
@@ -298,7 +350,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
               </div>
 
               {/* Messages */}
-              <div className="flex-1 overflow-y-auto py-4 space-y-4 thin-scroll">
+              <div className="flex-1 min-h-0 overflow-y-auto py-3.5 space-y-3.5 thin-scroll">
                 {activeConv.messages.length === 0 ? (
                   <div className="rounded-[20px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-5 text-[13.5px] text-[#5D6475] dark:text-[#B8C5D9]">
                     Персональний асистент для <strong className="text-[#12141A] dark:text-white">{currentUser.fullName}</strong> ({classDefinition.name}). Оберіть швидкий запит нижче або напишіть своє питання.
@@ -307,47 +359,84 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                   activeConv.messages.map((msg) =>
                     msg.role === 'user' ? (
                       <div key={msg.id} className="flex justify-end">
-                        <div className="max-w-[78%] rounded-[18px] bg-[#12141A] dark:bg-[#004B9B] text-white px-4 py-3 text-[13.5px]">
+                        <div className="max-w-[85%] sm:max-w-[78%] rounded-[18px] bg-[#12141A] dark:bg-[#004B9B] text-white px-4 py-3 text-[13.5px]">
                           {msg.text}
                         </div>
                       </div>
                     ) : (
-                      <div key={msg.id} className="flex justify-start">
-                        <div className="max-w-[85%] rounded-[20px] bg-white/95 dark:bg-white/10 border border-white dark:border-white/12 p-5 space-y-3 shadow-xs text-[13.5px]">
+                      <div key={msg.id} className="flex justify-start min-w-0">
+                        <div className="w-full sm:w-auto max-w-full sm:max-w-[85%] min-w-0 rounded-[20px] bg-white/95 dark:bg-white/10 border border-white dark:border-white/12 p-4 sm:p-5 space-y-3 shadow-xs text-[13.5px] overflow-hidden">
                           <div className="font-semibold text-[#12141A] dark:text-white">
                             {msg.text}
                           </div>
 
                           {msg.table && (
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left border-collapse text-[13px]">
-                                <thead>
-                                  <tr className="text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/6 dark:border-white/10">
-                                    {msg.table.headers.map((h) => (
-                                      <th key={h} className="py-2 pr-4 font-medium">
-                                        {h}
-                                      </th>
-                                    ))}
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[#12141A] dark:text-white">
-                                  {msg.table.rows.map((row, idx) => (
-                                    <tr key={idx}>
-                                      {row.map((cell, cIdx) => (
-                                        <td
-                                          key={cIdx}
-                                          className={`py-2 pr-4 tabular-nums ${
-                                            cIdx === row.length - 1 ? 'font-bold' : ''
-                                          }`}
-                                        >
+                            <>
+                              {/* Mobile stacked cards so columns never clip on narrow phones */}
+                              <div className="sm:hidden space-y-2" data-testid="assistant-mobile-cards">
+                                {msg.table.rows.map((row, idx) => (
+                                  <div
+                                    key={idx}
+                                    className="rounded-[14px] bg-black/[0.03] dark:bg-white/[0.06] border border-black/5 dark:border-white/10 px-3 py-2.5 space-y-1.5"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <span className="text-[13px] font-semibold text-[#12141A] dark:text-white">
+                                        {row[0]}
+                                      </span>
+                                      {row.length > 1 && (
+                                        <span className="text-[12.5px] font-bold text-[#004B9B] dark:text-[#7CD4F8] tabular-nums shrink-0">
+                                          {row[row.length - 1]}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {row.slice(1, -1).map((cell, cIdx) => (
+                                      <div
+                                        key={cIdx}
+                                        className="flex items-baseline justify-between gap-2 text-[12px]"
+                                      >
+                                        <span className="text-[#8A91A3] dark:text-[#A8B7CE] shrink-0">
+                                          {msg.table!.headers[cIdx + 1]}:
+                                        </span>
+                                        <span className="text-[#12141A] dark:text-[#E2EAF5] text-right tabular-nums">
                                           {cell}
-                                        </td>
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ))}
+                              </div>
+
+                              {/* Desktop / Tablet horizontal table */}
+                              <div className="hidden sm:block overflow-x-auto thin-scroll">
+                                <table className="w-full text-left border-collapse text-[13px]">
+                                  <thead>
+                                    <tr className="text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/6 dark:border-white/10">
+                                      {msg.table.headers.map((h) => (
+                                        <th key={h} className="py-2 pr-4 font-medium whitespace-nowrap">
+                                          {h}
+                                        </th>
                                       ))}
                                     </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
+                                  </thead>
+                                  <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[#12141A] dark:text-white">
+                                    {msg.table.rows.map((row, idx) => (
+                                      <tr key={idx}>
+                                        {row.map((cell, cIdx) => (
+                                          <td
+                                            key={cIdx}
+                                            className={`py-2 pr-4 tabular-nums ${
+                                              cIdx === row.length - 1 ? 'font-bold' : ''
+                                            }`}
+                                          >
+                                            {cell}
+                                          </td>
+                                        ))}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </>
                           )}
 
                           {msg.note && <p className="text-[#5D6475] dark:text-[#B8C5D9] text-[13px]">{msg.note}</p>}
@@ -376,14 +465,14 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
               </div>
 
               {/* Quick Prompt Chips + Input */}
-              <div className="pt-2 space-y-2.5">
-                <div className="flex flex-wrap items-center gap-1.5">
+              <div className="shrink-0 pt-2 space-y-2 border-t border-black/5 dark:border-white/10">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5">
                   {quickPrompts.map((chip) => (
                     <button
                       key={chip}
                       type="button"
                       onClick={() => handleSubmit(chip)}
-                      className="h-8 px-3 rounded-full bg-white/85 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#4B5263] dark:text-[#D1D6E3] hover:bg-white dark:hover:bg-white/15 inline-flex items-center justify-center whitespace-nowrap cursor-pointer"
+                      className="h-8 px-3 rounded-full bg-white/85 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#4B5263] dark:text-[#D1D6E3] hover:bg-white dark:hover:bg-white/15 inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {chip}
                     </button>
@@ -397,22 +486,23 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                   }}
                   className="flex items-center gap-2 min-w-0"
                 >
-                  <div className="flex-1 min-w-0 h-11 px-4 rounded-full bg-white/90 dark:bg-white/10 border border-white dark:border-white/15 flex items-center gap-2.5">
+                  <div className="flex-1 min-w-0 h-10 sm:h-11 px-3.5 sm:px-4 rounded-full bg-white/90 dark:bg-white/10 border border-white dark:border-white/15 flex items-center gap-2.5">
                     <Paperclip className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                     <input
                       type="text"
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder={`Запитайте персонального асистента (${classDefinition.shortName})…`}
+                      placeholder={`Запитайте асистента (${classDefinition.shortName})…`}
                       className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
                     />
                   </div>
                   <button
                     type="submit"
-                    className="h-11 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    aria-label="Надіслати"
+                    className="h-10 sm:h-11 px-4 sm:px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Send className="w-3.5 h-3.5 shrink-0" />
-                    Надіслати
+                    <span className="hidden sm:inline">Надіслати</span>
                   </button>
                 </form>
               </div>

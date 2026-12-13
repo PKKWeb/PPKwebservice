@@ -124,6 +124,18 @@ export interface Lead {
   estimatedAmount: number;
 }
 
+export type ChatMessageDeliveryStatus = 'sent' | 'delivered' | 'read';
+
+export type ChatPresenceActivity = 'idle' | 'typing' | 'sending_file' | 'sending_media';
+
+export interface ChatAttachment {
+  type: 'file' | 'media';
+  name: string;
+  meta: string;
+  caption?: string;
+  mediaKind?: 'photo' | 'video';
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'client' | 'manager';
@@ -131,6 +143,9 @@ export interface ChatMessage {
   time: string;
   dateGroup: string;
   read: boolean;
+  status?: ChatMessageDeliveryStatus;
+  edited?: boolean;
+  attachment?: ChatAttachment;
 }
 
 export interface ChatThread {
@@ -144,6 +159,9 @@ export interface ChatThread {
   employeeId?: string;
   employeeClassLabel?: string;
   isTeamThread?: boolean;
+  online?: boolean;
+  lastSeenText?: string;
+  activity?: ChatPresenceActivity;
   lastMessage: string;
   lastTime: string;
   unreadCount: number;

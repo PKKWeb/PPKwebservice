@@ -1,5 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  DndContext,
+  DragOverlay,
+  type DragCancelEvent,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import {
   Search,
   Plus,
@@ -21,6 +30,22 @@ import type {
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import { canCompleteShipment } from '../utils/businessLogic';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { useKanbanDragScroll } from '../hooks/useKanbanDragScroll';
+import {
+  DroppableKanbanColumn,
+  KANBAN_AUTO_SCROLL_CONFIG,
+  KANBAN_DROP_ANIMATION,
+  kanbanCollisionDetection,
+  KanbanGripBadge,
+  SortableKanbanCard,
+  useKanbanSensors,
+} from '../components/KanbanDndPrimitives';
+import {
+  createKanbanAnnouncements,
+  KANBAN_SCREEN_READER_INSTRUCTIONS,
+  moveKanbanItem,
+  resolveKanbanTarget,
+} from '../utils/kanbanDnd';
 
 interface WarehouseScreenProps {
   products: Product[];
@@ -29,6 +54,7 @@ interface WarehouseScreenProps {
   initialTab?: 'stock' | 'shipments' | 'receipts' | 'inventory';
   onTogglePickingItem: (shipmentId: string, itemId: string) => void;
   onCompleteShipment: (shipmentId: string) => void;
+  onUpdateShipments: (nextShipments: WarehouseShipment[], movedStageLabel?: string) => void;
   onAddReceipt: (productId: string, qty: number, supplier: string, amount: number) => void;
   onAdjustInventory: (productId: string, actualQty: number) => void;
   onCreateShipment: (outlet: WarehouseShipment['outlet']) => void;
@@ -59,6 +85,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
   initialTab = 'stock',
   onTogglePickingItem,
   onCompleteShipment,
+  onUpdateShipments,
   onAddReceipt,
   onAdjustInventory,
   onCreateShipment,
@@ -72,6 +99,14 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
   const [locationFilter, setLocationFilter] = useState('Усі склади і точки');
   const [openShipmentId, setOpenShipmentId] = useState<string | null>(null);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const { dragProps: kanbanDragProps, dragCursorClass: kanbanDragCursorClass } =
+    useKanbanDragScroll<HTMLDivElement>();
+
+  const sensors = useKanbanSensors();
+  const [activeShipmentId, setActiveShipmentId] = useState<string | null>(null);
+  const dragStartShipmentsRef = useRef<WarehouseShipment[] | null>(null);
+  const dragStartStageRef = useRef<ShipmentStage | null>(null);
+  const lastCrossMoveRef = useRef<string | null>(null);
 
   // Receipt modal state
   const [recProductId, setRecProductId] = useState(products[0]?.id ?? 'prod-1');
@@ -111,6 +146,124 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
   const shipmentsInWork = shipments.filter(
     (s) => s.stage === 'new' || s.stage === 'picking'
   ).length;
+
+  const shipmentStageList = useMemo(
+    () => SHIPMENT_COLUMNS.map((c) => c.stage),
+    []
+  );
+
+  const activeDragShipment = activeShipmentId
+    ? shipments.find((s) => s.id === activeShipmentId) ?? null
+    : null;
+
+  const shipmentAnnouncements = useMemo(
+    () =>
+      createKanbanAnnouncements({
+        getItemLabel: (id) => {
+          const sh = shipments.find((s) => s.id === id);
+          return sh ? `${sh.number} · ${sh.outletShort}` : id;
+        },
+        getColumnLabel: (colId) =>
+          SHIPMENT_COLUMNS.find((c) => c.stage === colId)?.title ?? colId,
+        resolveColumnForId: (id) => {
+          const target = resolveKanbanTarget(
+            shipments,
+            (s) => s.stage,
+            shipmentStageList,
+            id
+          );
+          return target?.column ?? null;
+        },
+      }),
+    [shipments, shipmentStageList]
+  );
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const id = String(event.active.id);
+    const current = shipments.find((s) => s.id === id);
+    setActiveShipmentId(id);
+    dragStartShipmentsRef.current = shipments;
+    dragStartStageRef.current = current?.stage ?? null;
+    lastCrossMoveRef.current = null;
+  };
+
+  const handleDragOver = (event: DragOverEvent) => {
+    const { active, over } = event;
+    if (!over) return;
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    if (activeId === overId) return;
+
+    const activeItem = shipments.find((s) => s.id === activeId);
+    if (!activeItem) return;
+
+    const target = resolveKanbanTarget(
+      shipments,
+      (s) => s.stage,
+      shipmentStageList,
+      overId
+    );
+    if (!target || activeItem.stage === target.column) return;
+
+    const moveKey = `${activeId}:${overId}:${target.column}`;
+    if (lastCrossMoveRef.current === moveKey) return;
+    lastCrossMoveRef.current = moveKey;
+
+    const result = moveKanbanItem({
+      items: shipments,
+      activeId,
+      overId,
+      columns: shipmentStageList,
+      getColumn: (s) => s.stage,
+      setColumn: (s, stage) => ({ ...s, stage }),
+    });
+    if (result?.moved) {
+      onUpdateShipments(result.nextItems);
+    }
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    const activeId = String(active.id);
+    const startStage = dragStartStageRef.current;
+
+    setActiveShipmentId(null);
+    dragStartShipmentsRef.current = null;
+    dragStartStageRef.current = null;
+    lastCrossMoveRef.current = null;
+
+    if (!over) return;
+    const overId = String(over.id);
+
+    const result = moveKanbanItem({
+      items: shipments,
+      activeId,
+      overId,
+      columns: shipmentStageList,
+      getColumn: (s) => s.stage,
+      setColumn: (s, stage) => ({ ...s, stage }),
+    });
+
+    if (result) {
+      const movedAcross = startStage !== null && startStage !== result.toCol;
+      const stageTitle = movedAcross
+        ? SHIPMENT_COLUMNS.find((c) => c.stage === result.toCol)?.title
+        : undefined;
+      if (result.moved || movedAcross) {
+        onUpdateShipments(result.nextItems, stageTitle);
+      }
+    }
+  };
+
+  const handleDragCancel = (_event: DragCancelEvent) => {
+    if (dragStartShipmentsRef.current) {
+      onUpdateShipments(dragStartShipmentsRef.current);
+    }
+    setActiveShipmentId(null);
+    dragStartShipmentsRef.current = null;
+    dragStartStageRef.current = null;
+    lastCrossMoveRef.current = null;
+  };
 
   const handleReceiptSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -372,83 +525,146 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
 
       {/* TAB 2: Відвантаження на точки (Kanban + 480px Sliding Drawer) */}
       {activeTab === 'shipments' && (
-        <div
-          className={`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 transition-all ${
-            openShipment ? 'blur-[2px] opacity-85 pointer-events-none select-none' : ''
-          }`}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={kanbanCollisionDetection}
+          autoScroll={KANBAN_AUTO_SCROLL_CONFIG}
+          accessibility={{
+            announcements: shipmentAnnouncements,
+            screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
+          }}
+          onDragStart={handleDragStart}
+          onDragOver={handleDragOver}
+          onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
         >
-          {SHIPMENT_COLUMNS.map((col) => {
-            const colItems = shipments.filter((s) => s.stage === col.stage);
-            return (
-              <div
-                key={col.stage}
-                className="glass-card rounded-[24px] p-3.5 min-h-[540px] flex flex-col gap-3 min-w-0 overflow-hidden"
-              >
-                <div className="flex items-center justify-between gap-2 px-1">
-                  <div className="flex items-center gap-2 min-w-0">
+          <div
+            {...kanbanDragProps}
+            data-testid="warehouse-kanban-board"
+            className={`flex items-stretch gap-4 overflow-x-auto pb-2 thin-scroll transition-all ${kanbanDragCursorClass} ${
+              openShipment ? 'blur-[2px] opacity-85 pointer-events-none select-none' : ''
+            }`}
+          >
+            {SHIPMENT_COLUMNS.map((col) => {
+              const colItems = shipments.filter((s) => s.stage === col.stage);
+              const colItemIds = colItems.map((s) => s.id);
+
+              return (
+                <DroppableKanbanColumn
+                  key={col.stage}
+                  columnId={col.stage}
+                  itemIds={colItemIds}
+                  data-testid={`warehouse-col-${col.stage}`}
+                  className="flex-1 min-w-[275px] shrink-0 glass-card rounded-[24px] p-3.5 min-h-[540px] flex flex-col gap-3 overflow-hidden"
+                >
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: col.dotColor }}
+                      />
+                      <span className="text-[14px] font-semibold text-[#12141A] dark:text-white truncate">
+                        {col.title}
+                      </span>
+                    </div>
                     <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: col.dotColor }}
-                    />
-                    <span className="text-[14px] font-semibold text-[#12141A] dark:text-white truncate">
-                      {col.title}
+                      data-testid={`warehouse-col-count-${col.stage}`}
+                      className="w-6 h-6 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11.5px] font-semibold leading-none inline-flex items-center justify-center shrink-0 tabular-nums"
+                    >
+                      {colItems.length}
                     </span>
                   </div>
-                  <span className="w-6 h-6 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11.5px] font-semibold leading-none inline-flex items-center justify-center shrink-0 tabular-nums">
-                    {colItems.length}
-                  </span>
+
+                  <SortableContext items={colItemIds} strategy={verticalListSortingStrategy}>
+                    <div className="space-y-3 min-w-0 flex-1">
+                      {colItems.map((sh) => {
+                        const checkedCount = sh.items.filter((i) => i.checked).length;
+                        const totalCount = sh.items.length;
+                        const pct =
+                          totalCount > 0 ? Math.round((checkedCount / totalCount) * 100) : 0;
+
+                        return (
+                          <SortableKanbanCard
+                            key={sh.id}
+                            id={sh.id}
+                            columnId={col.stage}
+                            data-testid={`shipment-card-${sh.id}`}
+                            ariaLabel={`Заявка ${sh.number} для ${sh.outletShort}, етап ${col.title}`}
+                            onActivate={() => setOpenShipmentId(sh.id)}
+                            className="group w-full text-left rounded-[16px] bg-white/92 dark:bg-white/10 border border-white dark:border-white/12 p-4 space-y-2.5 hover:shadow-md dark:hover:bg-white/[0.13] transition-shadow cursor-grab active:cursor-grabbing min-w-0 overflow-hidden"
+                          >
+                            {() => (
+                              <>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1 min-w-0">
+                                    <KanbanGripBadge />
+                                    <span className="text-[14.5px] font-bold text-[#12141A] dark:text-white truncate">
+                                      {sh.number} · {sh.outletShort}
+                                    </span>
+                                  </span>
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold whitespace-nowrap shrink-0">
+                                    {sh.outletShort}
+                                  </span>
+                                </div>
+
+                                <div className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2">
+                                  {sh.summary}
+                                </div>
+
+                                <div className="space-y-1">
+                                  <div className="h-[6px] rounded-full bg-black/8 dark:bg-white/15 overflow-hidden">
+                                    <div
+                                      style={{ width: `${pct}%` }}
+                                      className={`h-full rounded-full ${
+                                        pct === 100 ? 'bg-[#3F9B5B]' : 'bg-[#1FA4DC]'
+                                      }`}
+                                    />
+                                  </div>
+                                  <div className="flex items-center justify-between text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
+                                    <span>
+                                      Зібрано {checkedCount} з {totalCount}
+                                    </span>
+                                    <span className="font-medium text-[#12141A] dark:text-white">
+                                      {sh.totalMetric}
+                                    </span>
+                                  </div>
+                                </div>
+                              </>
+                            )}
+                          </SortableKanbanCard>
+                        );
+                      })}
+                    </div>
+                  </SortableContext>
+                </DroppableKanbanColumn>
+              );
+            })}
+          </div>
+
+          {createPortal(
+            <DragOverlay dropAnimation={KANBAN_DROP_ANIMATION}>
+              {activeDragShipment ? (
+                <div
+                  data-testid="warehouse-drag-overlay"
+                  className="w-[251px] rounded-[16px] bg-white dark:bg-[#192841] border border-[#1FA4DC] p-4 space-y-2 shadow-2xl scale-[1.03] rotate-[1deg] cursor-grabbing pointer-events-none"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[14.5px] font-bold text-[#12141A] dark:text-white truncate">
+                      {activeDragShipment.number} · {activeDragShipment.outletShort}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold">
+                      {activeDragShipment.outletShort}
+                    </span>
+                  </div>
+                  <div className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2">
+                    {activeDragShipment.summary}
+                  </div>
                 </div>
-
-                <div className="space-y-3 min-w-0">
-                  {colItems.map((sh) => {
-                    const checkedCount = sh.items.filter((i) => i.checked).length;
-                    const totalCount = sh.items.length;
-                    const pct = totalCount > 0 ? Math.round((checkedCount / totalCount) * 100) : 0;
-
-                    return (
-                      <button
-                        key={sh.id}
-                        type="button"
-                        onClick={() => setOpenShipmentId(sh.id)}
-                        className="w-full text-left rounded-[16px] bg-white/92 dark:bg-white/10 border border-white dark:border-white/12 p-4 space-y-2.5 hover:shadow-md dark:hover:bg-white/[0.13] transition-all cursor-pointer min-w-0 overflow-hidden"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[14.5px] font-bold text-[#12141A] dark:text-white truncate">
-                            {sh.number} · {sh.outletShort}
-                          </span>
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold whitespace-nowrap shrink-0">
-                            {sh.outletShort}
-                          </span>
-                        </div>
-
-                        <div className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2">{sh.summary}</div>
-
-                        <div className="space-y-1">
-                          <div className="h-[6px] rounded-full bg-black/8 dark:bg-white/15 overflow-hidden">
-                            <div
-                              style={{ width: `${pct}%` }}
-                              className={`h-full rounded-full ${
-                                pct === 100 ? 'bg-[#3F9B5B]' : 'bg-[#1FA4DC]'
-                              }`}
-                            />
-                          </div>
-                          <div className="flex items-center justify-between text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
-                            <span>
-                              Зібрано {checkedCount} з {totalCount}
-                            </span>
-                            <span className="font-medium text-[#12141A] dark:text-white">
-                              {sh.totalMetric}
-                            </span>
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              ) : null}
+            </DragOverlay>,
+            document.body
+          )}
+        </DndContext>
       )}
 
       {/* TAB 3: Прихід */}

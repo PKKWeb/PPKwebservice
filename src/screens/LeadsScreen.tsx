@@ -1,5 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  DndContext,
+  DragOverlay,
+  type DragCancelEvent,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import {
   Search,
   LayoutGrid,
@@ -16,10 +25,27 @@ import {
 import type { Lead, LeadStage } from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { useKanbanDragScroll } from '../hooks/useKanbanDragScroll';
+import {
+  DroppableKanbanColumn,
+  KANBAN_AUTO_SCROLL_CONFIG,
+  KANBAN_DROP_ANIMATION,
+  kanbanCollisionDetection,
+  KanbanGripBadge,
+  SortableKanbanCard,
+  useKanbanSensors,
+} from '../components/KanbanDndPrimitives';
+import {
+  createKanbanAnnouncements,
+  KANBAN_SCREEN_READER_INSTRUCTIONS,
+  moveKanbanItem,
+  resolveKanbanTarget,
+} from '../utils/kanbanDnd';
 
 interface LeadsScreenProps {
   leads: Lead[];
   onAddLead: (lead: Lead) => void;
+  onUpdateLeads: (nextLeads: Lead[], movedStageLabel?: string) => void;
   onConvertLeadToOrder: (lead: Lead) => void;
   onOpenMobileMenu: () => void;
 }
@@ -50,6 +76,7 @@ const LEAD_COLUMNS: {
 export const LeadsScreen: React.FC<LeadsScreenProps> = ({
   leads,
   onAddLead,
+  onUpdateLeads,
   onConvertLeadToOrder,
   onOpenMobileMenu,
 }) => {
@@ -58,6 +85,14 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
   const [channelFilter, setChannelFilter] = useState<string>('Усі канали');
   const [showClosed, setShowClosed] = useState(false);
   const [newLeadModalStage, setNewLeadModalStage] = useState<LeadStage | null>(null);
+  const { dragProps: kanbanDragProps, dragCursorClass: kanbanDragCursorClass } =
+    useKanbanDragScroll<HTMLDivElement>();
+
+  const sensors = useKanbanSensors();
+  const [activeLeadId, setActiveLeadId] = useState<string | null>(null);
+  const dragStartLeadsRef = useRef<Lead[] | null>(null);
+  const dragStartStageRef = useRef<LeadStage | null>(null);
+  const lastCrossMoveRef = useRef<string | null>(null);
 
   const [formClient, setFormClient] = useState('');
   const [formPhone, setFormPhone] = useState('+380 67 ');
@@ -79,6 +114,119 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
   }, [leads, search, channelFilter, showClosed]);
 
   const activeCount = leads.filter((l) => l.stage !== 'won' && l.stage !== 'lost').length;
+
+  const leadStageList = useMemo(
+    () => LEAD_COLUMNS.map((c) => c.stage),
+    []
+  );
+
+  const activeDragLead = activeLeadId
+    ? leads.find((l) => l.id === activeLeadId) ?? null
+    : null;
+
+  const leadAnnouncements = useMemo(
+    () =>
+      createKanbanAnnouncements({
+        getItemLabel: (id) => {
+          const ld = leads.find((l) => l.id === id);
+          return ld ? `${ld.clientName} (${ld.channel})` : id;
+        },
+        getColumnLabel: (colId) =>
+          LEAD_COLUMNS.find((c) => c.stage === colId)?.title ?? colId,
+        resolveColumnForId: (id) => {
+          const target = resolveKanbanTarget(
+            leads,
+            (l) => l.stage,
+            leadStageList,
+            id
+          );
+          return target?.column ?? null;
+        },
+      }),
+    [leads, leadStageList]
+  );
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const id = String(event.active.id);
+    const current = leads.find((l) => l.id === id);
+    setActiveLeadId(id);
+    dragStartLeadsRef.current = leads;
+    dragStartStageRef.current = current?.stage ?? null;
+    lastCrossMoveRef.current = null;
+  };
+
+  const handleDragOver = (event: DragOverEvent) => {
+    const { active, over } = event;
+    if (!over) return;
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    if (activeId === overId) return;
+
+    const activeItem = leads.find((l) => l.id === activeId);
+    if (!activeItem) return;
+
+    const target = resolveKanbanTarget(leads, (l) => l.stage, leadStageList, overId);
+    if (!target || activeItem.stage === target.column) return;
+
+    const moveKey = `${activeId}:${overId}:${target.column}`;
+    if (lastCrossMoveRef.current === moveKey) return;
+    lastCrossMoveRef.current = moveKey;
+
+    const result = moveKanbanItem({
+      items: leads,
+      activeId,
+      overId,
+      columns: leadStageList,
+      getColumn: (l) => l.stage,
+      setColumn: (l, stage) => ({ ...l, stage }),
+    });
+    if (result?.moved) {
+      onUpdateLeads(result.nextItems);
+    }
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    const activeId = String(active.id);
+    const startStage = dragStartStageRef.current;
+
+    setActiveLeadId(null);
+    dragStartLeadsRef.current = null;
+    dragStartStageRef.current = null;
+    lastCrossMoveRef.current = null;
+
+    if (!over) return;
+    const overId = String(over.id);
+
+    const result = moveKanbanItem({
+      items: leads,
+      activeId,
+      overId,
+      columns: leadStageList,
+      getColumn: (l) => l.stage,
+      setColumn: (l, stage) => ({ ...l, stage }),
+    });
+
+    if (result) {
+      const movedAcross = startStage !== null && startStage !== result.toCol;
+      const stageTitle = movedAcross
+        ? LEAD_COLUMNS.find((c) => c.stage === result.toCol)?.title
+        : undefined;
+      if (result.moved || movedAcross) {
+        onUpdateLeads(result.nextItems, stageTitle);
+      }
+    }
+  };
+
+  const handleDragCancel = (_event: DragCancelEvent) => {
+    if (dragStartLeadsRef.current) {
+      onUpdateLeads(dragStartLeadsRef.current);
+    }
+    setActiveLeadId(null);
+    dragStartLeadsRef.current = null;
+    dragStartStageRef.current = null;
+    lastCrossMoveRef.current = null;
+  };
 
   const renderChannelIcon = (ch: Lead['channel']) => {
     if (ch === 'WhatsApp') return <MessageSquare className="w-3.5 h-3.5 text-[#3F9B5B]" />;
@@ -213,109 +361,176 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
       </div>
 
       {viewMode === 'kanban' ? (
-        <div className="flex items-stretch gap-3.5 overflow-x-auto pb-4 thin-scroll min-h-[580px]">
-          {LEAD_COLUMNS.map((col) => {
-            const colLeads = filteredLeads.filter((l) => l.stage === col.stage);
-            return (
-              <div
-                key={col.stage}
-                className="glass-card rounded-[24px] w-[275px] shrink-0 p-3 flex flex-col gap-2.5 overflow-hidden"
-              >
-                <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
-                  <div className="flex items-center gap-2 min-w-0">
+        <DndContext
+          sensors={sensors}
+          collisionDetection={kanbanCollisionDetection}
+          autoScroll={KANBAN_AUTO_SCROLL_CONFIG}
+          accessibility={{
+            announcements: leadAnnouncements,
+            screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
+          }}
+          onDragStart={handleDragStart}
+          onDragOver={handleDragOver}
+          onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
+        >
+          <div
+            {...kanbanDragProps}
+            data-testid="leads-kanban-board"
+            className={`flex items-stretch gap-3.5 overflow-x-auto pb-4 thin-scroll min-h-[580px] ${kanbanDragCursorClass}`}
+          >
+            {LEAD_COLUMNS.map((col) => {
+              const colLeads = filteredLeads.filter((l) => l.stage === col.stage);
+              const colItemIds = colLeads.map((l) => l.id);
+
+              return (
+                <DroppableKanbanColumn
+                  key={col.stage}
+                  columnId={col.stage}
+                  itemIds={colItemIds}
+                  data-testid={`leads-col-${col.stage}`}
+                  className="glass-card rounded-[24px] w-[275px] shrink-0 p-3 flex flex-col gap-2.5 overflow-hidden"
+                >
+                  <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: col.dotColor }}
+                      />
+                      <span className="text-[13.5px] font-semibold text-[#12141A] dark:text-white truncate">
+                        {col.title}
+                      </span>
+                    </div>
                     <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: col.dotColor }}
-                    />
-                    <span className="text-[13.5px] font-semibold text-[#12141A] dark:text-white truncate">
-                      {col.title}
+                      data-testid={`leads-col-count-${col.stage}`}
+                      className="w-6 h-6 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11.5px] font-semibold leading-none inline-flex items-center justify-center shrink-0 tabular-nums"
+                    >
+                      {colLeads.length}
                     </span>
                   </div>
-                  <span className="w-6 h-6 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11.5px] font-semibold leading-none inline-flex items-center justify-center shrink-0 tabular-nums">
-                    {colLeads.length}
-                  </span>
-                </div>
 
-                <div className="space-y-2.5 flex-1 min-w-0">
-                  {colLeads.map((lead) => {
-                    const cardClass =
-                      col.cardStyle === 'new'
-                        ? 'bg-[#DFF2FC]/85 dark:bg-[#1FA4DC]/20 border-[#1FA4DC]/35'
-                        : col.cardStyle === 'orange_outline'
-                        ? 'bg-white/90 dark:bg-white/10 border-[#D93829]/55'
-                        : col.cardStyle === 'accent_outline'
-                        ? 'bg-[#FFF5D6]/65 dark:bg-[#E5A924]/15 border-[#E5A924]/55'
-                        : col.cardStyle === 'dashed'
-                        ? 'bg-white/75 dark:bg-white/5 border-dashed border-[#8A91A3]/45'
-                        : 'bg-white/92 dark:bg-white/10 border-white dark:border-white/12';
+                  <SortableContext items={colItemIds} strategy={verticalListSortingStrategy}>
+                    <div className="space-y-2.5 flex-1 min-w-0">
+                      {colLeads.map((lead) => {
+                        const cardClass =
+                          col.cardStyle === 'new'
+                            ? 'bg-[#DFF2FC]/85 dark:bg-[#1FA4DC]/20 border-[#1FA4DC]/35'
+                            : col.cardStyle === 'orange_outline'
+                            ? 'bg-white/90 dark:bg-white/10 border-[#D93829]/55'
+                            : col.cardStyle === 'accent_outline'
+                            ? 'bg-[#FFF5D6]/65 dark:bg-[#E5A924]/15 border-[#E5A924]/55'
+                            : col.cardStyle === 'dashed'
+                            ? 'bg-white/75 dark:bg-white/5 border-dashed border-[#8A91A3]/45'
+                            : 'bg-white/92 dark:bg-white/10 border-white dark:border-white/12';
 
-                    return (
-                      <div
-                        key={lead.id}
-                        className={`rounded-[16px] p-3.5 border transition-shadow hover:shadow-md min-w-0 overflow-hidden ${cardClass}`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#5D6475] dark:text-[#C5D2E6]">
-                          <span className="inline-flex items-center gap-1.5 font-medium min-w-0 truncate">
-                            {renderChannelIcon(lead.channel)}
-                            <span className="truncate">{lead.channel}</span>
-                          </span>
-                          <span className="tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">{lead.date}</span>
-                        </div>
+                        return (
+                          <SortableKanbanCard
+                            key={lead.id}
+                            id={lead.id}
+                            columnId={col.stage}
+                            data-testid={`lead-card-${lead.id}`}
+                            ariaLabel={`Лід ${lead.clientName}, канал ${lead.channel}, етап ${col.title}`}
+                            className={`group rounded-[16px] p-3.5 border transition-shadow hover:shadow-md cursor-grab active:cursor-grabbing min-w-0 overflow-hidden ${cardClass}`}
+                          >
+                            {() => (
+                              <>
+                                <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#5D6475] dark:text-[#C5D2E6]">
+                                  <span className="inline-flex items-center gap-1 font-medium min-w-0 truncate">
+                                    <KanbanGripBadge />
+                                    {renderChannelIcon(lead.channel)}
+                                    <span className="truncate">{lead.channel}</span>
+                                  </span>
+                                  <span className="tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">
+                                    {lead.date}
+                                  </span>
+                                </div>
 
-                        <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white mt-1.5">
-                          {lead.clientName}
-                        </div>
+                                <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white mt-1.5">
+                                  {lead.clientName}
+                                </div>
 
-                        <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1 line-clamp-2">
-                          {lead.need}
-                        </div>
+                                <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1 line-clamp-2">
+                                  {lead.need}
+                                </div>
 
-                        <div className="mt-3 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            {lead.callbackDate && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[11px] font-semibold tabular-nums">
-                                <Phone className="w-3 h-3" />
-                                {lead.callbackDate}
-                              </span>
+                                <div className="mt-3 flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5">
+                                    {lead.callbackDate && (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[11px] font-semibold tabular-nums">
+                                        <Phone className="w-3 h-3" />
+                                        {lead.callbackDate}
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      data-no-dnd="true"
+                                      onClick={() => onConvertLeadToOrder(lead)}
+                                      className="text-[11px] font-medium text-[#004B9B] dark:text-[#7CD4F8] hover:underline cursor-pointer"
+                                    >
+                                      → в замовлення
+                                    </button>
+                                  </div>
+
+                                  <div className="flex items-center gap-2 text-[11.5px] tabular-nums">
+                                    {lead.overdueTasksCount && (
+                                      <span className="inline-flex items-center gap-0.5 text-[#D93829] dark:text-[#FF8C82] font-semibold">
+                                        <CheckSquare className="w-3.5 h-3.5" />
+                                        {lead.overdueTasksCount}
+                                      </span>
+                                    )}
+                                    <span className="inline-flex items-center gap-0.5 text-[#8A91A3] dark:text-[#A8B7CE]">
+                                      <CheckSquare className="w-3.5 h-3.5" />
+                                      {lead.tasksCount}
+                                    </span>
+                                  </div>
+                                </div>
+                              </>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => onConvertLeadToOrder(lead)}
-                              className="text-[11px] font-medium text-[#004B9B] dark:text-[#7CD4F8] hover:underline cursor-pointer"
-                            >
-                              → в замовлення
-                            </button>
-                          </div>
+                          </SortableKanbanCard>
+                        );
+                      })}
+                    </div>
+                  </SortableContext>
 
-                          <div className="flex items-center gap-2 text-[11.5px] tabular-nums">
-                            {lead.overdueTasksCount && (
-                              <span className="inline-flex items-center gap-0.5 text-[#D93829] dark:text-[#FF8C82] font-semibold">
-                                <CheckSquare className="w-3.5 h-3.5" />
-                                {lead.overdueTasksCount}
-                              </span>
-                            )}
-                            <span className="inline-flex items-center gap-0.5 text-[#8A91A3] dark:text-[#A8B7CE]">
-                              <CheckSquare className="w-3.5 h-3.5" />
-                              {lead.tasksCount}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                  <button
+                    type="button"
+                    data-no-dnd="true"
+                    onClick={() => setNewLeadModalStage(col.stage)}
+                    className="w-full h-9 rounded-[12px] border border-dashed border-[#8A91A3]/45 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9] hover:bg-white/60 dark:hover:bg-white/10 transition-colors cursor-pointer inline-flex items-center justify-center"
+                  >
+                    + додати
+                  </button>
+                </DroppableKanbanColumn>
+              );
+            })}
+          </div>
 
-                <button
-                  type="button"
-                  onClick={() => setNewLeadModalStage(col.stage)}
-                  className="w-full h-9 rounded-[12px] border border-dashed border-[#8A91A3]/45 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9] hover:bg-white/60 dark:hover:bg-white/10 transition-colors cursor-pointer inline-flex items-center justify-center"
+          {createPortal(
+            <DragOverlay dropAnimation={KANBAN_DROP_ANIMATION}>
+              {activeDragLead ? (
+                <div
+                  data-testid="leads-drag-overlay"
+                  className="w-[251px] rounded-[16px] p-3.5 bg-white dark:bg-[#192841] border border-[#1FA4DC] shadow-2xl scale-[1.03] rotate-[1deg] cursor-grabbing pointer-events-none"
                 >
-                  + додати
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#5D6475] dark:text-[#C5D2E6]">
+                    <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                      {renderChannelIcon(activeDragLead.channel)}
+                      <span>{activeDragLead.channel}</span>
+                    </span>
+                    <span className="tabular-nums">{activeDragLead.date}</span>
+                  </div>
+                  <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white mt-1.5 truncate">
+                    {activeDragLead.clientName}
+                  </div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1 line-clamp-2">
+                    {activeDragLead.need}
+                  </div>
+                </div>
+              ) : null}
+            </DragOverlay>,
+            document.body
+          )}
+        </DndContext>
       ) : (
         <div className="glass-card rounded-[24px] p-4 overflow-x-auto">
           <table className="w-full text-left border-collapse">

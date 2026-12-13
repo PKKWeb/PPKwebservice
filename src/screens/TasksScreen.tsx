@@ -1,5 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  DndContext,
+  DragOverlay,
+  type DragCancelEvent,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import {
   Plus,
   Search,
@@ -21,15 +30,41 @@ import {
   WORK_LOCATIONS,
 } from '../utils/businessLogic';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { useKanbanDragScroll } from '../hooks/useKanbanDragScroll';
+import {
+  DroppableKanbanColumn,
+  KANBAN_AUTO_SCROLL_CONFIG,
+  KANBAN_DROP_ANIMATION,
+  kanbanCollisionDetection,
+  KanbanGripBadge,
+  SortableKanbanCard,
+  useKanbanSensors,
+} from '../components/KanbanDndPrimitives';
+import {
+  applyTaskKanbanColumn,
+  createKanbanAnnouncements,
+  getTaskKanbanColumn,
+  KANBAN_SCREEN_READER_INSTRUCTIONS,
+  moveKanbanItem,
+  resolveKanbanTarget,
+  type TaskKanbanColumn,
+} from '../utils/kanbanDnd';
 
 interface TasksScreenProps {
   tasks: CrmTask[];
   currentUser: UserProfile;
   employees: UserProfile[];
   onToggleTask: (taskId: string) => void;
+  onUpdateTasks: (nextTasks: CrmTask[], movedColLabel?: string) => void;
   onAddTask: (task: CrmTask) => void;
   onOpenMobileMenu: () => void;
 }
+
+const TASK_KANBAN_COLUMNS: { id: TaskKanbanColumn; label: string }[] = [
+  { id: 'overdue', label: 'Прострочені' },
+  { id: 'today', label: 'Сьогодні' },
+  { id: 'upcoming', label: 'Наступні' },
+];
 
 type TaskTab = 'all' | 'manual' | 'critical' | 'overdue' | 'today' | 'done';
 
@@ -47,6 +82,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   currentUser,
   employees,
   onToggleTask,
+  onUpdateTasks,
   onAddTask,
   onOpenMobileMenu,
 }) => {
@@ -62,6 +98,14 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   const [search, setSearch] = useState('');
   const [groupExpanded, setGroupExpanded] = useState(true);
   const [showNewModal, setShowNewModal] = useState(false);
+  const { dragProps: kanbanDragProps, dragCursorClass: kanbanDragCursorClass } =
+    useKanbanDragScroll<HTMLDivElement>();
+
+  const sensors = useKanbanSensors();
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const dragStartTasksRef = useRef<CrmTask[] | null>(null);
+  const dragStartColRef = useRef<TaskKanbanColumn | null>(null);
+  const lastCrossMoveRef = useRef<string | null>(null);
 
   const [newTitle, setNewTitle] = useState('');
   const [newClient, setNewClient] = useState(
@@ -226,6 +270,124 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   const maxBar = Math.max(...weekBars.map((b) => b.val), 1);
 
   const upcomingTasks = openScopedTasks.slice(0, 3);
+
+  const taskColList = useMemo(
+    () => TASK_KANBAN_COLUMNS.map((c) => c.id),
+    []
+  );
+
+  const activeDragTask = activeTaskId
+    ? tasks.find((t) => t.id === activeTaskId) ?? null
+    : null;
+
+  const taskAnnouncements = useMemo(
+    () =>
+      createKanbanAnnouncements({
+        getItemLabel: (id) => {
+          const tsk = tasks.find((t) => t.id === id);
+          return tsk ? tsk.title : id;
+        },
+        getColumnLabel: (colId) =>
+          TASK_KANBAN_COLUMNS.find((c) => c.id === colId)?.label ?? colId,
+        resolveColumnForId: (id) => {
+          const target = resolveKanbanTarget(
+            tasks,
+            (t) => getTaskKanbanColumn(t),
+            taskColList,
+            id
+          );
+          return target?.column ?? null;
+        },
+      }),
+    [tasks, taskColList]
+  );
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const id = String(event.active.id);
+    const current = tasks.find((t) => t.id === id);
+    setActiveTaskId(id);
+    dragStartTasksRef.current = tasks;
+    dragStartColRef.current = current ? getTaskKanbanColumn(current) : null;
+    lastCrossMoveRef.current = null;
+  };
+
+  const handleDragOver = (event: DragOverEvent) => {
+    const { active, over } = event;
+    if (!over) return;
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    if (activeId === overId) return;
+
+    const activeItem = tasks.find((t) => t.id === activeId);
+    if (!activeItem) return;
+
+    const target = resolveKanbanTarget(
+      tasks,
+      (t) => getTaskKanbanColumn(t),
+      taskColList,
+      overId
+    );
+    if (!target || getTaskKanbanColumn(activeItem) === target.column) return;
+
+    const moveKey = `${activeId}:${overId}:${target.column}`;
+    if (lastCrossMoveRef.current === moveKey) return;
+    lastCrossMoveRef.current = moveKey;
+
+    const result = moveKanbanItem({
+      items: tasks,
+      activeId,
+      overId,
+      columns: taskColList,
+      getColumn: (t) => getTaskKanbanColumn(t),
+      setColumn: (t, col) => applyTaskKanbanColumn(t, col),
+    });
+    if (result?.moved) {
+      onUpdateTasks(result.nextItems);
+    }
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    const activeId = String(active.id);
+    const startCol = dragStartColRef.current;
+
+    setActiveTaskId(null);
+    dragStartTasksRef.current = null;
+    dragStartColRef.current = null;
+    lastCrossMoveRef.current = null;
+
+    if (!over) return;
+    const overId = String(over.id);
+
+    const result = moveKanbanItem({
+      items: tasks,
+      activeId,
+      overId,
+      columns: taskColList,
+      getColumn: (t) => getTaskKanbanColumn(t),
+      setColumn: (t, col) => applyTaskKanbanColumn(t, col),
+    });
+
+    if (result) {
+      const movedAcross = startCol !== null && startCol !== result.toCol;
+      const colLabel = movedAcross
+        ? TASK_KANBAN_COLUMNS.find((c) => c.id === result.toCol)?.label
+        : undefined;
+      if (result.moved || movedAcross) {
+        onUpdateTasks(result.nextItems, colLabel);
+      }
+    }
+  };
+
+  const handleDragCancel = (_event: DragCancelEvent) => {
+    if (dragStartTasksRef.current) {
+      onUpdateTasks(dragStartTasksRef.current);
+    }
+    setActiveTaskId(null);
+    dragStartTasksRef.current = null;
+    dragStartColRef.current = null;
+    lastCrossMoveRef.current = null;
+  };
 
   return (
     <div className="space-y-4 pb-16">
@@ -455,50 +617,115 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
-              {[
-                { label: 'Прострочені', items: filteredTasks.filter((t) => t.isOverdue) },
-                {
-                  label: 'Сьогодні',
-                  items: filteredTasks.filter((t) => t.isToday && !t.isOverdue),
-                },
-                {
-                  label: 'Наступні',
-                  items: filteredTasks.filter((t) => !t.isToday && !t.isOverdue),
-                },
-              ].map((col) => (
-                <div
-                  key={col.label}
-                  className="rounded-[18px] bg-white/60 dark:bg-white/5 p-3 space-y-2 min-w-0 overflow-hidden"
-                >
-                  <div className="font-semibold text-[13.5px] text-[#12141A] dark:text-white flex items-center justify-between gap-2">
-                    <span className="truncate">{col.label}</span>
-                    <span className="w-5 h-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11px] leading-none inline-flex items-center justify-center shrink-0 tabular-nums">
-                      {col.items.length}
-                    </span>
-                  </div>
-                  {col.items.map((t) => (
-                    <div
-                      key={t.id}
-                      className="rounded-[14px] bg-white dark:bg-white/10 p-3 space-y-1.5 shadow-xs min-w-0 overflow-hidden"
+            <DndContext
+              sensors={sensors}
+              collisionDetection={kanbanCollisionDetection}
+              autoScroll={KANBAN_AUTO_SCROLL_CONFIG}
+              accessibility={{
+                announcements: taskAnnouncements,
+                screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
+              }}
+              onDragStart={handleDragStart}
+              onDragOver={handleDragOver}
+              onDragEnd={handleDragEnd}
+              onDragCancel={handleDragCancel}
+            >
+              <div
+                {...kanbanDragProps}
+                data-testid="tasks-kanban-board"
+                className={`flex items-stretch gap-3 overflow-x-auto pt-2 pb-2 thin-scroll ${kanbanDragCursorClass}`}
+              >
+                {TASK_KANBAN_COLUMNS.map((col) => {
+                  const colItems = filteredTasks.filter(
+                    (t) => getTaskKanbanColumn(t) === col.id
+                  );
+                  const colItemIds = colItems.map((t) => t.id);
+
+                  return (
+                    <DroppableKanbanColumn
+                      key={col.id}
+                      columnId={col.id}
+                      itemIds={colItemIds}
+                      data-testid={`tasks-col-${col.id}`}
+                      className="flex-1 min-w-[270px] shrink-0 rounded-[18px] bg-white/60 dark:bg-white/5 p-3 space-y-2 overflow-hidden"
                     >
-                      <div className="text-[13px] font-semibold text-[#12141A] dark:text-white truncate">{t.title}</div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] font-medium">
-                          {LOCATION_SHORT_LABELS[t.location] ?? t.location}
-                        </span>
-                        <span className="text-[#8A91A3] dark:text-[#A8B7CE]">
-                          {t.assignedByRole === 'Самостійно'
-                            ? 'Самостійно'
-                            : `Від: ${t.assignedBy}`}
+                      <div className="font-semibold text-[13.5px] text-[#12141A] dark:text-white flex items-center justify-between gap-2">
+                        <span className="truncate">{col.label}</span>
+                        <span
+                          data-testid={`tasks-col-count-${col.id}`}
+                          className="w-5 h-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11px] leading-none inline-flex items-center justify-center shrink-0 tabular-nums"
+                        >
+                          {colItems.length}
                         </span>
                       </div>
-                      <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">{t.dueLabel}</div>
+
+                      <SortableContext items={colItemIds} strategy={verticalListSortingStrategy}>
+                        <div className="space-y-2 min-h-[120px]">
+                          {colItems.map((t) => (
+                            <SortableKanbanCard
+                              key={t.id}
+                              id={t.id}
+                              columnId={col.id}
+                              data-testid={`task-card-${t.id}`}
+                              ariaLabel={`Задача ${t.title}, колонка ${col.label}`}
+                              className="group rounded-[14px] bg-white dark:bg-white/10 p-3 space-y-1.5 shadow-xs hover:shadow-md cursor-grab active:cursor-grabbing min-w-0 overflow-hidden"
+                            >
+                              {() => (
+                                <>
+                                  <div className="flex items-start gap-1.5 min-w-0">
+                                    <KanbanGripBadge className="mt-0.5" />
+                                    <div className="text-[13px] font-semibold text-[#12141A] dark:text-white truncate flex-1">
+                                      {t.title}
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                    <span className="px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] font-medium">
+                                      {LOCATION_SHORT_LABELS[t.location] ?? t.location}
+                                    </span>
+                                    <span className="text-[#8A91A3] dark:text-[#A8B7CE]">
+                                      {t.assignedByRole === 'Самостійно'
+                                        ? 'Самостійно'
+                                        : `Від: ${t.assignedBy}`}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                                    {t.dueLabel}
+                                  </div>
+                                </>
+                              )}
+                            </SortableKanbanCard>
+                          ))}
+                        </div>
+                      </SortableContext>
+                    </DroppableKanbanColumn>
+                  );
+                })}
+              </div>
+
+              {createPortal(
+                <DragOverlay dropAnimation={KANBAN_DROP_ANIMATION}>
+                  {activeDragTask ? (
+                    <div
+                      data-testid="tasks-drag-overlay"
+                      className="w-[246px] rounded-[14px] bg-white dark:bg-[#192841] border border-[#1FA4DC] p-3 space-y-1.5 shadow-2xl scale-[1.03] rotate-[1deg] cursor-grabbing pointer-events-none"
+                    >
+                      <div className="text-[13px] font-semibold text-[#12141A] dark:text-white truncate">
+                        {activeDragTask.title}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] font-medium">
+                          {LOCATION_SHORT_LABELS[activeDragTask.location] ?? activeDragTask.location}
+                        </span>
+                        <span className="text-[#8A91A3] dark:text-[#A8B7CE]">
+                          {activeDragTask.dueLabel}
+                        </span>
+                      </div>
                     </div>
-                  ))}
-                </div>
-              ))}
-            </div>
+                  ) : null}
+                </DragOverlay>,
+                document.body
+              )}
+            </DndContext>
           )}
         </div>
 

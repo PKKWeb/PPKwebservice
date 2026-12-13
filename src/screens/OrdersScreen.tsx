@@ -1,5 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  DndContext,
+  DragOverlay,
+  type DragCancelEvent,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import {
   Search,
   Filter,
@@ -16,12 +25,29 @@ import type { Order, OrderStage, Client } from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
 import { getOrderProgressForStage, getOrderStageLabel } from '../utils/businessLogic';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { useKanbanDragScroll } from '../hooks/useKanbanDragScroll';
+import {
+  DroppableKanbanColumn,
+  KANBAN_AUTO_SCROLL_CONFIG,
+  KANBAN_DROP_ANIMATION,
+  kanbanCollisionDetection,
+  KanbanGripBadge,
+  SortableKanbanCard,
+  useKanbanSensors,
+} from '../components/KanbanDndPrimitives';
+import {
+  createKanbanAnnouncements,
+  KANBAN_SCREEN_READER_INSTRUCTIONS,
+  moveKanbanItem,
+  resolveKanbanTarget,
+} from '../utils/kanbanDnd';
 
 interface OrdersScreenProps {
   orders: Order[];
   clients: Client[];
   onOpenOrder: (orderId: string) => void;
   onChangeStage: (orderId: string, stage: OrderStage) => void;
+  onUpdateOrders: (nextOrders: Order[], movedStageLabel?: string) => void;
   onAddOrder: (order: Order) => void;
   onOpenMobileMenu: () => void;
 }
@@ -47,6 +73,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   clients,
   onOpenOrder,
   onChangeStage,
+  onUpdateOrders,
   onAddOrder,
   onOpenMobileMenu,
 }) => {
@@ -55,6 +82,14 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   const [activeTab, setActiveTab] = useState<FilterTab>('in_work');
   const [sortBy, setSortBy] = useState<'activity' | 'amount'>('activity');
   const [showNewModal, setShowNewModal] = useState(false);
+  const { dragProps: kanbanDragProps, dragCursorClass: kanbanDragCursorClass } =
+    useKanbanDragScroll<HTMLDivElement>();
+
+  const sensors = useKanbanSensors();
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
+  const dragStartOrdersRef = useRef<Order[] | null>(null);
+  const dragStartStageRef = useRef<OrderStage | null>(null);
+  const lastCrossMoveRef = useRef<string | null>(null);
 
   // New order form
   const [newClientId, setNewClientId] = useState(clients[0]?.id ?? 'cl-1');
@@ -88,6 +123,127 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   }, [orders, search, activeTab, sortBy]);
 
   const inWorkCount = orders.filter((o) => o.stage !== 'delivered' && o.stage !== 'cancelled').length + 5;
+
+  const kanbanStageList = useMemo(
+    () => KANBAN_COLUMNS.map((c) => c.stage),
+    []
+  );
+
+  const activeDragOrder = activeOrderId
+    ? orders.find((o) => o.id === activeOrderId) ?? null
+    : null;
+
+  const orderAnnouncements = useMemo(
+    () =>
+      createKanbanAnnouncements({
+        getItemLabel: (id) => {
+          const ord = orders.find((o) => o.id === id);
+          return ord ? `${ord.number} (${ord.clientName})` : id;
+        },
+        getColumnLabel: (colId) =>
+          KANBAN_COLUMNS.find((c) => c.stage === colId)?.title ?? colId,
+        resolveColumnForId: (id) => {
+          const target = resolveKanbanTarget(
+            orders,
+            (o) => o.stage,
+            kanbanStageList,
+            id
+          );
+          return target?.column ?? null;
+        },
+      }),
+    [orders, kanbanStageList]
+  );
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const id = String(event.active.id);
+    const current = orders.find((o) => o.id === id);
+    setActiveOrderId(id);
+    dragStartOrdersRef.current = orders;
+    dragStartStageRef.current = current?.stage ?? null;
+    lastCrossMoveRef.current = null;
+  };
+
+  const handleDragOver = (event: DragOverEvent) => {
+    const { active, over } = event;
+    if (!over) return;
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    if (activeId === overId) return;
+
+    const activeItem = orders.find((o) => o.id === activeId);
+    if (!activeItem) return;
+
+    const target = resolveKanbanTarget(orders, (o) => o.stage, kanbanStageList, overId);
+    if (!target || activeItem.stage === target.column) return;
+
+    const moveKey = `${activeId}:${overId}:${target.column}`;
+    if (lastCrossMoveRef.current === moveKey) return;
+    lastCrossMoveRef.current = moveKey;
+
+    const result = moveKanbanItem({
+      items: orders,
+      activeId,
+      overId,
+      columns: kanbanStageList,
+      getColumn: (o) => o.stage,
+      setColumn: (o, stage) => ({
+        ...o,
+        stage,
+        progress: getOrderProgressForStage(stage),
+      }),
+    });
+    if (result?.moved) {
+      onUpdateOrders(result.nextItems);
+    }
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    const activeId = String(active.id);
+    const startStage = dragStartStageRef.current;
+
+    setActiveOrderId(null);
+    dragStartOrdersRef.current = null;
+    dragStartStageRef.current = null;
+    lastCrossMoveRef.current = null;
+
+    if (!over) return;
+    const overId = String(over.id);
+
+    const result = moveKanbanItem({
+      items: orders,
+      activeId,
+      overId,
+      columns: kanbanStageList,
+      getColumn: (o) => o.stage,
+      setColumn: (o, stage) => ({
+        ...o,
+        stage,
+        progress: getOrderProgressForStage(stage),
+      }),
+    });
+
+    if (result) {
+      const movedAcross = startStage !== null && startStage !== result.toCol;
+      const stageTitle = movedAcross
+        ? KANBAN_COLUMNS.find((c) => c.stage === result.toCol)?.title
+        : undefined;
+      if (result.moved || movedAcross) {
+        onUpdateOrders(result.nextItems, stageTitle);
+      }
+    }
+  };
+
+  const handleDragCancel = (_event: DragCancelEvent) => {
+    if (dragStartOrdersRef.current) {
+      onUpdateOrders(dragStartOrdersRef.current);
+    }
+    setActiveOrderId(null);
+    dragStartOrdersRef.current = null;
+    dragStartStageRef.current = null;
+    lastCrossMoveRef.current = null;
+  };
 
   const tabs: { id: FilterTab; label: string; count: number }[] = [
     { id: 'all', label: 'Усі', count: 162 + orders.length },
@@ -264,210 +420,310 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
       {/* Kanban or List */}
       {viewMode === 'kanban' ? (
-        <div className="flex items-stretch gap-3.5 overflow-x-auto pb-4 thin-scroll min-h-[580px]">
-          {KANBAN_COLUMNS.map((col) => {
-            const colOrders = filteredOrders.filter((o) => o.stage === col.stage);
-            const colTotal = colOrders.reduce((sum, o) => sum + o.amount, 0);
+        <DndContext
+          sensors={sensors}
+          collisionDetection={kanbanCollisionDetection}
+          autoScroll={KANBAN_AUTO_SCROLL_CONFIG}
+          accessibility={{
+            announcements: orderAnnouncements,
+            screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
+          }}
+          onDragStart={handleDragStart}
+          onDragOver={handleDragOver}
+          onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
+        >
+          <div
+            {...kanbanDragProps}
+            data-testid="orders-kanban-board"
+            className={`flex items-stretch gap-3.5 overflow-x-auto pb-4 thin-scroll min-h-[580px] ${kanbanDragCursorClass}`}
+          >
+            {KANBAN_COLUMNS.map((col) => {
+              const colOrders = filteredOrders.filter((o) => o.stage === col.stage);
+              const colTotal = colOrders.reduce((sum, o) => sum + o.amount, 0);
+              const colItemIds = colOrders.map((o) => o.id);
 
-            // Collapsed slim vertical column when count === 0
-            if (colOrders.length === 0) {
+              // Collapsed slim vertical column when count === 0 (expands cleanly during active drag)
+              if (colOrders.length === 0) {
+                return (
+                  <DroppableKanbanColumn
+                    key={col.stage}
+                    columnId={col.stage}
+                    itemIds={colItemIds}
+                    data-testid={`orders-col-${col.stage}`}
+                    overClassName="ring-2 ring-[#1FA4DC] bg-[#DFF2FC]/65 dark:bg-[#1FA4DC]/25 !w-[200px]"
+                    className={`glass-card rounded-[24px] shrink-0 py-4 flex flex-col items-center justify-start gap-4 ${
+                      activeOrderId ? 'w-[140px]' : 'w-[54px]'
+                    }`}
+                  >
+                    <SortableContext items={colItemIds} strategy={verticalListSortingStrategy}>
+                      <span className="w-6 h-6 rounded-full bg-white/80 dark:bg-white/15 border border-black/10 dark:border-white/15 text-[11px] font-semibold leading-none text-[#8A91A3] dark:text-[#C8D4E6] inline-flex items-center justify-center shrink-0 tabular-nums">
+                        0
+                      </span>
+                      {activeOrderId ? (
+                        <div className="px-3 text-center space-y-2">
+                          <div className="flex items-center justify-center gap-1.5 text-[12px] font-semibold text-[#12141A] dark:text-white">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: col.dotColor }}
+                            />
+                            <span>{col.title}</span>
+                          </div>
+                          <div className="rounded-[14px] border border-dashed border-[#1FA4DC]/55 py-6 px-2 text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
+                            Перетягніть сюди
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 [writing-mode:vertical-rl] rotate-180 text-[12.5px] font-medium text-[#5D6475] dark:text-[#C8D4E6] whitespace-nowrap py-2">
+                          <span>{col.title}</span>
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: col.dotColor }}
+                          />
+                        </div>
+                      )}
+                    </SortableContext>
+                  </DroppableKanbanColumn>
+                );
+              }
+
               return (
-                <div
+                <DroppableKanbanColumn
                   key={col.stage}
-                  className="glass-card rounded-[24px] w-[54px] shrink-0 py-4 flex flex-col items-center justify-start gap-4"
+                  columnId={col.stage}
+                  itemIds={colItemIds}
+                  data-testid={`orders-col-${col.stage}`}
+                  className="glass-card rounded-[24px] w-[285px] shrink-0 p-3 flex flex-col gap-2.5 overflow-hidden"
                 >
-                  <span className="w-6 h-6 rounded-full bg-white/80 dark:bg-white/15 border border-black/10 dark:border-white/15 text-[11px] font-semibold leading-none text-[#8A91A3] dark:text-[#C8D4E6] inline-flex items-center justify-center shrink-0 tabular-nums">
-                    0
-                  </span>
-                  <div className="flex items-center gap-2 [writing-mode:vertical-rl] rotate-180 text-[12.5px] font-medium text-[#5D6475] dark:text-[#C8D4E6] whitespace-nowrap py-2">
-                    <span>{col.title}</span>
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: col.dotColor }}
-                    />
-                  </div>
-                </div>
-              );
-            }
-
-            return (
-              <div
-                key={col.stage}
-                className="glass-card rounded-[24px] w-[285px] shrink-0 p-3 flex flex-col gap-2.5 overflow-hidden"
-              >
-                {/* Column Header */}
-                <div className="px-1.5 pt-1 pb-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                  {/* Column Header */}
+                  <div className="px-1.5 pt-1 pb-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: col.dotColor }}
+                        />
+                        <span className="text-[13.5px] font-semibold text-[#12141A] dark:text-white truncate">
+                          {col.title}
+                        </span>
+                      </div>
                       <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: col.dotColor }}
-                      />
-                      <span className="text-[13.5px] font-semibold text-[#12141A] dark:text-white truncate">
-                        {col.title}
+                        data-testid={`orders-col-count-${col.stage}`}
+                        className="w-6 h-6 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11.5px] font-semibold leading-none inline-flex items-center justify-center shrink-0 tabular-nums"
+                      >
+                        {colOrders.length}
                       </span>
                     </div>
-                    <span className="w-6 h-6 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11.5px] font-semibold leading-none inline-flex items-center justify-center shrink-0 tabular-nums">
-                      {colOrders.length}
+                    <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-0.5 tabular-nums truncate">
+                      {formatCurrencyUk(colTotal, 2)}
+                    </div>
+                  </div>
+
+                  {/* Cards */}
+                  <SortableContext items={colItemIds} strategy={verticalListSortingStrategy}>
+                    <div className="space-y-2.5 flex-1 min-w-0">
+                      {colOrders.map((order) => (
+                        <SortableKanbanCard
+                          key={order.id}
+                          id={order.id}
+                          columnId={col.stage}
+                          data-testid={`order-card-${order.id}`}
+                          ariaLabel={`Замовлення ${order.number}, ${order.clientName}, етап ${col.title}`}
+                          onActivate={() => onOpenOrder(order.id)}
+                          className={`group rounded-[16px] p-3.5 transition-shadow cursor-grab active:cursor-grabbing border min-w-0 overflow-hidden ${
+                            order.highlighted
+                              ? 'bg-[#DFF2FC]/85 dark:bg-[#1FA4DC]/20 border-[#1FA4DC]/40'
+                              : 'bg-white/90 dark:bg-white/10 border-white dark:border-white/12 dark:hover:bg-white/[0.13] hover:shadow-md'
+                          }`}
+                        >
+                          {() => (
+                            <>
+                              <div className="flex items-center justify-between gap-2 text-[12px]">
+                                <div className="inline-flex items-center gap-1 min-w-0">
+                                  <KanbanGripBadge />
+                                  <span className="font-semibold text-[#4B5263] dark:text-[#C5D2E6] tabular-nums">
+                                    {order.number}
+                                  </span>
+                                </div>
+                                <span className="text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
+                                  {order.date}
+                                </span>
+                              </div>
+
+                              <div className="text-[14px] font-bold text-[#12141A] dark:text-white mt-0.5 truncate">
+                                {order.clientName}
+                              </div>
+
+                              {/* Stage dropdown pill */}
+                              <div
+                                className="mt-2 max-w-full"
+                                data-no-dnd="true"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="relative inline-flex items-center max-w-full">
+                                  <select
+                                    aria-label={`Етап замовлення ${order.number}`}
+                                    value={order.stage}
+                                    onChange={(e) =>
+                                      onChangeStage(order.id, e.target.value as OrderStage)
+                                    }
+                                    className={`appearance-none max-w-full truncate pl-6 pr-6 py-1 rounded-full text-[11.5px] font-medium cursor-pointer focus:outline-none ${
+                                      order.stage === 'new'
+                                        ? 'bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA]'
+                                        : order.stage === 'picking' ||
+                                          order.stage === 'shipped_outlet'
+                                        ? 'bg-[#004B9B] text-white'
+                                        : 'bg-black/5 dark:bg-white/15 text-[#12141A] dark:text-white'
+                                    }`}
+                                  >
+                                    {KANBAN_COLUMNS.map((opt) => (
+                                      <option
+                                        key={opt.stage}
+                                        value={opt.stage}
+                                        className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white"
+                                      >
+                                        {opt.title}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                                    style={{
+                                      backgroundColor:
+                                        order.stage === 'picking' ||
+                                        order.stage === 'shipped_outlet'
+                                          ? '#F4C44E'
+                                          : col.dotColor,
+                                    }}
+                                  />
+                                  <ChevronDown className="w-3 h-3 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none opacity-70" />
+                                </div>
+                              </div>
+
+                              {/* Progress bar */}
+                              <div className="mt-2.5 flex items-center gap-2">
+                                <div className="flex-1 h-[5px] rounded-full bg-black/8 dark:bg-white/15 overflow-hidden">
+                                  <div
+                                    style={{ width: `${order.progress}%` }}
+                                    className={`h-full rounded-full ${
+                                      order.progress >= 60 ? 'bg-[#3F9B5B]' : 'bg-[#1FA4DC]'
+                                    }`}
+                                  />
+                                </div>
+                                <span className="text-[11px] font-medium text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
+                                  {order.progress}%
+                                </span>
+                              </div>
+
+                              {/* Amount + Payment status chip */}
+                              <div className="mt-2.5 flex items-center justify-between gap-1.5">
+                                <span className="text-[13.5px] font-bold text-[#12141A] dark:text-white tabular-nums">
+                                  {formatCurrencyUk(order.amount, 2)}
+                                </span>
+
+                                {order.paymentStatus === 'unpaid' && (
+                                  <span className="px-2 py-0.5 rounded-full bg-[#D93829] text-white text-[10.5px] font-semibold whitespace-nowrap">
+                                    не оплачено
+                                  </span>
+                                )}
+                                {order.paymentStatus === 'paid' && (
+                                  <span className="inline-flex items-center gap-1 text-[#3F9B5B] dark:text-[#6EE091] text-[11px] font-semibold whitespace-nowrap">
+                                    <Check className="w-3 h-3" />
+                                    оплачено
+                                  </span>
+                                )}
+                                {order.paymentStatus === 'debt' && (
+                                  <span className="px-2 py-0.5 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[10.5px] font-semibold whitespace-nowrap tabular-nums">
+                                    післяплата {formatCurrencyUk(order.debtAmount, 2)}
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* TTN & Readiness */}
+                              <div className="mt-2.5 space-y-1 text-[11.5px]">
+                                {order.readinessDate && order.stage !== 'new' && (
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[#8A91A3] dark:text-[#A8B7CE]">
+                                      Готовність
+                                    </span>
+                                    <span className="font-medium text-[#D93829] dark:text-[#FF8C82] tabular-nums">
+                                      {order.readinessDate}
+                                    </span>
+                                  </div>
+                                )}
+                                {order.ttn && (
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[#8A91A3] dark:text-[#A8B7CE]">ТТН</span>
+                                    <span className="font-medium text-[#12141A] dark:text-white tabular-nums">
+                                      {order.ttn}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Dashed action pills */}
+                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                                <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
+                                  + Готовність
+                                </span>
+                                <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
+                                  + тег
+                                </span>
+                              </div>
+                            </>
+                          )}
+                        </SortableKanbanCard>
+                      ))}
+                    </div>
+                  </SortableContext>
+
+                  {col.stage === 'new' && (
+                    <button
+                      type="button"
+                      data-no-dnd="true"
+                      onClick={() => setShowNewModal(true)}
+                      className="w-full h-9 rounded-[12px] border border-dashed border-[#8A91A3]/45 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9] hover:bg-white/60 dark:hover:bg-white/10 transition-colors cursor-pointer inline-flex items-center justify-center"
+                    >
+                      + додати
+                    </button>
+                  )}
+                </DroppableKanbanColumn>
+              );
+            })}
+          </div>
+
+          {createPortal(
+            <DragOverlay dropAnimation={KANBAN_DROP_ANIMATION}>
+              {activeDragOrder ? (
+                <div
+                  data-testid="orders-drag-overlay"
+                  className="w-[261px] rounded-[16px] p-3.5 bg-white dark:bg-[#192841] border border-[#1FA4DC] shadow-2xl scale-[1.03] rotate-[1deg] cursor-grabbing pointer-events-none"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
+                    <span className="font-semibold text-[#4B5263] dark:text-[#C5D2E6] tabular-nums">
+                      {activeDragOrder.number}
+                    </span>
+                    <span className="text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
+                      {activeDragOrder.date}
                     </span>
                   </div>
-                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-0.5 tabular-nums truncate">
-                    {formatCurrencyUk(colTotal, 2)}
+                  <div className="text-[14px] font-bold text-[#12141A] dark:text-white mt-0.5 truncate">
+                    {activeDragOrder.clientName}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="text-[13.5px] font-bold text-[#12141A] dark:text-white tabular-nums">
+                      {formatCurrencyUk(activeDragOrder.amount, 2)}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#004B9B] text-white text-[11px] font-medium truncate">
+                      {getOrderStageLabel(activeDragOrder.stage)}
+                    </span>
                   </div>
                 </div>
-
-                {/* Cards */}
-                <div className="space-y-2.5 flex-1 min-w-0">
-                  {colOrders.map((order) => (
-                    <div
-                      key={order.id}
-                      onClick={() => onOpenOrder(order.id)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') onOpenOrder(order.id);
-                      }}
-                      className={`rounded-[16px] p-3.5 transition-all cursor-pointer border min-w-0 overflow-hidden ${
-                        order.highlighted
-                          ? 'bg-[#DFF2FC]/85 dark:bg-[#1FA4DC]/20 border-[#1FA4DC]/40'
-                          : 'bg-white/90 dark:bg-white/10 border-white dark:border-white/12 dark:hover:bg-white/[0.13] hover:shadow-md'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[12px]">
-                        <span className="font-semibold text-[#4B5263] dark:text-[#C5D2E6] tabular-nums">
-                          {order.number}
-                        </span>
-                        <span className="text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">{order.date}</span>
-                      </div>
-
-                      <div className="text-[14px] font-bold text-[#12141A] dark:text-white mt-0.5 truncate">
-                        {order.clientName}
-                      </div>
-
-                      {/* Stage dropdown pill */}
-                      <div
-                        className="mt-2 max-w-full"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="relative inline-flex items-center max-w-full">
-                          <select
-                            aria-label={`Етап замовлення ${order.number}`}
-                            value={order.stage}
-                            onChange={(e) =>
-                              onChangeStage(order.id, e.target.value as OrderStage)
-                            }
-                            className={`appearance-none max-w-full truncate pl-6 pr-6 py-1 rounded-full text-[11.5px] font-medium cursor-pointer focus:outline-none ${
-                              order.stage === 'new'
-                                ? 'bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA]'
-                                : order.stage === 'picking' || order.stage === 'shipped_outlet'
-                                ? 'bg-[#004B9B] text-white'
-                                : 'bg-black/5 dark:bg-white/15 text-[#12141A] dark:text-white'
-                            }`}
-                          >
-                            {KANBAN_COLUMNS.map((opt) => (
-                              <option key={opt.stage} value={opt.stage} className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
-                                {opt.title}
-                              </option>
-                            ))}
-                          </select>
-                          <span
-                            className="w-1.5 h-1.5 rounded-full absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                            style={{
-                              backgroundColor:
-                                order.stage === 'picking' || order.stage === 'shipped_outlet'
-                                  ? '#F4C44E'
-                                  : col.dotColor,
-                            }}
-                          />
-                          <ChevronDown className="w-3 h-3 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none opacity-70" />
-                        </div>
-                      </div>
-
-                      {/* Progress bar */}
-                      <div className="mt-2.5 flex items-center gap-2">
-                        <div className="flex-1 h-[5px] rounded-full bg-black/8 dark:bg-white/15 overflow-hidden">
-                          <div
-                            style={{ width: `${order.progress}%` }}
-                            className={`h-full rounded-full ${
-                              order.progress >= 60 ? 'bg-[#3F9B5B]' : 'bg-[#1FA4DC]'
-                            }`}
-                          />
-                        </div>
-                        <span className="text-[11px] font-medium text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
-                          {order.progress}%
-                        </span>
-                      </div>
-
-                      {/* Amount + Payment status chip */}
-                      <div className="mt-2.5 flex items-center justify-between gap-1.5">
-                        <span className="text-[13.5px] font-bold text-[#12141A] dark:text-white tabular-nums">
-                          {formatCurrencyUk(order.amount, 2)}
-                        </span>
-
-                        {order.paymentStatus === 'unpaid' && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#D93829] text-white text-[10.5px] font-semibold whitespace-nowrap">
-                            не оплачено
-                          </span>
-                        )}
-                        {order.paymentStatus === 'paid' && (
-                          <span className="inline-flex items-center gap-1 text-[#3F9B5B] dark:text-[#6EE091] text-[11px] font-semibold whitespace-nowrap">
-                            <Check className="w-3 h-3" />
-                            оплачено
-                          </span>
-                        )}
-                        {order.paymentStatus === 'debt' && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[10.5px] font-semibold whitespace-nowrap tabular-nums">
-                            післяплата {formatCurrencyUk(order.debtAmount, 2)}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* TTN & Readiness */}
-                      <div className="mt-2.5 space-y-1 text-[11.5px]">
-                        {order.readinessDate && order.stage !== 'new' && (
-                          <div className="flex items-center justify-between">
-                            <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Готовність</span>
-                            <span className="font-medium text-[#D93829] dark:text-[#FF8C82] tabular-nums">
-                              {order.readinessDate}
-                            </span>
-                          </div>
-                        )}
-                        {order.ttn && (
-                          <div className="flex items-center justify-between">
-                            <span className="text-[#8A91A3] dark:text-[#A8B7CE]">ТТН</span>
-                            <span className="font-medium text-[#12141A] dark:text-white tabular-nums">
-                              {order.ttn}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Dashed action pills */}
-                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                        <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
-                          + Готовність
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
-                          + тег
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {col.stage === 'new' && (
-                  <button
-                    type="button"
-                    onClick={() => setShowNewModal(true)}
-                    className="w-full h-9 rounded-[12px] border border-dashed border-[#8A91A3]/45 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9] hover:bg-white/60 dark:hover:bg-white/10 transition-colors cursor-pointer inline-flex items-center justify-center"
-                  >
-                    + додати
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+              ) : null}
+            </DragOverlay>,
+            document.body
+          )}
+        </DndContext>
       ) : (
         /* List View */
         <div className="glass-card rounded-[24px] p-4 overflow-x-auto">

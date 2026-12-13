@@ -4,6 +4,8 @@ import type {
   AssistantConversation,
   AssistantMessage,
   AutomationRule,
+  ChatAttachment,
+  ChatPresenceActivity,
   ChatThread,
   Client,
   CrmTask,
@@ -162,6 +164,7 @@ export default function App() {
     ...SEED_CHATS,
   ]);
   const [activeThreadId, setActiveThreadId] = useState<string>('tg-emp-1');
+  const [chatOpenSignal, setChatOpenSignal] = useState(0);
   const [shipments, setShipments] = useState<WarehouseShipment[]>(SEED_SHIPMENTS);
   const [receipts, setReceipts] = useState<WarehouseReceipt[]>(SEED_RECEIPTS);
   const [posReceipts, setPosReceipts] = useState<PosReceipt[]>(() => {
@@ -347,6 +350,7 @@ export default function App() {
   const handleOpenMyTelegramChat = () => {
     const targetId = userProfile.telegramThreadId || 'tg-emp-1';
     setActiveThreadId(targetId);
+    setChatOpenSignal((v) => v + 1);
     setThreads((prev) =>
       prev.map((t) => (t.id === targetId ? { ...t, unreadCount: 0 } : t))
     );
@@ -355,6 +359,7 @@ export default function App() {
 
   const handleOpenEmployeeChat = (threadId: string) => {
     setActiveThreadId(threadId);
+    setChatOpenSignal((v) => v + 1);
     setThreads((prev) =>
       prev.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t))
     );
@@ -395,6 +400,37 @@ export default function App() {
       )
     );
     showToast('Етап замовлення оновлено');
+  };
+
+  const handleUpdateOrdersKanban = (nextOrders: Order[], movedStageLabel?: string) => {
+    setOrders(nextOrders);
+    if (movedStageLabel) {
+      showToast(`Етап замовлення: «${movedStageLabel}»`);
+    }
+  };
+
+  const handleUpdateLeadsKanban = (nextLeads: Lead[], movedStageLabel?: string) => {
+    setLeads(nextLeads);
+    if (movedStageLabel) {
+      showToast(`Статус ліда: «${movedStageLabel}»`);
+    }
+  };
+
+  const handleUpdateTasksKanban = (nextTasks: CrmTask[], movedColLabel?: string) => {
+    setTasks(nextTasks);
+    if (movedColLabel) {
+      showToast(`Задачу перенесено: «${movedColLabel}»`);
+    }
+  };
+
+  const handleUpdateShipmentsKanban = (
+    nextShipments: WarehouseShipment[],
+    movedStageLabel?: string
+  ) => {
+    setShipments(nextShipments);
+    if (movedStageLabel) {
+      showToast(`Статус відвантаження: «${movedStageLabel}»`);
+    }
   };
 
   const handleAddOrderComment = (orderId: string, text: string) => {
@@ -460,28 +496,99 @@ export default function App() {
     handleConvertLeadToOrder(linkedLead);
   };
 
-  const handleSendChatMessage = (threadId: string, text: string) => {
+  const handleSendChatMessage = (
+    threadId: string,
+    text: string,
+    attachment?: ChatAttachment
+  ) => {
+    const messageId = `m-${Date.now()}`;
+    const pendingActivity: ChatPresenceActivity | undefined = attachment
+      ? attachment.type === 'file'
+        ? 'sending_file'
+        : 'sending_media'
+      : undefined;
+
+    const appendDeliveredMessage = () => {
+      const previewLabel = attachment
+        ? attachment.type === 'file'
+          ? `📎 ${attachment.name}`
+          : `🖼 ${attachment.name}`
+        : text;
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                activity: 'idle',
+                lastMessage: previewLabel,
+                lastTime: 'щойно',
+                messages: [
+                  ...t.messages,
+                  {
+                    id: messageId,
+                    sender: 'manager',
+                    text,
+                    time: '16:02',
+                    dateGroup: 'Сьогодні',
+                    read: false,
+                    status: 'delivered',
+                    attachment,
+                  },
+                ],
+              }
+            : t
+        )
+      );
+
+      window.setTimeout(() => {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === threadId
+              ? {
+                  ...t,
+                  messages: t.messages.map((m) =>
+                    m.id === messageId ? { ...m, read: true, status: 'read' } : m
+                  ),
+                }
+              : t
+          )
+        );
+      }, 1100);
+    };
+
+    if (pendingActivity) {
+      setThreads((prev) =>
+        prev.map((t) => (t.id === threadId ? { ...t, activity: pendingActivity } : t))
+      );
+      window.setTimeout(appendDeliveredMessage, 700);
+    } else {
+      appendDeliveredMessage();
+    }
+  };
+
+  const handleEditChatMessage = (threadId: string, messageId: string, nextText: string) => {
+    const cleaned = nextText.trim();
+    if (!cleaned) return;
     setThreads((prev) =>
-      prev.map((t) =>
-        t.id === threadId
-          ? {
-              ...t,
-              lastMessage: text,
-              lastTime: 'щойно',
-              messages: [
-                ...t.messages,
-                {
-                  id: `m-${Date.now()}`,
-                  sender: 'manager',
-                  text,
-                  time: '16:02',
-                  dateGroup: 'Сьогодні',
-                  read: true,
-                },
-              ],
-            }
-          : t
-      )
+      prev.map((t) => {
+        if (t.id !== threadId) return t;
+        const nextMessages = t.messages.map((m) =>
+          m.id === messageId ? { ...m, text: cleaned, edited: true } : m
+        );
+        const lastMsg = nextMessages[nextMessages.length - 1];
+        return {
+          ...t,
+          lastMessage: lastMsg?.id === messageId ? cleaned : t.lastMessage,
+          messages: nextMessages,
+        };
+      })
+    );
+    showToast('Повідомлення виправлено');
+  };
+
+  const handleSetThreadActivity = (threadId: string, activity: ChatPresenceActivity) => {
+    setThreads((prev) =>
+      prev.map((t) => (t.id === threadId ? { ...t, activity } : t))
     );
   };
 
@@ -703,6 +810,8 @@ export default function App() {
   };
   const currentWindowTitle = SHELL_SCREEN_TITLES[activeNavKey] ?? 'Пивна Кают Компанія';
 
+  const isFixedWorkspace = effectiveScreen === 'chats' || effectiveScreen === 'assistant';
+
   return (
     <div className="emerald-shell-canvas h-screen overflow-hidden flex p-3 min-[860px]:p-[16px]">
       <Sidebar
@@ -741,7 +850,7 @@ export default function App() {
       />
 
       <main
-        className={`emerald-main-window relative z-20 flex-1 min-w-0 flex flex-col overflow-hidden rounded-t-[24px] rounded-b-[20px] min-[860px]:rounded-[28px] transition-[margin-left] duration-[260ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+        className={`emerald-main-window relative z-20 flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden rounded-t-[24px] rounded-b-[20px] min-[860px]:rounded-[28px] transition-[margin-left] duration-[260ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
           sidebarCollapsed ? 'min-[860px]:ml-[16px]' : 'min-[860px]:-ml-[28px]'
         }`}
       >
@@ -778,8 +887,15 @@ export default function App() {
           </span>
         </div>
 
-        {/* Scrollable page body inside the fixed window frame */}
-        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 pt-4 pb-24 min-[860px]:px-7 min-[860px]:py-5">
+        {/* Page body inside the fixed window frame */}
+        <div
+          data-testid="main-scroll-body"
+          className={
+            isFixedWorkspace
+              ? 'flex-1 min-h-0 overflow-hidden flex flex-col px-3 pt-2.5 pb-[76px] min-[860px]:px-6 min-[860px]:py-4'
+              : 'flex-1 min-h-0 overflow-y-auto thin-scroll px-4 pt-4 pb-28 min-[860px]:px-7 min-[860px]:py-5 min-[860px]:pb-16'
+          }
+        >
         {effectiveScreen === 'home' && (
           <HomeScreen
             period={dashboardPeriod}
@@ -807,6 +923,7 @@ export default function App() {
             clients={clients}
             onOpenOrder={handleOpenOrder}
             onChangeStage={handleOrderStageChange}
+            onUpdateOrders={handleUpdateOrdersKanban}
             onAddOrder={(o) => {
               setOrders((prev) => [o, ...prev]);
               showToast(`Замовлення ${o.number} створено`);
@@ -823,7 +940,10 @@ export default function App() {
             onChangeStage={handleOrderStageChange}
             onAddComment={handleAddOrderComment}
             onTogglePaid={handleToggleOrderPaid}
-            onOpenChat={() => handleSelectScreen('chats')}
+            onOpenChat={() => {
+              setChatOpenSignal((v) => v + 1);
+              handleSelectScreen('chats');
+            }}
           />
         )}
 
@@ -834,6 +954,7 @@ export default function App() {
               setLeads((prev) => [lead, ...prev]);
               showToast(`Лід «${lead.clientName}» додано`);
             }}
+            onUpdateLeads={handleUpdateLeadsKanban}
             onConvertLeadToOrder={handleConvertLeadToOrder}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
@@ -848,6 +969,7 @@ export default function App() {
             classDefinition={activeClassDef}
             employees={employees}
             activeThreadId={activeThreadId}
+            openThreadSignal={chatOpenSignal}
             onSelectThread={(id) => {
               setActiveThreadId(id);
               setThreads((prev) =>
@@ -855,6 +977,8 @@ export default function App() {
               );
             }}
             onSendMessage={handleSendChatMessage}
+            onEditMessage={handleEditChatMessage}
+            onSetThreadActivity={handleSetThreadActivity}
             onMarkAllRead={() => {
               setThreads((prev) => prev.map((t) => ({ ...t, unreadCount: 0 })));
               showToast('Усі чати позначено прочитаними');
@@ -926,6 +1050,7 @@ export default function App() {
             initialTab={warehouseInitialTab}
             onTogglePickingItem={handleTogglePickingItem}
             onCompleteShipment={handleCompleteShipment}
+            onUpdateShipments={handleUpdateShipmentsKanban}
             onAddReceipt={handleAddReceipt}
             onAdjustInventory={handleAdjustInventory}
             onCreateShipment={handleCreateShipment}
@@ -965,6 +1090,7 @@ export default function App() {
                 prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t))
               )
             }
+            onUpdateTasks={handleUpdateTasksKanban}
             onAddTask={(task) => {
               setTasks((prev) => [task, ...prev]);
               showToast(`Задачу додано (${task.location})`);
@@ -1095,24 +1221,30 @@ export default function App() {
         }
       />
 
-      {/* Fixed bottom-right Floating Pill Button 'Асистент' */}
-      {effectiveScreen !== 'assistant' && canAccessScreen(userProfile.classId, 'assistant', classesMap) && (
-        <button
-          type="button"
-          onClick={() => handleSelectScreen('assistant')}
-          aria-label="Відкрити Асистент"
-          className="inline-flex fixed right-5 min-[860px]:right-7 bottom-[84px] min-[860px]:bottom-6 z-30 h-11 px-4 rounded-full items-center justify-center gap-2 bg-[#004B9B] hover:bg-[#063B7A] border border-white/25 text-white text-[13.5px] font-semibold shadow-lg hover:scale-[1.02] transition-all cursor-pointer whitespace-nowrap"
-        >
-          <Sparkles className="w-4 h-4 text-[#F4C44E] shrink-0" strokeWidth={1.9} />
-          Асистент
-        </button>
-      )}
+      {/* Fixed bottom-right Floating Pill Button 'Асистент' (hidden on assistant and chats to avoid overlapping composer) */}
+      {effectiveScreen !== 'assistant' &&
+        effectiveScreen !== 'chats' &&
+        canAccessScreen(userProfile.classId, 'assistant', classesMap) && (
+          <button
+            type="button"
+            onClick={() => handleSelectScreen('assistant')}
+            aria-label="Відкрити Асистент"
+            className="inline-flex fixed right-5 min-[860px]:right-7 bottom-[84px] min-[860px]:bottom-6 z-30 h-11 px-4 rounded-full items-center justify-center gap-2 bg-[#004B9B] hover:bg-[#063B7A] border border-white/25 text-white text-[13.5px] font-semibold shadow-lg hover:scale-[1.02] transition-all cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="w-4 h-4 text-[#F4C44E] shrink-0" strokeWidth={1.9} />
+            Асистент
+          </button>
+        )}
 
       {/* Subtle Toast */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-full bg-[#12141A] text-white text-[13px] font-medium shadow-xl"
+          className={`fixed left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-full bg-[#12141A] text-white text-[13px] font-medium shadow-xl pointer-events-none ${
+            effectiveScreen === 'chats' || effectiveScreen === 'assistant'
+              ? 'top-16 min-[860px]:top-6'
+              : 'bottom-20 min-[860px]:bottom-6'
+          }`}
         >
           {toast}
         </div>
