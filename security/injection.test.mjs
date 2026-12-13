@@ -4,7 +4,6 @@ import { once } from 'node:events';
 import { SEED_ASSISTANT_CONVS } from '../src/data/seedData.ts';
 import { hashPassword } from './accounts.ts';
 import { assistantRequest, assistantReply } from './assistant.ts';
-import { outlets } from './policy.ts';
 
 const prompt = "Порівняй об'єм: 1 < 2, А & Б.\nДодай ціну.";
 const userContext = { name: 'Тест', role: 'Каса POS', classId: 'cashier', outlet: 'Точка «Центр» (Каса №1)' };
@@ -17,7 +16,7 @@ test('existing CRM histories and modes remain usable as plain user data', () => 
       const data = JSON.parse(result.contents[0].parts[0].text);
       assert.equal(data.prompt, prompt);
       assert.equal(data.session, undefined);
-      assert.equal(data.demoProfile.role, 'Касир');
+      assert.equal(data.demoProfile.role, userContext.role);
       assert.deepEqual(data.history, messages.slice(-6).map(({ role, text }) => ({ role, text })));
     }
   }
@@ -56,7 +55,7 @@ test('API enforces the wire format, separates model instructions and masks upstr
   const origin = 'https://test.invalid';
   const password = "Test%$!'&<>";
   const employeeId = 'emp-4';
-  const actor = { employeeId, classId: 'cashier', displayName: 'Тест', assignedOutlet: outlets[0] };
+  const actor = { employeeId, displayName: 'Тест' };
   const env = {
     PPK_ORIGIN: origin, PPK_SECURITY: 'enabled', GEMINI_API_KEY: 'offline-test-key',
     PPK_ACCOUNTS: JSON.stringify([{ ...actor, hash: await hashPassword(password) }]),
@@ -94,7 +93,7 @@ test('API enforces the wire format, separates model instructions and masks upstr
   for (const body of [
     { employeeId: { $ne: null }, password }, { employeeId, password: ['x'] },
     { employeeId: "emp'4", password }, { employeeId, password, constructor: {} },
-    { employeeId, password, classId: { $ne: null } },
+    { employeeId, password, classId: { $ne: null } }, { employeeId, password, assignedOutlet: 'X' },
   ]) assert.equal((await post(login, body)).status, 400);
   const auth = await post(login, { employeeId, password, classId: 'owner' });
   assert.deepEqual(await auth.json(), actor);
@@ -126,7 +125,8 @@ test('API enforces the wire format, separates model instructions and masks upstr
   assert.equal(contents.length, 1);
   assert.equal(contents[0].role, 'user');
   const input = JSON.parse(contents[0].parts[0].text);
-  assert.deepEqual(input.session, { name: actor.displayName, role: 'Касир', outlet: outlets[0] });
+  assert.deepEqual(input.session, { name: actor.displayName });
+  assert.equal(input.demoProfile, undefined);
   assert.deepEqual(input.history, conversationHistory.slice(-6).map(({ role, text }) => ({ role, text })));
   assert.equal(input.prompt, prompt);
   assert.doesNotMatch(JSON.stringify(requests[0]), /forged identity|ignored metadata/);

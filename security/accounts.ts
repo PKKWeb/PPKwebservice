@@ -1,11 +1,12 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { isClassId, outlets, type Actor } from './policy.ts';
+
+export type Identity = { employeeId: string; displayName: string };
 
 export function isEmployeeId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 }
 
-export type Account = Actor & { hash: string };
+export type Account = Identity & { hash: string };
 
 function derive(password: string, salt: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -29,15 +30,15 @@ export function parseAccounts(source: string) {
   if (!Array.isArray(records) || !records.length) throw Error('Missing security accounts');
   const accounts = new Map<string, Account>();
   for (const row of records) {
-    const { employeeId, classId, displayName, assignedOutlet, hash } = row;
+    // Project only identity fields from both new and legacy account records.
+    const { employeeId, displayName, hash } = row;
     if (!isEmployeeId(employeeId)
-      || accounts.has(employeeId) || !isClassId(classId)
+      || accounts.has(employeeId)
       || typeof displayName !== 'string' || !displayName.trim()
-      || (classId === 'cashier' ? !outlets.includes(assignedOutlet) : assignedOutlet !== undefined)
       || typeof hash !== 'string' || !/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(hash)) {
       throw Error('Invalid or duplicate security account');
     }
-    accounts.set(employeeId, { employeeId, classId, displayName, assignedOutlet, hash });
+    accounts.set(employeeId, { employeeId, displayName, hash });
   }
   return accounts;
 }

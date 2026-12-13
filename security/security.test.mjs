@@ -4,33 +4,33 @@ import { once } from 'node:events';
 import express from 'express';
 import { installSecurity } from './index.ts';
 import { hashPassword, parseAccounts } from './accounts.ts';
-import { can, outlets } from './policy.ts';
 
-const actor = { employeeId: 'emp-4', classId: 'cashier', displayName: 'Ірина', assignedOutlet: outlets[0] };
+const actor = { employeeId: 'emp-4', displayName: 'Ірина' };
 const password = 'test-only-do-not-deploy';
 const account = { ...actor, hash: await hashPassword(password) };
 const env = { PPK_SECURITY: 'enabled', PPK_ACCOUNTS: JSON.stringify([account]), PPK_ORIGIN: 'https://test.invalid' };
 
-test('cashier may sell only at the assigned outlet', () => {
-  for (const point of outlets) assert.equal(can(actor, 'pos.sell', point), point === outlets[0]);
-  assert.equal(can(actor, 'pos.sell'), false);
-  assert.equal(can(actor, 'finance.read'), false);
-  assert.equal(can(actor, 'roles.manage'), false);
-  assert.equal(can(actor, 'unknown'), false);
+test('accounts need no role or outlet and ignore older metadata', () => {
+  for (const extra of [{}, { classId: 'cashier' }, { classId: 'cashier', assignedOutlet: 'Точка «Центр»' }]) {
+    const accounts = parseAccounts(JSON.stringify([{ ...account, ...extra }]));
+    assert.deepEqual(accounts.get(actor.employeeId), account);
+  }
 });
-test('separate warehouse, accountant and owner permissions', () => {
-  const staff = classId => ({ employeeId: 'staff', displayName: 'Staff', classId });
-  assert.equal(can(staff('owner'), 'roles.manage'), true);
-  assert.equal(can(staff('accountant'), 'finance.read'), true);
-  assert.equal(can(staff('accountant'), 'pos.sell', outlets[0]), false);
-  assert.equal(can(staff('warehouse_keeper'), 'stock.dispatch', outlets[1]), true);
-  assert.equal(can(staff('warehouse_keeper'), 'finance.read'), false);
+test('repeat login rotates only the current session and revokes its old token', async t => {
+  const { call, login, useCookie } = await fixture(t);
+  const old = await login();
+  const current = await login();
+  assert.notEqual(current, old);
+  useCookie(old);
+  assert.equal((await call('security/me')).status, 401);
+  useCookie(current);
+  assert.equal((await call('security/me')).status, 200);
 });
 test('invalid config cannot silently enable demo', () => {
   for (const fields of [{ PPK_SECURITY:'typo' }, { PPK_ORIGIN:'http://test.invalid' }, { PPK_ACCOUNTS:'[]' }])
     assert.throws(() => installSecurity(express(), { ...env, ...fields }));
   assert.throws(() => parseAccounts(JSON.stringify([account, account])));
-  assert.throws(() => parseAccounts(JSON.stringify([{ ...account, assignedOutlet: undefined }])));
+  assert.throws(() => parseAccounts(JSON.stringify([{ ...account, displayName: '' }])));
 });
 async function fixture(t, config = env) {
   let clock = 0;
@@ -51,13 +51,15 @@ async function fixture(t, config = env) {
     });
   }
   async function login() {
-    const r = await call('security/login', { employeeId: actor.employeeId, password, classId:'owner' });
+    const r = await call('security/login', { employeeId: actor.employeeId, password });
     assert.deepEqual(await r.json(), actor);
     const header = r.headers.get('set-cookie');
     for (const part of ['HttpOnly','SameSite=Strict','Secure','__Host-ppk=']) assert.ok(header.includes(part));
+    assert.doesNotMatch(header, /(?:Max-Age|Expires)=/i);
     cookie = header.split(';')[0];
+    return cookie;
   }
-  return { call, login, expire: () => clock += 8 * 3600000 };
+  return { call, login, advanceDay: () => clock += 86_400_000, useCookie: value => { cookie = value; } };
 }
 test('demo remains accessible without config', async t => {
   const { call } = await fixture(t, {});
@@ -75,16 +77,17 @@ test('server context overrides client, denies new API paths, logout revokes cook
   await login();
   assert.deepEqual(await (await call('security/me')).json(), actor);
   assert.equal((await call('new')).status, 403);
-  const result = await call('assistant/chat', { userContext:{ role:'owner', outlet:outlets[1] } });
-  assert.deepEqual(await result.json(), { role:'Касир', outlet:outlets[0], name:'Ірина' });
+  const result = await call('assistant/chat', { userContext:{ role:'owner', outlet:'Інша точка' } });
+  assert.deepEqual(await result.json(), { name:'Ірина' });
   assert.equal((await call('security/logout', {})).status, 204);
   assert.equal((await call('security/me')).status, 401);
 });
-test('session expires', async t => {
-  const { call, login, expire } = await fixture(t);
+test('no time-based logout, including after a full day', async t => {
+  const { call, login, advanceDay } = await fixture(t);
   await login();
-  expire();
-  assert.equal((await call('ai/status')).status, 401);
+  advanceDay();
+  assert.equal((await call('ai/status')).status, 200);
+  assert.deepEqual(await (await call('security/me')).json(), actor);
 });
 test('login attempts are limited', async t => {
   const { call } = await fixture(t);

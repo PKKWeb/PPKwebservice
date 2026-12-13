@@ -4,13 +4,12 @@ import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { hashPassword } from './accounts.ts';
-import { outlets } from './policy.ts';
 
 const port = 41000 + Math.floor(Math.random() * 8000);
 const origin = 'http://127.0.0.1:' + port;
 const password = randomBytes(24).toString('hex');
 const employeeId = 'smoke-test';
-const account = { employeeId, classId: 'cashier', displayName: 'Test', assignedOutlet: outlets[0], hash: await hashPassword(password) };
+const account = { employeeId, displayName: 'Test', hash: await hashPassword(password) };
 const child = spawn(process.execPath, ['server.ts'], {
   env: { ...process.env, NODE_ENV: 'production', PORT: String(port), PPK_SECURITY: 'enabled',
     PPK_ORIGIN: origin, PPK_ACCOUNTS: JSON.stringify([account]) },
@@ -42,7 +41,7 @@ try {
   await check('security/login', 400, { employeeId: { $ne: null }, password });
   const auth = await check('security/login', 200, { employeeId, password });
   cookie = auth.headers.get('set-cookie').split(';')[0];
-  assert.equal((await (await check('security/me', 200)).json()).assignedOutlet, outlets[0]);
+  assert.deepEqual(await (await check('security/me', 200)).json(), { employeeId, displayName: 'Test' });
   await check('ai/status', 200);
   await aliases(200, 400);
   await check('assistant/chat', 400, {});
@@ -51,7 +50,7 @@ try {
   await check('security/logout', 204, {});
   await check('ai/status', 401);
   await aliases(401, 401);
-  console.log('OK: server.ts login, role context, API access, logout');
+  console.log('OK: server.ts login, identity, API access, logout');
 } finally {
   child.kill();
 }

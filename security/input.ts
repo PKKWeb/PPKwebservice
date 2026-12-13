@@ -1,5 +1,11 @@
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express';
 
+// Compatibility field from older clients. Never use it for authorization.
+export function validLegacyClassId(value: unknown): boolean {
+  return value === undefined || (typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value)
+    && !Object.hasOwn(Object.prototype, value) && value !== 'prototype');
+}
+
 // Only accept JSON objects with the fields defined for this particular endpoint.
 export function fields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
