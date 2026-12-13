@@ -38,12 +38,16 @@ try {
     assert.equal((await fetch(origin + '/assistant/chat', { method: 'POST', headers, body: '{}' })).status, chatStatus);
   }
   await aliases(401, 401);
+  await check('security/login', 413, { employeeId, password: 'a'.repeat(4096) });
+  await check('security/login', 400, { employeeId: { $ne: null }, password });
   const auth = await check('security/login', 200, { employeeId, password });
   cookie = auth.headers.get('set-cookie').split(';')[0];
   assert.equal((await (await check('security/me', 200)).json()).assignedOutlet, outlets[0]);
   await check('ai/status', 200);
   await aliases(200, 400);
   await check('assistant/chat', 400, {});
+  await check('assistant/chat', 400, { prompt: 'test', userContext: { role: {} } });
+  await check('assistant/chat', 413, { prompt: 'x'.repeat(512 * 1024) });
   await check('security/logout', 204, {});
   await check('ai/status', 401);
   await aliases(401, 401);

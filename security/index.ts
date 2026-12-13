@@ -1,12 +1,21 @@
 import express, { type Express } from 'express';
 import { randomBytes } from 'node:crypto';
-import { parseAccounts, matches } from './accounts.ts';
-import { can, roles, type Actor } from './policy.ts';
+import { fields, jsonBody } from './input.ts';
+import { isEmployeeId, parseAccounts, matches } from './accounts.ts';
+import { can, isClassId, roles, type Actor } from './policy.ts';
 
 const lifetime = 8 * 60 * 60 * 1000;
 const windowMs = 60_000;
 
 export function installSecurity(app: Express, env: NodeJS.ProcessEnv = process.env, now = Date.now) {
+  app.set('json escape', true);
+  app.disable('x-powered-by');
+  app.use(['/api', '/assistant/chat', '/ai/status'], (_req, res, next) => {
+    res.removeHeader('X-Powered-By');
+    res.set('X-Content-Type-Options', 'nosniff');
+    next();
+  });
+
   if (env.PPK_SECURITY === undefined && !env.PPK_ACCOUNTS && !env.PPK_ORIGIN) {
     console.warn('[security] Demo: API sessions disabled');
     return;
@@ -42,12 +51,17 @@ export function installSecurity(app: Express, env: NodeJS.ProcessEnv = process.e
     next();
   });
 
-  api.post('/security/login', express.json({ limit: '4kb' }), async (req, res) => {
-    const { employeeId, password } = req.body ?? {};
-    if (typeof employeeId !== 'string' || typeof password !== 'string' || !password || password.length > 256) {
+  api.post('/security/login', jsonBody(4096), async (req: express.Request, res: express.Response) => {
+    const body: unknown = req.body;
+    if (!fields(body, ['employeeId', 'password', 'classId'])
+      || !isEmployeeId(body.employeeId) || typeof body.password !== 'string'
+      || !body.password || body.password.length > 256
+      || (body.classId !== undefined && !isClassId(body.classId))) {
       res.status(400).json({ error: 'INVALID_INPUT' });
       return;
     }
+    // Older clients may send classId. Only the server account determines permissions.
+    const { employeeId, password } = body;
     const time = now();
     for (const [id, entry] of attempts) if (entry.until <= time) attempts.delete(id);
     for (const [id, session] of sessions) if (session.until <= time) sessions.delete(id);

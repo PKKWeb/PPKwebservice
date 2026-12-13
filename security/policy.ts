@@ -11,6 +11,10 @@ export const roles = {
   owner: 'Власник', warehouse_keeper: 'Комірник', cashier: 'Касир', accountant: 'Бухгалтер',
 } satisfies Record<EmployeeClassId, string>;
 
+export function isClassId(value: unknown): value is EmployeeClassId {
+  return typeof value === 'string' && Object.hasOwn(roles, value);
+}
+
 export const outlets: readonly RetailOutlet[] = ['Точка «Центр»', 'Точка «Таїрова»', 'Точка «Привоз»'];
 
 const grants = {
