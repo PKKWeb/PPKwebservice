@@ -30,6 +30,7 @@ import {
   DroppableKanbanColumn,
   KANBAN_AUTO_SCROLL_CONFIG,
   KANBAN_DROP_ANIMATION,
+  KANBAN_MEASURING_CONFIG,
   kanbanCollisionDetection,
   KanbanGripBadge,
   SortableKanbanCard,
@@ -37,9 +38,11 @@ import {
 } from '../components/KanbanDndPrimitives';
 import {
   createKanbanAnnouncements,
+  isKanbanColumnCollapsedEmpty,
   KANBAN_SCREEN_READER_INSTRUCTIONS,
   moveKanbanItem,
   resolveKanbanTarget,
+  shouldDragOverCrossColumnMove,
 } from '../utils/kanbanDnd';
 
 interface OrdersScreenProps {
@@ -87,6 +90,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
   const sensors = useKanbanSensors();
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
+  const [dragStartStage, setDragStartStage] = useState<OrderStage | null>(null);
   const dragStartOrdersRef = useRef<Order[] | null>(null);
   const dragStartStageRef = useRef<OrderStage | null>(null);
   const lastCrossMoveRef = useRef<string | null>(null);
@@ -158,9 +162,11 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   const handleDragStart = (event: DragStartEvent) => {
     const id = String(event.active.id);
     const current = orders.find((o) => o.id === id);
+    const startStage = current?.stage ?? null;
     setActiveOrderId(id);
+    setDragStartStage(startStage);
     dragStartOrdersRef.current = orders;
-    dragStartStageRef.current = current?.stage ?? null;
+    dragStartStageRef.current = startStage;
     lastCrossMoveRef.current = null;
   };
 
@@ -171,11 +177,20 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     const overId = String(over.id);
     if (activeId === overId) return;
 
-    const activeItem = orders.find((o) => o.id === activeId);
-    if (!activeItem) return;
+    if (
+      !shouldDragOverCrossColumnMove({
+        items: orders,
+        activeId,
+        overId,
+        columns: kanbanStageList,
+        getColumn: (o) => o.stage,
+      })
+    ) {
+      return;
+    }
 
     const target = resolveKanbanTarget(orders, (o) => o.stage, kanbanStageList, overId);
-    if (!target || activeItem.stage === target.column) return;
+    if (!target) return;
 
     const moveKey = `${activeId}:${overId}:${target.column}`;
     if (lastCrossMoveRef.current === moveKey) return;
@@ -204,6 +219,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     const startStage = dragStartStageRef.current;
 
     setActiveOrderId(null);
+    setDragStartStage(null);
     dragStartOrdersRef.current = null;
     dragStartStageRef.current = null;
     lastCrossMoveRef.current = null;
@@ -240,6 +256,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
       onUpdateOrders(dragStartOrdersRef.current);
     }
     setActiveOrderId(null);
+    setDragStartStage(null);
     dragStartOrdersRef.current = null;
     dragStartStageRef.current = null;
     lastCrossMoveRef.current = null;
@@ -424,6 +441,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
           sensors={sensors}
           collisionDetection={kanbanCollisionDetection}
           autoScroll={KANBAN_AUTO_SCROLL_CONFIG}
+          measuring={KANBAN_MEASURING_CONFIG}
           accessibility={{
             announcements: orderAnnouncements,
             screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
@@ -442,56 +460,22 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
               const colOrders = filteredOrders.filter((o) => o.stage === col.stage);
               const colTotal = colOrders.reduce((sum, o) => sum + o.amount, 0);
               const colItemIds = colOrders.map((o) => o.id);
-
-              // Collapsed slim vertical column when count === 0 (expands cleanly during active drag)
-              if (colOrders.length === 0) {
-                return (
-                  <DroppableKanbanColumn
-                    key={col.stage}
-                    columnId={col.stage}
-                    itemIds={colItemIds}
-                    data-testid={`orders-col-${col.stage}`}
-                    overClassName="ring-2 ring-[#1FA4DC] bg-[#DFF2FC]/65 dark:bg-[#1FA4DC]/25 !w-[200px]"
-                    className={`glass-card rounded-[24px] shrink-0 py-4 flex flex-col items-center justify-start gap-4 ${
-                      activeOrderId ? 'w-[140px]' : 'w-[54px]'
-                    }`}
-                  >
-                    <SortableContext items={colItemIds} strategy={verticalListSortingStrategy}>
-                      <span className="w-6 h-6 rounded-full bg-white/80 dark:bg-white/15 border border-black/10 dark:border-white/15 text-[11px] font-semibold leading-none text-[#8A91A3] dark:text-[#C8D4E6] inline-flex items-center justify-center shrink-0 tabular-nums">
-                        0
-                      </span>
-                      {activeOrderId ? (
-                        <div className="px-3 text-center space-y-2">
-                          <div className="flex items-center justify-center gap-1.5 text-[12px] font-semibold text-[#12141A] dark:text-white">
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: col.dotColor }}
-                            />
-                            <span>{col.title}</span>
-                          </div>
-                          <div className="rounded-[14px] border border-dashed border-[#1FA4DC]/55 py-6 px-2 text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
-                            Перетягніть сюди
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 [writing-mode:vertical-rl] rotate-180 text-[12.5px] font-medium text-[#5D6475] dark:text-[#C8D4E6] whitespace-nowrap py-2">
-                          <span>{col.title}</span>
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: col.dotColor }}
-                          />
-                        </div>
-                      )}
-                    </SortableContext>
-                  </DroppableKanbanColumn>
-                );
-              }
+              const isCollapsedEmpty = isKanbanColumnCollapsedEmpty({
+                columnId: col.stage,
+                visibleCount: colOrders.length,
+                activeDragStartColumn: dragStartStage,
+              });
 
               return (
                 <DroppableKanbanColumn
                   key={col.stage}
                   columnId={col.stage}
                   itemIds={colItemIds}
+                  title={col.title}
+                  dotColor={col.dotColor}
+                  subHeaderText={formatCurrencyUk(colTotal, 2)}
+                  isEmptyCollapsed={isCollapsedEmpty}
+                  expandedWidthClass="w-[285px]"
                   data-testid={`orders-col-${col.stage}`}
                   className="glass-card rounded-[24px] w-[285px] shrink-0 p-3 flex flex-col gap-2.5 overflow-hidden"
                 >

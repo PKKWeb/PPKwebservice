@@ -4,9 +4,11 @@ import {
   applyTaskKanbanColumn,
   createKanbanAnnouncements,
   getTaskKanbanColumn,
+  isKanbanColumnCollapsedEmpty,
   moveKanbanItem,
   parseColumnDroppableId,
   resolveKanbanTarget,
+  shouldDragOverCrossColumnMove,
   toColumnDroppableId,
 } from './kanbanDnd';
 import type { CrmTask } from '../types/crm';
@@ -105,6 +107,71 @@ test('moveKanbanItem moves item across columns into empty or populated column', 
   assert.equal(overSpecificCard.moved, true);
   assert.equal(overSpecificCard.toCol, 'working');
   assert.equal(overSpecificCard.nextItems.find((c) => c.id === 'a')?.stage, 'working');
+});
+
+test('empty Kanban columns collapse only when empty and not the active drag origin', () => {
+  assert.equal(
+    isKanbanColumnCollapsedEmpty({
+      columnId: 'done',
+      visibleCount: 0,
+      activeDragStartColumn: null,
+    }),
+    true
+  );
+  assert.equal(
+    isKanbanColumnCollapsedEmpty({
+      columnId: 'new',
+      visibleCount: 0,
+      activeDragStartColumn: 'new',
+    }),
+    false
+  );
+  assert.equal(
+    isKanbanColumnCollapsedEmpty({
+      columnId: 'working',
+      visibleCount: 2,
+      activeDragStartColumn: 'new',
+    }),
+    false
+  );
+});
+
+test('shouldDragOverCrossColumnMove defers empty-column commits until drop', () => {
+  const cards: DemoCard[] = [
+    { id: 'a', stage: 'new', title: 'A' },
+    { id: 'b', stage: 'working', title: 'B' },
+  ];
+
+  assert.equal(
+    shouldDragOverCrossColumnMove({
+      items: cards,
+      activeId: 'a',
+      overId: 'col:done',
+      columns: COLUMNS,
+      getColumn: (c) => c.stage,
+    }),
+    false
+  );
+  assert.equal(
+    shouldDragOverCrossColumnMove({
+      items: cards,
+      activeId: 'a',
+      overId: 'b',
+      columns: COLUMNS,
+      getColumn: (c) => c.stage,
+    }),
+    true
+  );
+  assert.equal(
+    shouldDragOverCrossColumnMove({
+      items: cards,
+      activeId: 'a',
+      overId: 'col:new',
+      columns: COLUMNS,
+      getColumn: (c) => c.stage,
+    }),
+    false
+  );
 });
 
 test('task Kanban column mapping preserves priority and updates due bucket flags', () => {

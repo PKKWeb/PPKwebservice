@@ -117,6 +117,42 @@ export function moveKanbanItem<Item extends { id: string }, Col extends string>(
   return { nextItems, moved: true, fromCol, toCol };
 }
 
+/**
+ * Empty columns collapse into a slim vertical tube unless the column is the active
+ * drag's origin (keeping the board layout stable under the pointer until drop).
+ */
+export function isKanbanColumnCollapsedEmpty<Col extends string>(params: {
+  columnId: Col;
+  visibleCount: number;
+  activeDragStartColumn: Col | null;
+}): boolean {
+  const { columnId, visibleCount, activeDragStartColumn } = params;
+  return visibleCount === 0 && columnId !== activeDragStartColumn;
+}
+
+/**
+ * During drag-over, immediately reorder/move into populated columns so sortable cards
+ * make room, while deferring drops into empty columns until drag-end so the empty tube
+ * can smoothly expand on hover/keyboard focus without collapsing or shifting neighbors.
+ */
+export function shouldDragOverCrossColumnMove<Item extends { id: string }, Col extends string>(params: {
+  items: readonly Item[];
+  activeId: string;
+  overId: string;
+  columns: readonly Col[];
+  getColumn: (item: Item) => Col;
+}): boolean {
+  const { items, activeId, overId, columns, getColumn } = params;
+  const activeItem = items.find((item) => item.id === activeId);
+  if (!activeItem) return false;
+
+  const target = resolveKanbanTarget(items, getColumn, columns, overId);
+  if (!target || getColumn(activeItem) === target.column) return false;
+
+  return items.some((item) => getColumn(item) === target.column);
+}
+
+
 export function getTaskKanbanColumn(
   task: Pick<CrmTask, 'isOverdue' | 'isToday'>
 ): TaskKanbanColumn {

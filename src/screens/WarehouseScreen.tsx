@@ -35,6 +35,7 @@ import {
   DroppableKanbanColumn,
   KANBAN_AUTO_SCROLL_CONFIG,
   KANBAN_DROP_ANIMATION,
+  KANBAN_MEASURING_CONFIG,
   kanbanCollisionDetection,
   KanbanGripBadge,
   SortableKanbanCard,
@@ -42,9 +43,11 @@ import {
 } from '../components/KanbanDndPrimitives';
 import {
   createKanbanAnnouncements,
+  isKanbanColumnCollapsedEmpty,
   KANBAN_SCREEN_READER_INSTRUCTIONS,
   moveKanbanItem,
   resolveKanbanTarget,
+  shouldDragOverCrossColumnMove,
 } from '../utils/kanbanDnd';
 
 interface WarehouseScreenProps {
@@ -104,6 +107,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
 
   const sensors = useKanbanSensors();
   const [activeShipmentId, setActiveShipmentId] = useState<string | null>(null);
+  const [dragStartStage, setDragStartStage] = useState<ShipmentStage | null>(null);
   const dragStartShipmentsRef = useRef<WarehouseShipment[] | null>(null);
   const dragStartStageRef = useRef<ShipmentStage | null>(null);
   const lastCrossMoveRef = useRef<string | null>(null);
@@ -181,9 +185,11 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
   const handleDragStart = (event: DragStartEvent) => {
     const id = String(event.active.id);
     const current = shipments.find((s) => s.id === id);
+    const startStage = current?.stage ?? null;
     setActiveShipmentId(id);
+    setDragStartStage(startStage);
     dragStartShipmentsRef.current = shipments;
-    dragStartStageRef.current = current?.stage ?? null;
+    dragStartStageRef.current = startStage;
     lastCrossMoveRef.current = null;
   };
 
@@ -194,8 +200,17 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
     const overId = String(over.id);
     if (activeId === overId) return;
 
-    const activeItem = shipments.find((s) => s.id === activeId);
-    if (!activeItem) return;
+    if (
+      !shouldDragOverCrossColumnMove({
+        items: shipments,
+        activeId,
+        overId,
+        columns: shipmentStageList,
+        getColumn: (s) => s.stage,
+      })
+    ) {
+      return;
+    }
 
     const target = resolveKanbanTarget(
       shipments,
@@ -203,7 +218,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
       shipmentStageList,
       overId
     );
-    if (!target || activeItem.stage === target.column) return;
+    if (!target) return;
 
     const moveKey = `${activeId}:${overId}:${target.column}`;
     if (lastCrossMoveRef.current === moveKey) return;
@@ -228,6 +243,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
     const startStage = dragStartStageRef.current;
 
     setActiveShipmentId(null);
+    setDragStartStage(null);
     dragStartShipmentsRef.current = null;
     dragStartStageRef.current = null;
     lastCrossMoveRef.current = null;
@@ -260,6 +276,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
       onUpdateShipments(dragStartShipmentsRef.current);
     }
     setActiveShipmentId(null);
+    setDragStartStage(null);
     dragStartShipmentsRef.current = null;
     dragStartStageRef.current = null;
     lastCrossMoveRef.current = null;
@@ -529,6 +546,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
           sensors={sensors}
           collisionDetection={kanbanCollisionDetection}
           autoScroll={KANBAN_AUTO_SCROLL_CONFIG}
+          measuring={KANBAN_MEASURING_CONFIG}
           accessibility={{
             announcements: shipmentAnnouncements,
             screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
@@ -548,12 +566,22 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
             {SHIPMENT_COLUMNS.map((col) => {
               const colItems = shipments.filter((s) => s.stage === col.stage);
               const colItemIds = colItems.map((s) => s.id);
+              const isCollapsedEmpty = isKanbanColumnCollapsedEmpty({
+                columnId: col.stage,
+                visibleCount: colItems.length,
+                activeDragStartColumn: dragStartStage,
+              });
 
               return (
                 <DroppableKanbanColumn
                   key={col.stage}
                   columnId={col.stage}
                   itemIds={colItemIds}
+                  title={col.title}
+                  dotColor={col.dotColor}
+                  isEmptyCollapsed={isCollapsedEmpty}
+                  expandedWidthClass="w-[275px]"
+                  collapsedClassName="glass-card min-h-[540px]"
                   data-testid={`warehouse-col-${col.stage}`}
                   className="flex-1 min-w-[275px] shrink-0 glass-card rounded-[24px] p-3.5 min-h-[540px] flex flex-col gap-3 overflow-hidden"
                 >

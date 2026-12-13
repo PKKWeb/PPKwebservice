@@ -19,6 +19,8 @@ import {
   X,
   Check,
   Lock,
+  ArrowLeft,
+  ChevronRight,
 } from 'lucide-react';
 import type {
   AutomationRule,
@@ -105,11 +107,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onOpenEmployeeChat,
 }) => {
   const [activeSection, setActiveSection] = useState('classes');
+  const [mobilePanel, setMobilePanel] = useState<'list' | 'detail'>('list');
   const [activeAutoCat, setActiveAutoCat] = useState('Повідомлення клієнтам');
   const [showAddRuleModal, setShowAddRuleModal] = useState(false);
 
   const [newRuleTitle, setNewRuleTitle] = useState('');
   const [newRuleWhen, setNewRuleWhen] = useState('Замовлення перейшло на етап «Доставлено»');
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+
+  const activeMenuItem = SETTINGS_MENU.find((m) => m.id === activeSection) ?? SETTINGS_MENU[0];
+  const ActiveSectionIcon = activeMenuItem?.icon;
+
+  const scrollContainerToTop = () => {
+    const scrollParent = rootRef.current?.closest('[data-testid="main-scroll-body"]');
+    if (scrollParent) {
+      scrollParent.scrollTop = 0;
+    }
+  };
 
   const handleCreateRule = (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,8 +143,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-16">
-      <div className="flex items-center gap-3">
+    <div ref={rootRef} className="space-y-4 pb-16">
+      <div
+        className={`${
+          mobilePanel === 'detail' ? 'hidden lg:flex' : 'flex'
+        } items-center gap-3`}
+      >
         <MobileHeaderButton onOpen={onOpenMobileMenu} />
         <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none text-[#12141A] dark:text-white">
           Налаштування
@@ -138,8 +156,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       </div>
 
       <div className="flex flex-col lg:flex-row gap-4 items-start">
-        {/* Second Glass Menu Card (240px) */}
-        <div className="w-full lg:w-[240px] shrink-0 glass-card rounded-[24px] p-2.5 space-y-0.5 min-w-0 overflow-hidden">
+        {/* Second Glass Menu Card (240px desktop, Step 1 list on mobile) */}
+        <div
+          data-testid="settings-list-panel"
+          className={`${
+            mobilePanel === 'list' ? 'block' : 'hidden lg:block'
+          } w-full lg:w-[240px] shrink-0 glass-card rounded-[24px] p-2.5 space-y-0.5 min-w-0 overflow-hidden`}
+        >
           {SETTINGS_MENU.map((item) => {
             const Icon = item.icon;
             const active = activeSection === item.id;
@@ -147,22 +170,67 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveSection(item.id)}
-                className={`w-full h-10 px-3 rounded-[12px] flex items-center gap-2.5 text-[13px] font-medium cursor-pointer transition-colors ${
+                data-testid={`settings-menu-${item.id}`}
+                onClick={() => {
+                  setActiveSection(item.id);
+                  setMobilePanel('detail');
+                  scrollContainerToTop();
+                }}
+                className={`w-full min-h-[44px] lg:min-h-0 lg:h-10 px-3 rounded-[14px] lg:rounded-[12px] flex items-center justify-between gap-2.5 text-[13.5px] lg:text-[13px] font-medium cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                    ? 'bg-white/90 dark:bg-white/15 text-[#12141A] dark:text-white lg:bg-[#12141A] lg:dark:bg-white lg:text-white lg:dark:text-[#12141A]'
                     : 'text-[#4B5263] dark:text-[#C5D2E6] hover:bg-white/60 dark:hover:bg-white/10'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-                <span className="truncate">{item.label}</span>
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                <ChevronRight
+                  className="w-4 h-4 shrink-0 lg:hidden opacity-55"
+                  strokeWidth={1.75}
+                />
               </button>
             );
           })}
         </div>
 
-        {/* Right Content */}
-        <div className="flex-1 min-w-0 space-y-4 w-full">
+        {/* Right Content (Step 2 detail on mobile with Back Arrow) */}
+        <div
+          data-testid="settings-detail-panel"
+          className={`${
+            mobilePanel === 'detail' ? 'block' : 'hidden lg:block'
+          } flex-1 min-w-0 space-y-4 w-full`}
+        >
+          <div className="lg:hidden flex items-center gap-2.5 pb-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMobilePanel('list');
+                scrollContainerToTop();
+              }}
+              aria-label="Назад до розділів налаштувань"
+              data-testid="settings-mobile-back"
+              className="w-9 h-9 rounded-full bg-white/85 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-2.5 min-w-0">
+              {ActiveSectionIcon && (
+                <span className="w-8 h-8 rounded-[10px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0">
+                  <ActiveSectionIcon className="w-4 h-4" strokeWidth={1.75} />
+                </span>
+              )}
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium text-[#8A91A3] dark:text-[#A8B7CE] leading-none">
+                  Налаштування
+                </div>
+                <div className="text-[16px] font-bold text-[#12141A] dark:text-white truncate mt-0.5">
+                  {activeMenuItem?.label}
+                </div>
+              </div>
+            </div>
+          </div>
           {activeSection === 'classes' ? (
             <>
               <div className="flex flex-wrap items-start justify-between gap-3">

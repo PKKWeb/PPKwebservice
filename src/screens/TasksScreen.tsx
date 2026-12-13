@@ -35,6 +35,7 @@ import {
   DroppableKanbanColumn,
   KANBAN_AUTO_SCROLL_CONFIG,
   KANBAN_DROP_ANIMATION,
+  KANBAN_MEASURING_CONFIG,
   kanbanCollisionDetection,
   KanbanGripBadge,
   SortableKanbanCard,
@@ -44,9 +45,11 @@ import {
   applyTaskKanbanColumn,
   createKanbanAnnouncements,
   getTaskKanbanColumn,
+  isKanbanColumnCollapsedEmpty,
   KANBAN_SCREEN_READER_INSTRUCTIONS,
   moveKanbanItem,
   resolveKanbanTarget,
+  shouldDragOverCrossColumnMove,
   type TaskKanbanColumn,
 } from '../utils/kanbanDnd';
 
@@ -60,10 +63,10 @@ interface TasksScreenProps {
   onOpenMobileMenu: () => void;
 }
 
-const TASK_KANBAN_COLUMNS: { id: TaskKanbanColumn; label: string }[] = [
-  { id: 'overdue', label: 'Прострочені' },
-  { id: 'today', label: 'Сьогодні' },
-  { id: 'upcoming', label: 'Наступні' },
+const TASK_KANBAN_COLUMNS: { id: TaskKanbanColumn; label: string; dotColor: string }[] = [
+  { id: 'overdue', label: 'Прострочені', dotColor: '#D93829' },
+  { id: 'today', label: 'Сьогодні', dotColor: '#1FA4DC' },
+  { id: 'upcoming', label: 'Наступні', dotColor: '#3F9B5B' },
 ];
 
 type TaskTab = 'all' | 'manual' | 'critical' | 'overdue' | 'today' | 'done';
@@ -103,6 +106,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
 
   const sensors = useKanbanSensors();
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [dragStartCol, setDragStartCol] = useState<TaskKanbanColumn | null>(null);
   const dragStartTasksRef = useRef<CrmTask[] | null>(null);
   const dragStartColRef = useRef<TaskKanbanColumn | null>(null);
   const lastCrossMoveRef = useRef<string | null>(null);
@@ -305,9 +309,11 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   const handleDragStart = (event: DragStartEvent) => {
     const id = String(event.active.id);
     const current = tasks.find((t) => t.id === id);
+    const startCol = current ? getTaskKanbanColumn(current) : null;
     setActiveTaskId(id);
+    setDragStartCol(startCol);
     dragStartTasksRef.current = tasks;
-    dragStartColRef.current = current ? getTaskKanbanColumn(current) : null;
+    dragStartColRef.current = startCol;
     lastCrossMoveRef.current = null;
   };
 
@@ -318,8 +324,17 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
     const overId = String(over.id);
     if (activeId === overId) return;
 
-    const activeItem = tasks.find((t) => t.id === activeId);
-    if (!activeItem) return;
+    if (
+      !shouldDragOverCrossColumnMove({
+        items: tasks,
+        activeId,
+        overId,
+        columns: taskColList,
+        getColumn: (t) => getTaskKanbanColumn(t),
+      })
+    ) {
+      return;
+    }
 
     const target = resolveKanbanTarget(
       tasks,
@@ -327,7 +342,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
       taskColList,
       overId
     );
-    if (!target || getTaskKanbanColumn(activeItem) === target.column) return;
+    if (!target) return;
 
     const moveKey = `${activeId}:${overId}:${target.column}`;
     if (lastCrossMoveRef.current === moveKey) return;
@@ -352,6 +367,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
     const startCol = dragStartColRef.current;
 
     setActiveTaskId(null);
+    setDragStartCol(null);
     dragStartTasksRef.current = null;
     dragStartColRef.current = null;
     lastCrossMoveRef.current = null;
@@ -384,6 +400,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
       onUpdateTasks(dragStartTasksRef.current);
     }
     setActiveTaskId(null);
+    setDragStartCol(null);
     dragStartTasksRef.current = null;
     dragStartColRef.current = null;
     lastCrossMoveRef.current = null;
@@ -621,6 +638,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               sensors={sensors}
               collisionDetection={kanbanCollisionDetection}
               autoScroll={KANBAN_AUTO_SCROLL_CONFIG}
+              measuring={KANBAN_MEASURING_CONFIG}
               accessibility={{
                 announcements: taskAnnouncements,
                 screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
@@ -640,12 +658,22 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                     (t) => getTaskKanbanColumn(t) === col.id
                   );
                   const colItemIds = colItems.map((t) => t.id);
+                  const isCollapsedEmpty = isKanbanColumnCollapsedEmpty({
+                    columnId: col.id,
+                    visibleCount: colItems.length,
+                    activeDragStartColumn: dragStartCol,
+                  });
 
                   return (
                     <DroppableKanbanColumn
                       key={col.id}
                       columnId={col.id}
                       itemIds={colItemIds}
+                      title={col.label}
+                      dotColor={col.dotColor}
+                      isEmptyCollapsed={isCollapsedEmpty}
+                      expandedWidthClass="w-[270px]"
+                      collapsedClassName="bg-white/75 dark:bg-white/8 border border-black/8 dark:border-white/10"
                       data-testid={`tasks-col-${col.id}`}
                       className="flex-1 min-w-[270px] shrink-0 rounded-[18px] bg-white/60 dark:bg-white/5 p-3 space-y-2 overflow-hidden"
                     >

@@ -30,6 +30,7 @@ import {
   DroppableKanbanColumn,
   KANBAN_AUTO_SCROLL_CONFIG,
   KANBAN_DROP_ANIMATION,
+  KANBAN_MEASURING_CONFIG,
   kanbanCollisionDetection,
   KanbanGripBadge,
   SortableKanbanCard,
@@ -37,9 +38,11 @@ import {
 } from '../components/KanbanDndPrimitives';
 import {
   createKanbanAnnouncements,
+  isKanbanColumnCollapsedEmpty,
   KANBAN_SCREEN_READER_INSTRUCTIONS,
   moveKanbanItem,
   resolveKanbanTarget,
+  shouldDragOverCrossColumnMove,
 } from '../utils/kanbanDnd';
 
 interface LeadsScreenProps {
@@ -90,6 +93,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
 
   const sensors = useKanbanSensors();
   const [activeLeadId, setActiveLeadId] = useState<string | null>(null);
+  const [dragStartStage, setDragStartStage] = useState<LeadStage | null>(null);
   const dragStartLeadsRef = useRef<Lead[] | null>(null);
   const dragStartStageRef = useRef<LeadStage | null>(null);
   const lastCrossMoveRef = useRef<string | null>(null);
@@ -149,9 +153,11 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
   const handleDragStart = (event: DragStartEvent) => {
     const id = String(event.active.id);
     const current = leads.find((l) => l.id === id);
+    const startStage = current?.stage ?? null;
     setActiveLeadId(id);
+    setDragStartStage(startStage);
     dragStartLeadsRef.current = leads;
-    dragStartStageRef.current = current?.stage ?? null;
+    dragStartStageRef.current = startStage;
     lastCrossMoveRef.current = null;
   };
 
@@ -162,11 +168,20 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
     const overId = String(over.id);
     if (activeId === overId) return;
 
-    const activeItem = leads.find((l) => l.id === activeId);
-    if (!activeItem) return;
+    if (
+      !shouldDragOverCrossColumnMove({
+        items: leads,
+        activeId,
+        overId,
+        columns: leadStageList,
+        getColumn: (l) => l.stage,
+      })
+    ) {
+      return;
+    }
 
     const target = resolveKanbanTarget(leads, (l) => l.stage, leadStageList, overId);
-    if (!target || activeItem.stage === target.column) return;
+    if (!target) return;
 
     const moveKey = `${activeId}:${overId}:${target.column}`;
     if (lastCrossMoveRef.current === moveKey) return;
@@ -191,6 +206,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
     const startStage = dragStartStageRef.current;
 
     setActiveLeadId(null);
+    setDragStartStage(null);
     dragStartLeadsRef.current = null;
     dragStartStageRef.current = null;
     lastCrossMoveRef.current = null;
@@ -223,6 +239,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
       onUpdateLeads(dragStartLeadsRef.current);
     }
     setActiveLeadId(null);
+    setDragStartStage(null);
     dragStartLeadsRef.current = null;
     dragStartStageRef.current = null;
     lastCrossMoveRef.current = null;
@@ -365,6 +382,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
           sensors={sensors}
           collisionDetection={kanbanCollisionDetection}
           autoScroll={KANBAN_AUTO_SCROLL_CONFIG}
+          measuring={KANBAN_MEASURING_CONFIG}
           accessibility={{
             announcements: leadAnnouncements,
             screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
@@ -382,12 +400,21 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
             {LEAD_COLUMNS.map((col) => {
               const colLeads = filteredLeads.filter((l) => l.stage === col.stage);
               const colItemIds = colLeads.map((l) => l.id);
+              const isCollapsedEmpty = isKanbanColumnCollapsedEmpty({
+                columnId: col.stage,
+                visibleCount: colLeads.length,
+                activeDragStartColumn: dragStartStage,
+              });
 
               return (
                 <DroppableKanbanColumn
                   key={col.stage}
                   columnId={col.stage}
                   itemIds={colItemIds}
+                  title={col.title}
+                  dotColor={col.dotColor}
+                  isEmptyCollapsed={isCollapsedEmpty}
+                  expandedWidthClass="w-[275px]"
                   data-testid={`leads-col-${col.stage}`}
                   className="glass-card rounded-[24px] w-[275px] shrink-0 p-3 flex flex-col gap-2.5 overflow-hidden"
                 >
