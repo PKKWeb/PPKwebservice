@@ -529,28 +529,377 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </div>
               </div>
             </>
+          ) : activeSection === 'general' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Загальні налаштування системи
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Основні параметри роботи CRM, робочі години роздрібних точок, валюта та часовий пояс.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[13.5px]">
+                <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-1.5 border border-white dark:border-white/15 min-w-0">
+                  <label className="block text-[12px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Назва організації / бізнесу
+                  </label>
+                  <input
+                    type="text"
+                    defaultValue="ТОВ «Пивна Кают Компанія»"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-medium text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+
+                <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-1.5 border border-white dark:border-white/15 min-w-0">
+                  <label className="block text-[12px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Основна валюта
+                  </label>
+                  <select
+                    defaultValue="UAH"
+                    className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-medium text-[#12141A] dark:text-white focus:outline-none cursor-pointer"
+                  >
+                    <option value="UAH">Гривня (₴ / UAH)</option>
+                    <option value="USD">Долар США ($ / USD)</option>
+                    <option value="EUR">Євро (€ / EUR)</option>
+                  </select>
+                </div>
+
+                <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-1.5 border border-white dark:border-white/15 min-w-0">
+                  <label className="block text-[12px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Часовий пояс системи
+                  </label>
+                  <select
+                    defaultValue="Europe/Kyiv"
+                    className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-medium text-[#12141A] dark:text-white focus:outline-none cursor-pointer"
+                  >
+                    <option value="Europe/Kyiv">Східноєвропейський час (Київ, EET/EEST)</option>
+                  </select>
+                </div>
+
+                <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-1.5 border border-white dark:border-white/15 min-w-0">
+                  <label className="block text-[12px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Робочі години автовідправки сповіщень
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      defaultValue="08:00"
+                      className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-medium text-[#12141A] dark:text-white text-center focus:outline-none"
+                    />
+                    <span className="text-[#8A91A3]">—</span>
+                    <input
+                      type="text"
+                      defaultValue="20:00"
+                      className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-medium text-[#12141A] dark:text-white text-center focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-3 border border-white dark:border-white/15">
+                <div className="text-[14px] font-bold text-[#12141A] dark:text-white">
+                  Додаткові параметри роздрібної мережі
+                </div>
+                <div className="space-y-2.5 text-[13px]">
+                  <label className="flex items-center gap-2.5 cursor-pointer text-[#12141A] dark:text-white">
+                    <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
+                    <span>Зберігати офлайн-чеки в локальному сховищі браузера (IndexedDB / LocalStorage)</span>
+                  </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer text-[#12141A] dark:text-white">
+                    <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
+                    <span>Автоматично синхронізувати залишки в літрах та кегах із Telegram-ботом</span>
+                  </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer text-[#12141A] dark:text-white">
+                    <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
+                    <span>Надсилати власнику щоденний звіт о 21:00 у Telegram</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+           ) : activeSection === 'stages' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Етапи замовлень (Kanban)
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Налаштування колонок та послідовності статусів для обробки роздрібних та гуртових замовлень.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {[
+                  { title: 'Нове замовлення', desc: 'Щойно створене замовлення із сайту або POS-каси', color: '#1FA4DC' },
+                  { title: 'Збирається на складі', desc: 'Комплектація літрів, ПЕТ, кег та снеків', color: '#E5A924' },
+                  { title: 'Готово до видачі', desc: 'Очікує клієнта на точці або кур’єра', color: '#3F9B5B' },
+                  { title: 'Доставляється', desc: 'Маршрут по роздрібних точках / адресах', color: '#004B9B' },
+                  { title: 'Виконано / Архів', desc: 'Успішно видано та передано в 1С', color: '#6C788C' },
+                ].map((st, idx) => (
+                  <div
+                    key={st.title}
+                    className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 border border-white dark:border-white/15 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-6 h-6 rounded-full bg-black/5 dark:bg-white/10 font-bold text-[12px] inline-flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span
+                        style={{ backgroundColor: st.color }}
+                        className="w-3 h-3 rounded-full shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-bold text-[#12141A] dark:text-white truncate">
+                          {st.title}
+                        </div>
+                        <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
+                          {st.desc}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[12px] font-medium px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10 text-[#5D6475] dark:text-[#C5D2E6] shrink-0">
+                      Активний етап
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : activeSection === 'directories' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Довідники (Номенклатура та довідники)
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Керування видами розливного пива, снеків, тари (кеги, ПЕТ 1л/2л) та роздрібними точками.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {[
+                  { title: 'Пиво та напої', count: '14 позицій', desc: 'Світле, темне, сидр, квас' },
+                  { title: 'Тара та об’єми', count: '6 видів', desc: 'Кеги 30л/50л, ПЕТ 1л/2л' },
+                  { title: 'Роздрібні точки', count: '3 магазини', desc: 'Центр, Привоз, Таїрова' },
+                ].map((dir) => (
+                  <div
+                    key={dir.title}
+                    className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 border border-white dark:border-white/15 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[14px] font-bold text-[#12141A] dark:text-white truncate">
+                        {dir.title}
+                      </div>
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA]">
+                        {dir.count}
+                      </span>
+                    </div>
+                    <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                      {dir.desc}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : activeSection === 'fields' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Додаткові поля (Кастомні поля)
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Налаштування додаткових параметрів для клієнтів, лідів та замовлень (наприклад, номер дисконтної картки, улюблений сорт пива).
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {[
+                  { name: 'Номер дисконтної карти', entity: 'Клієнти', type: 'Текст', required: 'Ні' },
+                  { name: 'Улюблений сорт пива', entity: 'Клієнти', type: 'Випадаючий список', required: 'Ні' },
+                  { name: 'Побажання по охолодженню', entity: 'Замовлення', type: 'Текст', required: 'Ні' },
+                ].map((f) => (
+                  <div key={f.name} className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 border border-white dark:border-white/15 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-bold text-[#12141A] dark:text-white truncate">{f.name}</div>
+                      <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Сутність: {f.entity} · Тип: {f.type}</div>
+                    </div>
+                    <span className="text-[11.5px] font-medium px-2.5 py-1 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] shrink-0">
+                      Активне поле
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : activeSection === 'tags' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Теги (Мітки та категорії)
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Система міток для швидкої фільтрації клієнтів, лідів і замовлень за інтересами або статусом.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { label: 'VIP клієнт', color: 'bg-[#E5A924]/20 text-[#B87C0C]' },
+                  { label: 'Опт / Ресторан', color: 'bg-[#004B9B]/15 text-[#004B9B] dark:text-[#7CD4F8]' },
+                  { label: 'Самовивіз', color: 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091]' },
+                  { label: 'Кеги 50л', color: 'bg-[#1FA4DC]/20 text-[#0077B6] dark:text-[#7CD4F8]' },
+                  { label: 'Проблемний лід', color: 'bg-[#D93829]/15 text-[#D93829] dark:text-[#FF8C82]' },
+                  { label: 'Знижка 10%', color: 'bg-black/5 dark:bg-white/10 text-[#5D6475] dark:text-[#C5D2E6]' },
+                ].map((tg) => (
+                  <span key={tg.label} className={`px-3.5 py-1.5 rounded-full text-[13px] font-semibold ${tg.color}`}>
+                    {tg.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : activeSection === 'templates' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Шаблони повідомлень
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Готові тексти для автоматичних та ручних розсилак у Telegram, Instagram, Viber та WhatsApp.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {[
+                  { title: 'Подяка за замовлення', text: 'Дякуємо за замовлення в Пивній Кают Компанії! Ваше замовлення №{id} передано в роботу.' },
+                  { title: 'Готово до видачі', text: 'Ваше замовлення №{id} готове до видачі на точці «{outlet}». Чекаємо на вас!' },
+                  { title: 'Нагадування про самовивіз', text: 'Добрий день! Нагадуємо про ваше замовлення на точці «{outlet}». Звертайтесь!' },
+                ].map((tpl) => (
+                  <div key={tpl.title} className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 border border-white dark:border-white/15 space-y-1.5">
+                    <div className="text-[14px] font-bold text-[#12141A] dark:text-white">{tpl.title}</div>
+                    <div className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9] bg-black/4 dark:bg-white/5 p-3 rounded-[12px] font-mono">
+                      {tpl.text}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : activeSection === 'company' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Наша компанія
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Реквізити організації, адреси складів та контактна інформація мережі в Одесі.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[13.5px]">
+                <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-1 border border-white dark:border-white/15">
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Юридична назва</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white">ТОВ «Пивна Кают Компанія»</div>
+                </div>
+                <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-1 border border-white dark:border-white/15">
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Місто бази</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white">Одеса, Україна</div>
+                </div>
+                <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-1 border border-white dark:border-white/15">
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Складський комплекс</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white">Центральний склад (Холодна зона А)</div>
+                </div>
+                <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-1 border border-white dark:border-white/15">
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Роздрібні точки</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white">Центр, Привоз, Таїрова</div>
+                </div>
+              </div>
+            </div>
+          ) : activeSection === 'widget' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Віджет для сайту та замовлень
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Інтерактивна кнопка зв'язку та каталог розливного пива для вбудовування на ваш веб-сайт.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-3 border border-white dark:border-white/15">
+                <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white">HTML-код віджета для сайту</div>
+                <div className="p-3 rounded-[12px] bg-black/5 dark:bg-white/5 font-mono text-[12px] text-[#5D6475] dark:text-[#B8C5D9] select-all">
+                  &lt;script src="https://pinta.ua/widget.js" data-company="pinta-odessa" async&gt;&lt;/script&gt;
+                </div>
+              </div>
+            </div>
+          ) : activeSection === 'social' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Instagram / Facebook інтеграція
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Підключення Direct та Messenger для автоматичного прийому лідів і повідомлень у загальний список чатів.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-3 border border-white dark:border-white/15 flex items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="text-[14px] font-bold text-[#12141A] dark:text-white">@pinta.beer.odessa</div>
+                  <div className="text-[12px] text-[#3F9B5B] font-semibold">Підключено та синхронізовано (Webhook активний)</div>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] text-[12px] font-semibold shrink-0">
+                  Працює
+                </span>
+              </div>
+            </div>
+          ) : activeSection === 'security' ? (
+            <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
+                    Безпека входу та сесії
+                  </h2>
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                    Захист акаунтів співробітників, вимоги до паролів та керування активними сесіями.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-3 border border-white dark:border-white/15">
+                <label className="flex items-center gap-2.5 cursor-pointer text-[13.5px] font-medium text-[#12141A] dark:text-white">
+                  <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
+                  <span>Вимагати повторний вхід при зміні посади або виході з облікового запису</span>
+                </label>
+                <label className="flex items-center gap-2.5 cursor-pointer text-[13.5px] font-medium text-[#12141A] dark:text-white">
+                  <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
+                  <span>Зберігати активні сесії співробітників у захищеному сховищі sessionStorage</span>
+                </label>
+              </div>
+            </div>
           ) : (
             <div className="glass-card rounded-[24px] p-6 space-y-4 min-w-0 overflow-hidden">
               <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
                 {SETTINGS_MENU.find((m) => m.id === activeSection)?.label}
               </h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[13.5px]">
-                <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
-                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Назва компанії</div>
-                  <div className="font-semibold text-[#12141A] dark:text-white">ТОВ «Пивна Кают Компанія» (Одеса)</div>
-                </div>
-                <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
-                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Роль поточного користувача</div>
-                  <div className="font-semibold text-[#12141A] dark:text-white">{userRoleSummary}</div>
-                </div>
-                <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
-                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Роздрібні точки (Каса POS)</div>
-                  <div className="font-semibold text-[#12141A] dark:text-white">Точка «Центр», Точка «Привоз», Точка «Таїрова»</div>
-                </div>
-                <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
-                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Інтеграція 1С</div>
-                  <div className="font-semibold text-[#12141A] dark:text-white">CSV (UTF-8) · Автовивантаження чеків</div>
-                </div>
+              <div className="text-[13.5px] text-[#5D6475] dark:text-[#B8C5D9]">
+                Цей розділ налаштувань налаштовується відповідно до ваших інструкцій.
               </div>
             </div>
           )}
