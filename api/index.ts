@@ -1,4 +1,5 @@
 import express from 'express';
+import { installSecurity } from '../security/index.ts';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -11,6 +12,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+installSecurity(app);
 app.use(express.json({ limit: '10mb' }));
 
 // Helper to resolve a valid Gemini API key from environment or local env files
@@ -79,7 +81,8 @@ export const statusHandler = (_req: express.Request, res: express.Response) => {
 // Chat handler
 export const chatHandler = async (req: express.Request, res: express.Response) => {
   try {
-    const { prompt, conversationHistory, userContext, mode } = req.body;
+    const { prompt, conversationHistory, mode } = req.body;
+    const userContext = res.locals.trustedContext ?? req.body.userContext;
 
     if (!prompt || typeof prompt !== 'string') {
       return res.status(400).json({ error: 'Prompt is required' });
