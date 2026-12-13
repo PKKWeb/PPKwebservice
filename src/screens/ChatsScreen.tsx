@@ -125,7 +125,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
     <div className="h-[calc(100vh-30px)] flex flex-col gap-3 pb-2">
       <div className="md:hidden flex items-center gap-2">
         <MobileHeaderButton onOpen={onOpenMobileMenu} />
-        <span className="text-[20px] font-bold">Чати</span>
+        <span className="text-[20px] font-bold text-[#12141A] dark:text-white">Чати</span>
       </div>
 
       {/* 3 Main Columns inside workspace */}
@@ -137,7 +137,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
             <button
               type="button"
               onClick={onMarkAllRead}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 text-[12px] font-medium cursor-pointer hover:bg-white whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white cursor-pointer hover:bg-white dark:hover:bg-white/15 whitespace-nowrap shrink-0"
             >
               <Check className="w-3.5 h-3.5 shrink-0" />
               Прочитати всі
@@ -174,14 +174,14 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
             <Send className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
           </button>
 
-          <div className="h-9 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/5 flex items-center gap-2 mb-2.5">
-            <Search className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+          <div className="h-9 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/15 flex items-center gap-2 mb-2.5">
+            <Search className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Ім’я, @telegram, телефон, текст…"
-              className="w-full min-w-0 bg-transparent text-[12.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+              className="w-full min-w-0 bg-transparent text-[12.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
             />
           </div>
 
@@ -189,12 +189,12 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
           <div className="flex items-center gap-1 mb-2.5 overflow-x-auto no-scrollbar">
             {[
               { id: 'Усі', label: 'Усі', count: totalUnread },
-              { id: 'Команда', label: 'Команда', icon: Users, count: teamUnread, color: 'text-[#004B9B]' },
+              { id: 'Команда', label: 'Команда', icon: Users, count: teamUnread, color: 'text-[#004B9B] dark:text-[#7CD4F8]' },
               { id: 'Telegram', icon: Send, count: 47, color: 'text-[#1FA4DC]' },
-              { id: 'Instagram', icon: Instagram, count: 1, color: 'text-[#D93829]' },
-              { id: 'WhatsApp', icon: MessageCircle, color: 'text-[#3F9B5B]' },
-              { id: 'Viber', icon: Phone, color: 'text-[#004B9B]' },
-              { id: 'Email', icon: Mail, color: 'text-[#5D6475]' },
+              { id: 'Instagram', icon: Instagram, count: 1, color: 'text-[#D93829] dark:text-[#FF8C82]' },
+              { id: 'WhatsApp', icon: MessageCircle, color: 'text-[#3F9B5B] dark:text-[#6EE091]' },
+              { id: 'Viber', icon: Phone, color: 'text-[#004B9B] dark:text-[#7CD4F8]' },
+              { id: 'Email', icon: Mail, color: 'text-[#5D6475] dark:text-[#B8C5D9]' },
               { id: 'Site', icon: Globe, color: 'text-[#1FA4DC]' },
             ].map((ch) => {
               const Icon = ch.icon;
@@ -207,13 +207,13 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                   onClick={() => setChannelFilter(ch.id)}
                   className={`relative shrink-0 h-8 min-w-[32px] px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-[11.5px] font-semibold cursor-pointer ${
                     active
-                      ? 'bg-[#12141A] text-white'
-                      : 'bg-white/80 dark:bg-white/10 text-[#5D6475]'
+                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                      : 'bg-white/80 dark:bg-white/10 text-[#5D6475] dark:text-[#C5D2E6]'
                   }`}
                 >
                   {Icon ? (
                     <>
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : ch.color}`} />
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white dark:text-[#12141A]' : ch.color}`} />
                       {ch.label && <span>{ch.label}</span>}
                     </>
                   ) : (
@@ -229,13 +229,13 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
             })}
           </div>
 
-          <div className="flex items-center justify-between text-[12px] text-[#5D6475] pb-2 border-b border-black/5">
+          <div className="flex items-center justify-between text-[12px] text-[#5D6475] dark:text-[#B8C5D9] pb-2 border-b border-black/5 dark:border-white/10">
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
                 checked={onlyUnread}
                 onChange={(e) => setOnlyUnread(e.target.checked)}
-                className="accent-[#12141A] rounded"
+                className="accent-[#12141A] dark:accent-[#1FA4DC] rounded"
               />
               Лише непрочитані
             </label>
@@ -246,20 +246,20 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                 setOnlyUnread(false);
                 setSearch('');
               }}
-              className="text-[#8A91A3] hover:text-[#12141A] cursor-pointer"
+              className="text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
             >
               ✓ Скинути
             </button>
           </div>
 
-          <div className="text-[11px] font-medium text-[#8A91A3] py-1.5">
+          <div className="text-[11px] font-medium text-[#8A91A3] dark:text-[#A8B7CE] py-1.5">
             {channelFilter === 'Команда' ? 'Команда · профілі Telegram' : 'Черга'}
           </div>
 
           {/* Conversation Rows */}
           <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5 thin-scroll">
             {filteredThreads.length === 0 ? (
-              <div className="text-center py-8 text-[12.5px] text-[#8A91A3]">
+              <div className="text-center py-8 text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                 Діалогів за цим фільтром не знайдено
               </div>
             ) : (
@@ -273,7 +273,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                     onClick={() => onSelectThread(t.id)}
                     className={`w-full rounded-[16px] p-2.5 flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                       isActive
-                        ? 'bg-[#12141A] text-white shadow-md'
+                        ? 'bg-[#12141A] dark:bg-[#1E2E47] border border-transparent dark:border-white/20 text-white shadow-md'
                         : 'hover:bg-white/75 dark:hover:bg-white/10'
                     }`}
                   >
@@ -294,7 +294,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                         </span>
                         <span
                           className={`text-[11px] shrink-0 tabular-nums ${
-                            t.unreadCount > 0 ? 'text-[#D93829] font-semibold' : 'text-[#8A91A3]'
+                            t.unreadCount > 0 ? 'text-[#D93829] dark:text-[#FF8C82] font-semibold' : isActive ? 'text-white/75' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
                           }`}
                         >
                           {t.lastTime}
@@ -312,7 +312,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                       <div className="flex items-center justify-between gap-1.5 mt-0.5">
                         <span
                           className={`text-[12px] truncate ${
-                            isActive ? 'text-white/75' : 'text-[#8A91A3]'
+                            isActive ? 'text-white/75' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
                           }`}
                         >
                           {t.lastMessage}
@@ -348,8 +348,8 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                     <div className="text-[15px] font-bold text-[#12141A] dark:text-white truncate">
                       {activeThread.clientName}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#8A91A3]">
-                      <span className="px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-medium">
+                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                      <span className="px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-medium">
                         {activeThread.channel}
                       </span>
                       {activeThread.telegramHandle && (
@@ -366,7 +366,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                   type="button"
                   onClick={() => setChannelFilter('Усі')}
                   aria-label="Показати всі чати"
-                  className="w-8 h-8 rounded-full hover:bg-white/70 flex items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/15 flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -377,7 +377,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                 {groupedMessages.map((grp) => (
                   <div key={grp.date} className="space-y-2.5">
                     <div className="flex justify-center">
-                      <span className="px-3 py-0.5 rounded-full bg-white/80 dark:bg-white/10 text-[11px] text-[#8A91A3]">
+                      <span className="px-3 py-0.5 rounded-full bg-white/80 dark:bg-white/10 text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">
                         {grp.date}
                       </span>
                     </div>
@@ -399,7 +399,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                             <div>{msg.text}</div>
                             <div
                               className={`text-[10.5px] mt-1 tabular-nums ${
-                                isOutgoing ? 'text-right text-[#4B5263] dark:text-white/70' : 'text-right text-[#8A91A3]'
+                                isOutgoing ? 'text-right text-[#4B5263] dark:text-white/75' : 'text-right text-[#8A91A3] dark:text-[#A8B7CE]'
                               }`}
                             >
                               {isOutgoing ? `${currentUser.displayName} · ${msg.time} ✓` : msg.time}
@@ -427,14 +427,14 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                         : 'Підготуємо свіжий розлив та снеки на зручний для вас час!'
                     )
                   }
-                  className="w-8 h-8 rounded-full hover:bg-white/70 inline-flex items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/15 inline-flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] cursor-pointer shrink-0"
                 >
                   <FileText className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   aria-label="Прикріпити файл"
-                  className="w-8 h-8 rounded-full hover:bg-white/70 inline-flex items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/15 inline-flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] cursor-pointer shrink-0"
                 >
                   <Paperclip className="w-4 h-4" />
                 </button>
@@ -444,20 +444,20 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={`Повідомлення в ${activeThread.channel}…`}
-                  className="flex-1 min-w-0 h-10 px-4 rounded-full bg-white/85 dark:bg-white/10 border border-white text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+                  className="flex-1 min-w-0 h-10 px-4 rounded-full bg-white/85 dark:bg-white/10 border border-white dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
                 />
 
                 <button
                   type="button"
                   aria-label="Відео"
-                  className="hidden sm:inline-flex w-8 h-8 rounded-full hover:bg-white/70 items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                  className="hidden sm:inline-flex w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/15 items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] cursor-pointer shrink-0"
                 >
                   <Video className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   aria-label="Голосове"
-                  className="hidden sm:inline-flex w-8 h-8 rounded-full hover:bg-white/70 items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                  className="hidden sm:inline-flex w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/15 items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] cursor-pointer shrink-0"
                 >
                   <Mic className="w-4 h-4" />
                 </button>
@@ -488,46 +488,46 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white mt-2.5">
                   {linkedEmployee?.fullName ?? activeThread.clientName}
                 </div>
-                <span className="mt-1 px-2.5 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-semibold">
+                <span className="mt-1 px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold">
                   {activeThread.employeeClassLabel ?? 'Співробітник'}
                 </span>
                 <div className="text-[12px] font-medium text-[#004B9B] dark:text-[#7CD4F8] mt-1">
                   {activeThread.telegramHandle}
                 </div>
-                <div className="text-[12px] text-[#8A91A3] mt-0.5 tabular-nums">
+                <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-0.5 tabular-nums">
                   {activeThread.phone}
                 </div>
               </div>
 
               <div className="rounded-[16px] bg-white/85 dark:bg-white/10 p-3.5 space-y-2.5 text-[12.5px]">
                 <div className="flex items-center gap-2 font-semibold text-[#12141A] dark:text-white">
-                  <ShieldCheck className="w-4 h-4 text-[#3F9B5B] shrink-0" />
+                  <ShieldCheck className="w-4 h-4 text-[#3F9B5B] dark:text-[#6EE091] shrink-0" />
                   <span>Профіль у сервісі</span>
                 </div>
                 {linkedEmployee && (
                   <dl className="space-y-2 text-[12px]">
                     <div>
-                      <dt className="text-[#8A91A3]">Посада</dt>
+                      <dt className="text-[#8A91A3] dark:text-[#A8B7CE]">Посада</dt>
                       <dd className="font-medium text-[#12141A] dark:text-white">
                         {linkedEmployee.position}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[#8A91A3]">Точка / підрозділ</dt>
+                      <dt className="text-[#8A91A3] dark:text-[#A8B7CE]">Точка / підрозділ</dt>
                       <dd className="text-[#2B303C] dark:text-[#D1D6E3] flex items-center gap-1.5">
-                        <Store className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                        <Store className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                         <span className="truncate">{linkedEmployee.primaryOutlet}</span>
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[#8A91A3]">Email</dt>
+                      <dt className="text-[#8A91A3] dark:text-[#A8B7CE]">Email</dt>
                       <dd className="text-[#2B303C] dark:text-[#D1D6E3] truncate">
                         {linkedEmployee.email}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[#8A91A3]">Статус зміни</dt>
-                      <dd className="font-semibold text-[#3F9B5B]">
+                      <dt className="text-[#8A91A3] dark:text-[#A8B7CE]">Статус зміни</dt>
+                      <dd className="font-semibold text-[#3F9B5B] dark:text-[#6EE091]">
                         {linkedEmployee.shiftStatus}
                       </dd>
                     </div>
@@ -552,7 +552,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate('tasks')}
-                  className="w-full h-9 rounded-full border border-[#12141A]/20 dark:border-white/25 text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 hover:bg-white/60 cursor-pointer whitespace-nowrap"
+                  className="w-full h-9 rounded-full border border-[#12141A]/20 dark:border-white/25 text-[12.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center justify-center gap-1.5 hover:bg-white/60 dark:hover:bg-white/10 cursor-pointer whitespace-nowrap"
                 >
                   <FileText className="w-3.5 h-3.5 shrink-0" />
                   <span>Перейти до задач зміни</span>
@@ -572,66 +572,66 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                   <div className="text-[15px] font-bold text-[#12141A] dark:text-white mt-2.5">
                     {activeThread.clientName}
                   </div>
-                  <span className="mt-1 px-2.5 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-medium">
+                  <span className="mt-1 px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-medium">
                     {activeThread.channel}
                   </span>
-                  <div className="text-[12px] text-[#8A91A3] mt-1 tabular-nums">
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1 tabular-nums">
                     {activeThread.phone}
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <div className="text-[12px] text-[#8A91A3]">Клієнт</div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Клієнт</div>
                   <div className="rounded-[14px] bg-white/85 dark:bg-white/10 p-2.5 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-8 h-8 rounded-full bg-[#12141A] text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
+                      <span className="w-8 h-8 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-semibold flex items-center justify-center shrink-0">
                         {activeThread.initials[0]}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[12.5px] font-semibold truncate">
+                        <div className="text-[12.5px] font-semibold text-[#12141A] dark:text-white truncate">
                           {linkedClient?.name ?? activeThread.clientName}
                         </div>
-                        <div className="text-[11px] text-[#8A91A3] tabular-nums">
+                        <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                           {activeThread.phone}
                         </div>
                       </div>
                     </div>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                   </div>
 
                   <button
                     type="button"
                     onClick={() => setDraft('Вітаємо! Пишемо вам у Telegram щодо вашого замовлення розливного пива та снеків.')}
-                    className="w-full h-9 rounded-full border border-[#12141A] dark:border-white/30 text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 hover:bg-white/60 cursor-pointer whitespace-nowrap"
+                    className="w-full h-9 rounded-full border border-[#12141A] dark:border-white/30 text-[12.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center justify-center gap-1.5 hover:bg-white/60 dark:hover:bg-white/10 cursor-pointer whitespace-nowrap"
                   >
                     <Send className="w-3.5 h-3.5 shrink-0" />
                     Написати в Telegram
                   </button>
 
-                  <label className="flex items-center gap-2 text-[11.5px] text-[#4B5263] dark:text-[#B5BDCE] pt-1 cursor-pointer">
+                  <label className="flex items-center gap-2 text-[11.5px] text-[#4B5263] dark:text-[#C5D2E6] pt-1 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={activeThread.autoReplyToChat}
                       onChange={() => onToggleAutoReply(activeThread.id)}
-                      className="accent-[#12141A]"
+                      className="accent-[#12141A] dark:accent-[#1FA4DC]"
                     />
                     Автовідповідження клієнта: в цей чат
                   </label>
                 </div>
 
                 <div className="space-y-2.5 pt-2 border-t border-black/5 dark:border-white/10">
-                  <div className="text-[12px] text-[#8A91A3]">Робота</div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Робота</div>
 
                   <div className="rounded-[14px] bg-white/85 dark:bg-white/10 p-3 flex items-center justify-between gap-2 min-w-0">
                     <div className="min-w-0">
                       <div className="text-[12.5px] font-semibold text-[#12141A] dark:text-white truncate">
                         Відкритий лід
                       </div>
-                      <div className="text-[11px] text-[#8A91A3] truncate">
+                      <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
                         {linkedLead ? linkedLead.need.slice(0, 32) + '…' : 'перейти до ліда'}
                       </div>
                     </div>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                   </div>
 
                   {canCreateOrder && (
@@ -647,8 +647,8 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                 </div>
 
                 <div className="pt-2 border-t border-black/5 dark:border-white/10 space-y-1">
-                  <div className="text-[12px] text-[#8A91A3]">Останні замовлення</div>
-                  <div className="text-[12px] text-[#8A91A3]">
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Останні замовлення</div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
                     {linkedClient
                       ? `${linkedClient.ordersCount} замовлень на ${linkedClient.totalRevenue.toLocaleString('uk-UA')} грн`
                       : 'Замовлень ще не було'}

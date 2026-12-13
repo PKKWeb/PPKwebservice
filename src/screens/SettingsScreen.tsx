@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Settings as SettingsIcon,
   GitBranch,
@@ -150,7 +151,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 className={`w-full h-10 px-3 rounded-[12px] flex items-center gap-2.5 text-[13px] font-medium cursor-pointer transition-colors ${
                   active
                     ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                    : 'text-[#4B5263] dark:text-[#B5BDCE] hover:bg-white/60 dark:hover:bg-white/10'
+                    : 'text-[#4B5263] dark:text-[#C5D2E6] hover:bg-white/60 dark:hover:bg-white/10'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" strokeWidth={1.6} />
@@ -169,7 +170,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <h2 className="text-[22px] font-bold text-[#12141A] dark:text-white">
                     Класи співробітників та права доступу
                   </h2>
-                  <p className="text-[13px] text-[#8A91A3]">
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
                     Кожен клас має окрему матрицю доступу, власний Telegram-профіль, асистента та індивідуальну статистику на Головній.
                   </p>
                 </div>
@@ -196,11 +197,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                             <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
                               {def.name}
                             </h3>
-                            <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-semibold">
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold">
                               {def.allowedScreens.length} з 14 модулів
                             </span>
                           </div>
-                          <p className="text-[12.5px] text-[#5D6475] dark:text-[#B5BDCE]">
+                          <p className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9]">
                             {def.description}
                           </p>
                         </div>
@@ -208,7 +209,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                       {/* Assigned Employees with Telegram Profile & Switch */}
                       <div className="space-y-2">
-                        <div className="text-[11.5px] font-semibold text-[#8A91A3]">
+                        <div className="text-[11.5px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE]">
                           Співробітники класу ({classEmployees.length})
                         </div>
                         <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
@@ -227,7 +228,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                     <div className="text-[13px] font-bold text-[#12141A] dark:text-white truncate">
                                       {emp.fullName}
                                     </div>
-                                    <div className="text-[11.5px] text-[#5D6475] dark:text-[#B5BDCE] truncate">
+                                    <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] truncate">
                                       {emp.assignedOutlet ? `${emp.assignedOutlet} · ` : ''}
                                       {emp.telegram} · {emp.email}
                                     </div>
@@ -238,9 +239,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => onOpenEmployeeChat(emp.telegramThreadId)}
-                                    className="h-8 px-2.5 rounded-full bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-white"
+                                    className="h-8 px-2.5 rounded-full bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1 cursor-pointer hover:bg-white dark:hover:bg-white/15"
                                   >
-                                    <Send className="w-3 h-3 text-[#004B9B]" />
+                                    <Send className="w-3 h-3 text-[#004B9B] dark:text-[#7CD4F8]" />
                                     <span>Telegram</span>
                                   </button>
 
@@ -265,7 +266,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                       {/* Screen Access Toggles */}
                       <div className="space-y-2 pt-1 border-t border-black/5 dark:border-white/10">
-                        <div className="flex items-center justify-between text-[11.5px] text-[#8A91A3]">
+                        <div className="flex items-center justify-between text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                           <span>Доступні модулі меню (натисніть щоб змінити)</span>
                           {isOwnerClass && (
                             <span className="inline-flex items-center gap-1">
@@ -287,7 +288,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
                                   allowed
                                     ? 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] border border-[#3F9B5B]/25'
-                                    : 'bg-black/5 dark:bg-white/5 text-[#8A91A3] border border-transparent'
+                                    : 'bg-black/5 dark:bg-white/10 text-[#8A91A3] dark:text-[#A8B7CE] border border-transparent'
                                 } ${locked ? 'opacity-80 cursor-default' : 'cursor-pointer hover:opacity-80'}`}
                               >
                                 {allowed && <Check className="w-3 h-3 shrink-0" />}
@@ -309,7 +310,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <h2 className="text-[22px] font-bold text-[#12141A] dark:text-white">
                     Автоматизації
                   </h2>
-                  <p className="text-[13px] text-[#8A91A3]">
+                  <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
                     Що CRM робить сама. Кожне правило можна вимкнути перемикачем ліворуч, «Змінити» — відкрити умови й дії.
                   </p>
                 </div>
@@ -334,11 +335,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       type="button"
                       onClick={() => setActiveAutoCat(cat.label)}
                       className={`h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                        active ? 'bg-white shadow-xs text-[#12141A] font-semibold' : 'glass-card text-[#5D6475] dark:text-[#B5BDCE]'
+                        active ? 'bg-white shadow-xs text-[#12141A] font-semibold' : 'glass-card text-[#5D6475] dark:text-[#C5D2E6] hover:bg-white/90 dark:hover:bg-white/15'
                       }`}
                     >
                       <span>{cat.label}</span>
-                      <span className="px-1.5 rounded-full bg-black/8 text-[11px] tabular-nums leading-tight">
+                      <span className={`px-1.5 rounded-full text-[11px] tabular-nums leading-tight ${active ? 'bg-black/8' : 'bg-black/8 dark:bg-white/15'}`}>
                         {cat.count}
                       </span>
                     </button>
@@ -350,19 +351,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <div className="glass-card rounded-[24px] p-5 space-y-3 min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between gap-3 pb-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-8 h-8 rounded-[10px] bg-[#DFF2FC] text-[#004B9B] inline-flex items-center justify-center shrink-0">
+                    <span className="w-8 h-8 rounded-[10px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0">
                       <Send className="w-4 h-4" />
                     </span>
                     <div className="min-w-0">
                       <h3 className="text-[15px] font-bold text-[#12141A] dark:text-white truncate">
                         Повідомлення клієнтам (автовідправка)
                       </h3>
-                      <div className="text-[12px] text-[#8A91A3]">
+                      <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
                         Що CRM пише клієнтам сама — лише коли увімкнено головний вимикач, і лише 08:00–20:00
                       </div>
                     </div>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-white/10 text-[12px] font-semibold text-[#5D6475] dark:text-[#B5BDCE] shrink-0 leading-none">
+                  <span className="px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-white/10 text-[12px] font-semibold text-[#5D6475] dark:text-[#C5D2E6] shrink-0 leading-none">
                     {rules.length + 4}
                   </span>
                 </div>
@@ -376,7 +377,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     aria-label="Головний вимикач автовідправки"
                     onClick={onToggleMaster}
                     className={`w-[44px] h-[26px] rounded-full p-0.5 flex items-center transition-colors shrink-0 cursor-pointer ${
-                      masterEnabled ? 'bg-[#12141A]' : 'bg-[#8A91A3]/40'
+                      masterEnabled ? 'bg-[#12141A] dark:bg-[#1FA4DC]' : 'bg-[#8A91A3]/40'
                     }`}
                   >
                     <span
@@ -389,7 +390,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white">
                       Головний вимикач — {masterEnabled ? 'увімкнено' : 'вимкнено'}
                     </div>
-                    <div className="text-[12px] text-[#8A91A3]">
+                    <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
                       CRM сама надсилає клієнтам повідомлення за правилами нижче — тільки з 08:00 до 20:00.
                     </div>
                   </div>
@@ -410,7 +411,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           aria-label={rule.title}
                           onClick={() => onToggleRule(rule.id)}
                           className={`mt-0.5 w-[44px] h-[26px] rounded-full p-0.5 flex items-center transition-colors shrink-0 cursor-pointer ${
-                            rule.enabled && masterEnabled ? 'bg-[#12141A]' : 'bg-[#8A91A3]/40'
+                            rule.enabled && masterEnabled ? 'bg-[#12141A] dark:bg-[#1FA4DC]' : 'bg-[#8A91A3]/40'
                           }`}
                         >
                           <span
@@ -426,22 +427,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               {rule.title}
                             </span>
                             {rule.preparesText && (
-                              <span className="inline-flex items-center gap-1 text-[11.5px] text-[#8A91A3]">
+                              <span className="inline-flex items-center gap-1 text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                                 <Send className="w-3 h-3 shrink-0" />
                                 готує текст
                               </span>
                             )}
                           </div>
-                          <div className="text-[12px] text-[#5D6475] dark:text-[#B5BDCE]">
+                          <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9]">
                             <strong className="text-[#12141A] dark:text-white">Коли:</strong>{' '}
                             {rule.whenText}
                           </div>
-                          <div className="text-[12px] text-[#5D6475] dark:text-[#B5BDCE]">
+                          <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9]">
                             <strong className="text-[#12141A] dark:text-white">Що робить:</strong>{' '}
                             {rule.actionText}
                           </div>
                           <div className="pt-0.5">
-                            <span className="inline-block px-2.5 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-[11px] text-[#5D6475] dark:text-[#B5BDCE]">
+                            <span className="inline-block px-2.5 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
                               {rule.templateName}
                             </span>
                           </div>
@@ -450,7 +451,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                       <button
                         type="button"
-                        className="h-8 px-3.5 rounded-full bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap self-start sm:self-center cursor-pointer shrink-0"
+                        className="h-8 px-3.5 rounded-full bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 inline-flex items-center justify-center gap-1.5 whitespace-nowrap self-start sm:self-center cursor-pointer shrink-0"
                       >
                         <Pencil className="w-3 h-3 shrink-0" />
                         <span>Змінити</span>
@@ -462,25 +463,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </>
           ) : (
             <div className="glass-card rounded-[24px] p-6 space-y-4 min-w-0 overflow-hidden">
-              <h2 className="text-[20px] font-bold">
+              <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
                 {SETTINGS_MENU.find((m) => m.id === activeSection)?.label}
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[13.5px]">
                 <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
-                  <div className="text-[12px] text-[#8A91A3]">Назва компанії</div>
-                  <div className="font-semibold">ТОВ «Пивна Кают Компанія» (Одеса)</div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Назва компанії</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white">ТОВ «Пивна Кают Компанія» (Одеса)</div>
                 </div>
                 <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
-                  <div className="text-[12px] text-[#8A91A3]">Роль поточного користувача</div>
-                  <div className="font-semibold">{userRoleSummary}</div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Роль поточного користувача</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white">{userRoleSummary}</div>
                 </div>
                 <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
-                  <div className="text-[12px] text-[#8A91A3]">Роздрібні точки (Каса POS)</div>
-                  <div className="font-semibold">Точка «Центр», Точка «Привоз», Точка «Таїрова»</div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Роздрібні точки (Каса POS)</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white">Точка «Центр», Точка «Привоз», Точка «Таїрова»</div>
                 </div>
                 <div className="rounded-[16px] bg-white/80 dark:bg-white/10 p-4 space-y-1 min-w-0 overflow-hidden">
-                  <div className="text-[12px] text-[#8A91A3]">Інтеграція 1С</div>
-                  <div className="font-semibold">CSV (UTF-8) · Автовивантаження чеків</div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Інтеграція 1С</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white">CSV (UTF-8) · Автовивантаження чеків</div>
                 </div>
               </div>
             </div>
@@ -489,23 +490,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       </div>
 
       {/* Add Automation Modal */}
-      {showAddRuleModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#12141A]/30 backdrop-blur-xs"
-          onClick={() => setShowAddRuleModal(false)}
-        >
+      {showAddRuleModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#12141A]/40 dark:bg-black/60 backdrop-blur-sm"
+            onClick={() => setShowAddRuleModal(false)}
+          >
           <form
             onSubmit={handleCreateRule}
             onClick={(e) => e.stopPropagation()}
             className="glass-card w-full max-w-[440px] rounded-[24px] p-6 space-y-4 shadow-2xl min-w-0 overflow-hidden"
           >
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[20px] font-bold">Нова автоматизація</h2>
+              <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">Нова автоматизація</h2>
               <button
                 type="button"
                 onClick={() => setShowAddRuleModal(false)}
                 aria-label="Закрити"
-                className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -516,20 +518,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               value={newRuleTitle}
               onChange={(e) => setNewRuleTitle(e.target.value)}
               placeholder="Назва правила…"
-              className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px]"
+              className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
             />
             <input
               type="text"
               value={newRuleWhen}
               onChange={(e) => setNewRuleWhen(e.target.value)}
               placeholder="Умова спрацювання"
-              className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px]"
+              className="w-full min-w-0 h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowAddRuleModal(false)}
-                className="h-10 px-4 rounded-full bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] inline-flex items-center justify-center whitespace-nowrap cursor-pointer"
+                className="h-10 px-4 rounded-full bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white inline-flex items-center justify-center whitespace-nowrap cursor-pointer"
               >
                 Скасувати
               </button>
@@ -541,8 +543,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

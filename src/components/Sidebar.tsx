@@ -131,6 +131,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
   const visibleFooterNav = footerNav.filter((item) => allowedScreens.includes(item.id));
 
+  const mobileDockItems = visibleMainNav.filter((item) => item.key !== 'assistant');
+
   const resolvedActiveKey: SidebarNavKey = activeNavKey ?? activeScreen;
 
   const asideRef = useRef<HTMLElement | null>(null);
@@ -482,30 +484,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
 
-        {/* MOBILE (<860px): Floating bottom circular icon strip */}
+        {/* MOBILE (<860px): Floating bottom circular icon strip (Assistant lives in the separate floating pill above) */}
         <nav
           aria-label="Мобільна навігація"
-          className="relative z-10 flex min-[860px]:hidden w-full items-center justify-between gap-2 overflow-x-auto no-scrollbar"
+          className={`relative z-10 flex min-[860px]:hidden w-full items-center gap-2 px-2 py-1.5 overflow-x-auto no-scrollbar ${
+            mobileDockItems.length <= 5 ? 'justify-around' : 'justify-between'
+          }`}
         >
-          {visibleMainNav.map((item) => {
+          {mobileDockItems.map((item) => {
             const Icon = item.icon;
             const isActive = resolvedActiveKey === item.key;
+            const hasBadge = typeof item.badge === 'number' && item.badge > 0;
             return (
               <button
                 key={item.key}
                 type="button"
                 onClick={() => handleSelectItem(item)}
-                aria-label={item.label}
+                aria-label={
+                  hasBadge ? `${item.label} (${item.badge} непрочитаних)` : item.label
+                }
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2 ${
+                className={`relative w-11 h-11 rounded-full inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2 ${
                   isActive
                     ? 'bg-white text-[#0B0F0D] shadow-sm'
                     : 'bg-white/10 text-white hover:bg-white/[0.18]'
                 }`}
               >
                 <Icon className="w-5 h-5" strokeWidth={1.75} />
-                {typeof item.badge === 'number' && item.badge > 0 && !isActive && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#D93829] ring-2 ring-[#04254E]" />
+                {hasBadge && (
+                  <span
+                    data-testid={`mobile-nav-badge-${item.key}`}
+                    className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D93829] text-white text-[10px] font-bold leading-none tabular-nums inline-flex items-center justify-center border-2 border-[#084691] shadow-xs pointer-events-none"
+                  >
+                    {item.badge! > 99 ? '99+' : item.badge}
+                  </span>
                 )}
               </button>
             );
@@ -652,7 +664,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   >
                     <Icon className="w-5 h-5" strokeWidth={1.75} />
                     {typeof item.badge === 'number' && item.badge > 0 && !isActive && (
-                      <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#D93829] ring-2 ring-[#04254E]" />
+                      <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#D93829] text-white text-[9.5px] font-bold leading-none tabular-nums inline-flex items-center justify-center border-2 border-[#084691] shadow-xs pointer-events-none">
+                        {item.badge > 99 ? '99+' : item.badge}
+                      </span>
                     )}
                   </button>
                 );
@@ -954,31 +968,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })()}
       </aside>
 
-      {/* Mobile Secondary Drawer (Profile, Search, Errors, Trash, Settings) when <860px menu button clicked */}
+      {/* Mobile Full Navigation Drawer (when <860px menu button clicked) */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 min-[860px]:hidden flex">
+        <div className="fixed inset-0 z-[60] min-[860px]:hidden flex">
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-xs"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="emerald-aside-glass relative z-10 w-[240px] m-3 rounded-[28px] p-4 flex flex-col justify-between text-white">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Меню навігації"
+            className="emerald-aside-glass relative z-10 w-[276px] max-w-[calc(100vw-24px)] m-3 rounded-[28px] p-4 flex flex-col text-white overflow-hidden"
+          >
+            {/* Header + Search */}
+            <div className="shrink-0 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-9 h-9 rounded-full bg-white/15 inline-flex items-center justify-center shrink-0">
                     <BrandLogo variant="compact" className="w-9 h-9" />
                   </span>
                   <div className="leading-tight min-w-0">
                     <div className="text-[13px] font-bold truncate">Пивна Кают Компанія</div>
-                    <div className="text-[11px] text-[#F4C44E] truncate">{userClassLabel}</div>
+                    <div className="text-[11px] font-semibold text-[#F4C44E] truncate">
+                      {userClassLabel}
+                    </div>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={onCloseMobile}
                   aria-label="Закрити меню"
-                  className="w-8 h-8 rounded-full bg-white/15 inline-flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -990,14 +1012,58 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onCloseMobile();
                   onOpenSearch();
                 }}
-                className="w-full h-9 px-3 rounded-full bg-white/15 flex items-center gap-2 text-[13px] cursor-pointer"
+                className="w-full h-10 px-3.5 rounded-full bg-white/15 hover:bg-white/20 flex items-center gap-2 text-[13px] cursor-pointer transition-colors"
               >
-                <Search className="w-4 h-4" strokeWidth={1.75} />
+                <Search className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                 <span>Пошук по CRM…</span>
               </button>
+            </div>
+
+            {/* Consolidated Full Navigation List */}
+            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar my-3 pr-0.5 space-y-3">
+              <div className="space-y-1.5">
+                <div className="px-2 text-[10.5px] font-semibold uppercase tracking-wider text-white/55">
+                  Розділи CRM
+                </div>
+                {visibleMainNav.map((item) => {
+                  const Icon = item.icon;
+                  const active = resolvedActiveKey === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => handleSelectItem(item)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`w-full min-h-[42px] px-3 rounded-full flex items-center justify-between gap-2.5 text-[13.5px] font-semibold cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-white text-[#0B0F0D] shadow-xs'
+                          : 'bg-white/10 hover:bg-white/[0.18] text-white'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            active ? 'text-[#004B9B]' : 'text-white/90'
+                          }`}
+                          strokeWidth={1.85}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {typeof item.badge === 'number' && item.badge > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-[#D93829] text-white text-[11px] font-bold leading-none tabular-nums shrink-0">
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
 
               {visibleFooterNav.length > 0 && (
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 pt-2.5 border-t border-white/15">
+                  <div className="px-2 text-[10.5px] font-semibold uppercase tracking-wider text-white/55">
+                    Система
+                  </div>
                   {visibleFooterNav.map((item) => {
                     const Icon = item.icon;
                     const active = activeScreen === item.id;
@@ -1006,12 +1072,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         key={item.id}
                         type="button"
                         onClick={() => handleFooterSelect(item.id)}
-                        className={`w-full h-10 px-3 rounded-full flex items-center gap-2.5 text-[13.5px] font-semibold cursor-pointer ${
-                          active ? 'bg-white text-[#0B0F0D]' : 'bg-white/10 text-white'
+                        aria-current={active ? 'page' : undefined}
+                        className={`w-full min-h-[42px] px-3 rounded-full flex items-center gap-2.5 text-[13.5px] font-semibold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-white text-[#0B0F0D] shadow-xs'
+                            : 'bg-white/10 hover:bg-white/[0.18] text-white'
                         }`}
                       >
-                        <Icon className="w-4 h-4" strokeWidth={1.75} />
-                        <span>{item.label}</span>
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            active ? 'text-[#004B9B]' : 'text-white/90'
+                          }`}
+                          strokeWidth={1.85}
+                        />
+                        <span className="truncate">{item.label}</span>
                       </button>
                     );
                   })}
@@ -1019,16 +1093,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </div>
 
-            <div className="space-y-2 pt-3 border-t border-white/15">
+            {/* Profile, Theme & Logout Footer */}
+            <div className="shrink-0 space-y-2 pt-3 border-t border-white/15">
               <button
                 type="button"
                 onClick={() => {
                   onCloseMobile();
                   onOpenProfile?.();
                 }}
-                className="w-full flex items-center gap-2.5 p-2 rounded-full bg-white/10 text-left cursor-pointer"
+                className="w-full flex items-center gap-2.5 p-2 rounded-full bg-white/10 hover:bg-white/[0.18] text-left cursor-pointer transition-colors"
               >
-                <span className="w-8 h-8 rounded-full bg-white/25 inline-flex items-center justify-center font-bold text-[12px]">
+                <span className="w-8 h-8 rounded-full bg-white/25 inline-flex items-center justify-center font-bold text-[12px] shrink-0">
                   {userInitial}
                 </span>
                 <div className="min-w-0 leading-tight">
@@ -1041,7 +1116,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   onClick={onToggleDarkMode}
-                  className="flex-1 h-9 rounded-full bg-white/10 inline-flex items-center justify-center gap-1.5 text-[12px] cursor-pointer"
+                  className="flex-1 h-10 rounded-full bg-white/10 hover:bg-white/[0.18] inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium cursor-pointer transition-colors"
                 >
                   {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                   <span>{darkMode ? 'Світла' : 'Темна'}</span>
@@ -1050,7 +1125,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <button
                     type="button"
                     onClick={onLogout}
-                    className="flex-1 h-9 rounded-full bg-white/10 inline-flex items-center justify-center gap-1.5 text-[12px] cursor-pointer"
+                    className="flex-1 h-10 rounded-full bg-white/10 hover:bg-white/[0.18] inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium cursor-pointer transition-colors"
                   >
                     <LogOut className="w-4 h-4" />
                     <span>Вийти</span>

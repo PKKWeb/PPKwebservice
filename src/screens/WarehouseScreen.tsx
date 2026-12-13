@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   Plus,
@@ -130,12 +131,12 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
             {activeTab === 'shipments' ? (
               <>
                 <span className="text-[#12141A] dark:text-white">Відвантаження, </span>
-                <span className="text-[#8A91A3]">{shipmentsInWork} у роботі</span>
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{shipmentsInWork} у роботі</span>
               </>
             ) : (
               <>
                 <span className="text-[#12141A] dark:text-white">Склад, </span>
-                <span className="text-[#8A91A3]">124 позиції</span>
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">124 позиції</span>
               </>
             )}
           </h1>
@@ -194,7 +195,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
           {/* 4 KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="glass-card rounded-[24px] p-5 space-y-2 min-w-0 overflow-hidden">
-              <div className="flex items-center gap-2 text-[13px] text-[#8A91A3] min-w-0">
+              <div className="flex items-center gap-2 text-[13px] text-[#8A91A3] dark:text-[#A8B7CE] min-w-0">
                 <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 inline-flex items-center justify-center shrink-0 text-[#12141A] dark:text-white">
                   <Boxes className="w-4 h-4" />
                 </span>
@@ -206,8 +207,8 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
             </div>
 
             <div className="glass-card rounded-[24px] p-5 space-y-2 min-w-0 overflow-hidden">
-              <div className="flex items-center gap-2 text-[13px] text-[#8A91A3] min-w-0">
-                <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 inline-flex items-center justify-center shrink-0 text-[#D93829]">
+              <div className="flex items-center gap-2 text-[13px] text-[#8A91A3] dark:text-[#A8B7CE] min-w-0">
+                <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 inline-flex items-center justify-center shrink-0 text-[#D93829] dark:text-[#FF8C82]">
                   <AlertTriangle className="w-4 h-4" />
                 </span>
                 <span className="truncate">Закінчується на точках</span>
@@ -223,7 +224,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
             </div>
 
             <div className="glass-card rounded-[24px] p-5 space-y-2 min-w-0 overflow-hidden">
-              <div className="flex items-center gap-2 text-[13px] text-[#8A91A3] min-w-0">
+              <div className="flex items-center gap-2 text-[13px] text-[#8A91A3] dark:text-[#A8B7CE] min-w-0">
                 <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 inline-flex items-center justify-center shrink-0 text-[#12141A] dark:text-white">
                   <Truck className="w-4 h-4" />
                 </span>
@@ -235,8 +236,8 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
             </div>
 
             <div className="glass-card rounded-[24px] p-5 space-y-2 min-w-0 overflow-hidden">
-              <div className="flex items-center gap-2 text-[13px] text-[#8A91A3] min-w-0">
-                <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 inline-flex items-center justify-center shrink-0 text-[#8A91A3]">
+              <div className="flex items-center gap-2 text-[13px] text-[#8A91A3] dark:text-[#A8B7CE] min-w-0">
+                <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-white/10 inline-flex items-center justify-center shrink-0 text-[#8A91A3] dark:text-[#A8B7CE]">
                   <Clock className="w-4 h-4" />
                 </span>
                 <span className="truncate">Без руху 30+ днів</span>
@@ -250,13 +251,13 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
           {/* Toolbar */}
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex-1 min-w-[240px] max-w-[320px] glass-card rounded-full h-10 px-4 flex items-center gap-2">
-              <Search className="w-4 h-4 text-[#8A91A3]" />
+              <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE]" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Назва, код, штрихкод…"
-                className="w-full bg-transparent text-[13.5px] focus:outline-none"
+                className="w-full bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
               />
             </div>
 
@@ -269,7 +270,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                   className={`h-9 px-3.5 rounded-full text-[12.5px] font-medium cursor-pointer transition-colors ${
                     category === cat
                       ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                      : 'glass-card text-[#5D6475] dark:text-[#B5BDCE]'
+                      : 'glass-card text-[#5D6475] dark:text-[#C5D2E6] hover:bg-white/90 dark:hover:bg-white/15'
                   }`}
                 >
                   {cat}
@@ -281,12 +282,12 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
               aria-label="Фільтр складу"
               value={locationFilter}
               onChange={(e) => setLocationFilter(e.target.value)}
-              className="glass-card rounded-full h-10 px-4 text-[13px] font-medium ml-auto focus:outline-none cursor-pointer"
+              className="glass-card rounded-full h-10 px-4 text-[13px] font-medium text-[#12141A] dark:text-white ml-auto focus:outline-none cursor-pointer"
             >
-              <option value="Усі склади і точки">Усі склади і точки</option>
-              <option value="Головний склад">Головний склад</option>
-              <option value="Точка «Центр»">Точка «Центр»</option>
-              <option value="Точка «Привоз»">Точка «Привоз»</option>
+              <option value="Усі склади і точки" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Усі склади і точки</option>
+              <option value="Головний склад" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Головний склад</option>
+              <option value="Точка «Центр»" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Точка «Центр»</option>
+              <option value="Точка «Привоз»" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Точка «Привоз»</option>
             </select>
           </div>
 
@@ -294,7 +295,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
           <div className="glass-card rounded-[24px] p-4 overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="text-[12px] text-[#8A91A3] border-b border-black/5 dark:border-white/10">
+                <tr className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/5 dark:border-white/10">
                   <th className="py-3 px-3 font-medium">Товар</th>
                   <th className="py-3 px-3 font-medium">Категорія</th>
                   <th className="py-3 px-3 font-medium">Од.</th>
@@ -306,7 +307,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                   <th className="py-3 px-3 font-medium text-right">Ціна</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px]">
+              <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px] text-[#12141A] dark:text-white">
                 {filteredProducts.map((p) => {
                   const status =
                     p.stockTairova === 0 || p.stockWarehouse === 0
@@ -322,11 +323,11 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                     >
                       <td className="px-3">
                         <div className="font-semibold text-[#12141A] dark:text-white">{p.name}</div>
-                        <div className="text-[11px] text-[#8A91A3] tabular-nums">
+                        <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                           {p.code1C} · {p.packDescription}
                         </div>
                       </td>
-                      <td className="px-3 text-[#5D6475] dark:text-[#B5BDCE]">{p.category}</td>
+                      <td className="px-3 text-[#5D6475] dark:text-[#B8C5D9]">{p.category}</td>
                       <td className="px-3 font-medium">{p.unit}</td>
                       <td className="px-3 text-right font-semibold tabular-nums">
                         {formatQtyUk(p.stockWarehouse, '').trim()}
@@ -337,22 +338,22 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                       <td className="px-3 text-right tabular-nums">
                         {formatQtyUk(p.stockPrivoz, '').trim()}
                       </td>
-                      <td className="px-3 text-right text-[#8A91A3] tabular-nums">
+                      <td className="px-3 text-right text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                         {formatQtyUk(p.minStock, '').trim()}
                       </td>
                       <td className="px-3">
                         {status === 'Ок' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#3F9B5B]/15 text-[#3F9B5B] text-[12px] font-semibold">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#3F9B5B]/15 text-[#3F9B5B] dark:text-[#6EE091] text-[12px] font-semibold">
                             Ок
                           </span>
                         )}
                         {status === 'Мало' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#FFF5D6] text-[#7A5400] text-[12px] font-semibold">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[12px] font-semibold">
                             Мало
                           </span>
                         )}
                         {status === 'Немає' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#FDE8E6] text-[#D93829] text-[12px] font-semibold">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#FDE8E6] dark:bg-[#3A1B1E] text-[#D93829] dark:text-[#FF8C82] text-[12px] font-semibold">
                             Немає
                           </span>
                         )}
@@ -409,18 +410,18 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                         key={sh.id}
                         type="button"
                         onClick={() => setOpenShipmentId(sh.id)}
-                        className="w-full text-left rounded-[16px] bg-white/92 dark:bg-white/10 border border-white p-4 space-y-2.5 hover:shadow-md transition-shadow cursor-pointer min-w-0 overflow-hidden"
+                        className="w-full text-left rounded-[16px] bg-white/92 dark:bg-white/10 border border-white dark:border-white/12 p-4 space-y-2.5 hover:shadow-md dark:hover:bg-white/[0.13] transition-all cursor-pointer min-w-0 overflow-hidden"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[14.5px] font-bold text-[#12141A] dark:text-white truncate">
                             {sh.number} · {sh.outletShort}
                           </span>
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-semibold whitespace-nowrap shrink-0">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold whitespace-nowrap shrink-0">
                             {sh.outletShort}
                           </span>
                         </div>
 
-                        <div className="text-[12.5px] text-[#8A91A3] line-clamp-2">{sh.summary}</div>
+                        <div className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2">{sh.summary}</div>
 
                         <div className="space-y-1">
                           <div className="h-[6px] rounded-full bg-black/8 dark:bg-white/15 overflow-hidden">
@@ -431,7 +432,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                               }`}
                             />
                           </div>
-                          <div className="flex items-center justify-between text-[11.5px] text-[#5D6475] tabular-nums">
+                          <div className="flex items-center justify-between text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
                             <span>
                               Зібрано {checkedCount} з {totalCount}
                             </span>
@@ -457,7 +458,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
             <h2 className="text-[18px] font-bold text-[#12141A] dark:text-white">
               Надходження від постачальників
             </h2>
-            <span className="text-[13px] text-[#8A91A3]">Всього {receipts.length} накладних</span>
+            <span className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">Всього {receipts.length} накладних</span>
           </div>
 
           <div className="divide-y divide-black/5 dark:divide-white/10">
@@ -470,11 +471,11 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                   <div className="font-bold text-[#12141A] dark:text-white">
                     {r.number} · {r.supplier}
                   </div>
-                  <div className="text-[12px] text-[#8A91A3]">{r.itemsSummary}</div>
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">{r.itemsSummary}</div>
                 </div>
                 <div className="flex items-center gap-4 tabular-nums">
-                  <span className="text-[#8A91A3] text-[12.5px]">{r.date}</span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#3F9B5B]/15 text-[#3F9B5B] text-[12px] font-semibold">
+                  <span className="text-[#8A91A3] dark:text-[#A8B7CE] text-[12.5px]">{r.date}</span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#3F9B5B]/15 text-[#3F9B5B] dark:text-[#6EE091] text-[12px] font-semibold">
                     {r.status}
                   </span>
                   <span className="font-bold text-[#12141A] dark:text-white">
@@ -495,7 +496,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
               <h2 className="text-[18px] font-bold text-[#12141A] dark:text-white">
                 Інвентаризація головного складу
               </h2>
-              <p className="text-[12.5px] text-[#8A91A3]">
+              <p className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                 Звіряйте фактичну наявність по зонах і фіксуйте розбіжності
               </p>
             </div>
@@ -504,7 +505,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="text-[12px] text-[#8A91A3] border-b border-black/5">
+                <tr className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/5 dark:border-white/10">
                   <th className="py-3 px-3 font-medium">Товар</th>
                   <th className="py-3 px-3 font-medium">Зона</th>
                   <th className="py-3 px-3 font-medium text-right">За системою</th>
@@ -512,13 +513,13 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                   <th className="py-3 px-3 font-medium text-right">Дія</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black/5 text-[13.5px]">
+              <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px] text-[#12141A] dark:text-white">
                 {products.slice(0, 7).map((p) => {
                   const val = countedMap[p.id] ?? String(p.stockWarehouse);
                   return (
                     <tr key={p.id} className="h-[56px]">
                       <td className="px-3 font-semibold">{p.name}</td>
-                      <td className="px-3 text-[#8A91A3]">{p.zone}</td>
+                      <td className="px-3 text-[#8A91A3] dark:text-[#A8B7CE]">{p.zone}</td>
                       <td className="px-3 text-right tabular-nums">
                         {formatQtyUk(p.stockWarehouse, p.unit)}
                       </td>
@@ -531,14 +532,14 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                             setCountedMap((prev) => ({ ...prev, [p.id]: e.target.value }))
                           }
                           aria-label={`Фактичний залишок ${p.name}`}
-                          className="w-24 h-8 px-2.5 rounded-[10px] bg-white/80 border border-black/10 text-right tabular-nums text-[13px]"
+                          className="w-24 h-8 px-2.5 rounded-[10px] bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white text-right tabular-nums text-[13px] focus:outline-none"
                         />
                       </td>
                       <td className="px-3 text-right">
                         <button
                           type="button"
                           onClick={() => onAdjustInventory(p.id, Number(val) || 0)}
-                          className="h-8 px-3 rounded-full bg-[#12141A] text-white text-[12px] font-medium cursor-pointer"
+                          className="h-8 px-3 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-medium cursor-pointer"
                         >
                           Зафіксувати
                         </button>
@@ -553,11 +554,12 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
       )}
 
       {/* 480px Right Glass Drawer for Picking List */}
-      {openShipment && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-[#12141A]/20 backdrop-blur-[2px]"
-          onClick={() => setOpenShipmentId(null)}
-        >
+      {openShipment &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex justify-end bg-[#12141A]/35 dark:bg-black/55 backdrop-blur-xs"
+            onClick={() => setOpenShipmentId(null)}
+          >
           <aside
             role="dialog"
             aria-modal="true"
@@ -573,14 +575,14 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                     Заявка {openShipment.number} · {openShipment.outlet}
                   </h2>
                   <div className="flex items-center gap-2.5 mt-2">
-                    <span className="px-3 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[12px] font-semibold">
+                    <span className="px-3 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[12px] font-semibold">
                       {openShipment.stage === 'shipped'
                         ? 'Відвантажено'
                         : openShipment.stage === 'accepted'
                         ? 'Прийнято'
                         : 'Комплектується'}
                     </span>
-                    <span className="text-[12.5px] font-medium text-[#5D6475] tabular-nums">
+                    <span className="text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
                       Зібрано {openShipment.items.filter((i) => i.checked).length} з{' '}
                       {openShipment.items.length}
                     </span>
@@ -591,7 +593,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                   type="button"
                   onClick={() => setOpenShipmentId(null)}
                   aria-label="Закрити панель збору"
-                  className="w-9 h-9 rounded-full bg-white/80 hover:bg-white flex items-center justify-center text-[#12141A] cursor-pointer shrink-0"
+                  className="w-9 h-9 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -613,8 +615,8 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                         onClick={() => onTogglePickingItem(openShipment.id, item.id)}
                         className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                           item.checked
-                            ? 'bg-[#12141A] border-[#12141A] text-white'
-                            : 'bg-white/90 border-[#8A91A3]/50 hover:border-[#12141A]'
+                            ? 'bg-[#12141A] dark:bg-white border-[#12141A] dark:border-white text-white dark:text-[#12141A]'
+                            : 'bg-white/90 dark:bg-white/10 border-[#8A91A3]/50 hover:border-[#12141A] dark:hover:border-white'
                         }`}
                       >
                         {item.checked && <Check className="w-3.5 h-3.5" strokeWidth={2.5} />}
@@ -624,17 +626,17 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                         <div
                           className={`text-[14px] font-semibold truncate ${
                             item.checked
-                              ? 'line-through text-[#8A91A3]'
+                              ? 'line-through text-[#8A91A3] dark:text-[#A8B7CE]'
                               : 'text-[#12141A] dark:text-white'
                           }`}
                         >
                           {item.productName}
                         </div>
-                        <div className="text-[12px] text-[#8A91A3]">
+                        <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
                           {item.location} · {item.packingInstruction}
                         </div>
                         {item.lowStockWarning && (
-                          <div className="text-[11.5px] font-semibold text-[#D93829] mt-0.5">
+                          <div className="text-[11.5px] font-semibold text-[#D93829] dark:text-[#FF8C82] mt-0.5">
                             {item.lowStockWarning}
                           </div>
                         )}
@@ -650,12 +652,12 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
             </div>
 
             {/* Drawer Footer */}
-            <div className="pt-4 border-t border-black/8 space-y-2.5">
+            <div className="pt-4 border-t border-black/8 dark:border-white/10 space-y-2.5">
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="h-11 px-4 rounded-full bg-white/85 border border-black/10 text-[13.5px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                  className="h-11 px-4 rounded-full bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-medium text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Printer className="w-4 h-4 shrink-0" />
                   Друкувати лист
@@ -670,54 +672,56 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                     onCompleteShipment(openShipment.id);
                     setOpenShipmentId(null);
                   }}
-                  className="flex-1 h-11 px-5 rounded-full bg-[#12141A] text-white text-[13.5px] font-medium inline-flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                  className="flex-1 h-11 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13.5px] font-medium inline-flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                 >
                   {openShipment.stage === 'shipped' ? 'Вже відвантажено' : 'Відвантажити'}
                 </button>
               </div>
-              <div className="text-[12px] text-[#8A91A3] text-center">
+              <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] text-center">
                 Після відвантаження склад зменшиться
               </div>
             </div>
           </aside>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
 
       {/* + Прихід Modal */}
-      {showReceiptModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#12141A]/30 backdrop-blur-xs"
-          onClick={() => setShowReceiptModal(false)}
-        >
+      {showReceiptModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#12141A]/40 dark:bg-black/60 backdrop-blur-sm"
+            onClick={() => setShowReceiptModal(false)}
+          >
           <form
             onSubmit={handleReceiptSubmit}
             onClick={(e) => e.stopPropagation()}
             className="glass-card w-full max-w-[440px] rounded-[24px] p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-[20px] font-bold">Новий прихід на склад</h2>
+              <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">Новий прихід на склад</h2>
               <button
                 type="button"
                 onClick={() => setShowReceiptModal(false)}
                 aria-label="Закрити"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-1">
-              <label className="text-[12.5px] text-[#5D6475]" htmlFor="rec-prod">
+              <label className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="rec-prod">
                 Товар
               </label>
               <select
                 id="rec-prod"
                 value={recProductId}
                 onChange={(e) => setRecProductId(e.target.value)}
-                className="w-full h-10 px-3 rounded-[12px] bg-white/85 border border-black/10 text-[13.5px]"
+                className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none"
               >
                 {products.map((p) => (
-                  <option key={p.id} value={p.id}>
+                  <option key={p.id} value={p.id} className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
                     {p.name} ({p.unit})
                   </option>
                 ))}
@@ -726,7 +730,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-[12.5px] text-[#5D6475]" htmlFor="rec-qty">
+                <label className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="rec-qty">
                   Кількість
                 </label>
                 <input
@@ -734,11 +738,11 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                   type="number"
                   value={recQty}
                   onChange={(e) => setRecQty(e.target.value)}
-                  className="w-full h-10 px-3 rounded-[12px] bg-white/85 border border-black/10 text-[13.5px] tabular-nums"
+                  className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white tabular-nums focus:outline-none"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[12.5px] text-[#5D6475]" htmlFor="rec-amt">
+                <label className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="rec-amt">
                   Сума (грн)
                 </label>
                 <input
@@ -746,13 +750,13 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                   type="number"
                   value={recAmount}
                   onChange={(e) => setRecAmount(e.target.value)}
-                  className="w-full h-10 px-3 rounded-[12px] bg-white/85 border border-black/10 text-[13.5px] tabular-nums"
+                  className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white tabular-nums focus:outline-none"
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label className="text-[12.5px] text-[#5D6475]" htmlFor="rec-sup">
+              <label className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="rec-sup">
                 Постачальник
               </label>
               <input
@@ -760,7 +764,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                 type="text"
                 value={recSupplier}
                 onChange={(e) => setRecSupplier(e.target.value)}
-                className="w-full h-10 px-3 rounded-[12px] bg-white/85 border border-black/10 text-[13.5px]"
+                className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none"
               />
             </div>
 
@@ -768,20 +772,21 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setShowReceiptModal(false)}
-                className="h-10 px-4 rounded-full bg-white/75 border border-black/10 text-[13px] font-medium cursor-pointer"
+                className="h-10 px-4 rounded-full bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white cursor-pointer"
               >
                 Скасувати
               </button>
               <button
                 type="submit"
-                className="h-10 px-5 rounded-full bg-[#12141A] text-white text-[13px] font-medium cursor-pointer"
+                className="h-10 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-medium cursor-pointer"
               >
                 Провести прихід
               </button>
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

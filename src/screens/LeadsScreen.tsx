@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   LayoutGrid,
@@ -84,7 +85,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
     if (ch === 'Instagram') return <Instagram className="w-3.5 h-3.5 text-[#E85C90]" />;
     if (ch === 'Telegram') return <Send className="w-3.5 h-3.5 text-[#4A8FE7]" />;
     if (ch === 'Viber') return <Phone className="w-3.5 h-3.5 text-[#7C5CE6]" />;
-    return <Globe className="w-3.5 h-3.5 text-[#5D6475]" />;
+    return <Globe className="w-3.5 h-3.5 text-[#5D6475] dark:text-[#B8C5D9]" />;
   };
 
   const handleCreateLead = (e: React.FormEvent) => {
@@ -114,7 +115,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
           <MobileHeaderButton onOpen={onOpenMobileMenu} />
           <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none">
             <span className="text-[#12141A] dark:text-white">Ліди, </span>
-            <span className="text-[#8A91A3]">{activeCount} активних</span>
+            <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{activeCount} активних</span>
           </h1>
         </div>
 
@@ -160,13 +161,13 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex-1 min-w-[260px] max-w-[380px] glass-card rounded-full h-10 px-4 flex items-center gap-2">
-          <Search className="w-4 h-4 text-[#8A91A3]" />
+          <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE]" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Назва, потреба, клієнт, телефон…"
-            className="w-full bg-transparent text-[13.5px] focus:outline-none"
+            className="w-full bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
           />
         </div>
 
@@ -174,17 +175,17 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
           aria-label="Фільтр каналу"
           value={channelFilter}
           onChange={(e) => setChannelFilter(e.target.value)}
-          className="glass-card rounded-full h-10 px-4 text-[13px] font-medium focus:outline-none cursor-pointer"
+          className="glass-card rounded-full h-10 px-4 text-[13px] font-medium text-[#12141A] dark:text-white focus:outline-none cursor-pointer"
         >
-          <option value="Усі канали">Усі канали</option>
-          <option value="Telegram">Telegram</option>
-          <option value="Instagram">Instagram</option>
-          <option value="Viber">Viber</option>
-          <option value="WhatsApp">WhatsApp</option>
-          <option value="Сайт (форма)">Сайт (форма)</option>
+          <option value="Усі канали" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Усі канали</option>
+          <option value="Telegram" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Telegram</option>
+          <option value="Instagram" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Instagram</option>
+          <option value="Viber" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Viber</option>
+          <option value="WhatsApp" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">WhatsApp</option>
+          <option value="Сайт (форма)" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Сайт (форма)</option>
         </select>
 
-        <label className="inline-flex items-center gap-2 text-[13px] text-[#4B5263] dark:text-[#B5BDCE] cursor-pointer">
+        <label className="inline-flex items-center gap-2 text-[13px] text-[#4B5263] dark:text-[#C5D2E6] cursor-pointer">
           <button
             type="button"
             role="switch"
@@ -204,8 +205,8 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
         </label>
 
         <div className="flex items-center gap-2 ml-auto">
-          <span className="text-[12.5px] text-[#8A91A3]">Порядок</span>
-          <span className="glass-card rounded-full h-9 px-3.5 inline-flex items-center justify-center text-[12.5px] font-medium">
+          <span className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">Порядок</span>
+          <span className="glass-card rounded-full h-9 px-3.5 inline-flex items-center justify-center text-[12.5px] font-medium text-[#12141A] dark:text-white">
             За активністю
           </span>
         </div>
@@ -246,33 +247,33 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                         ? 'bg-[#FFF5D6]/65 dark:bg-[#E5A924]/15 border-[#E5A924]/55'
                         : col.cardStyle === 'dashed'
                         ? 'bg-white/75 dark:bg-white/5 border-dashed border-[#8A91A3]/45'
-                        : 'bg-white/92 dark:bg-white/10 border-white';
+                        : 'bg-white/92 dark:bg-white/10 border-white dark:border-white/12';
 
                     return (
                       <div
                         key={lead.id}
                         className={`rounded-[16px] p-3.5 border transition-shadow hover:shadow-md min-w-0 overflow-hidden ${cardClass}`}
                       >
-                        <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#5D6475] dark:text-[#B5BDCE]">
+                        <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#5D6475] dark:text-[#C5D2E6]">
                           <span className="inline-flex items-center gap-1.5 font-medium min-w-0 truncate">
                             {renderChannelIcon(lead.channel)}
                             <span className="truncate">{lead.channel}</span>
                           </span>
-                          <span className="tabular-nums text-[#8A91A3]">{lead.date}</span>
+                          <span className="tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">{lead.date}</span>
                         </div>
 
                         <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white mt-1.5">
                           {lead.clientName}
                         </div>
 
-                        <div className="text-[12px] text-[#8A91A3] mt-1 line-clamp-2">
+                        <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1 line-clamp-2">
                           {lead.need}
                         </div>
 
                         <div className="mt-3 flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
                             {lead.callbackDate && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[11px] font-semibold tabular-nums">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[11px] font-semibold tabular-nums">
                                 <Phone className="w-3 h-3" />
                                 {lead.callbackDate}
                               </span>
@@ -288,12 +289,12 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
 
                           <div className="flex items-center gap-2 text-[11.5px] tabular-nums">
                             {lead.overdueTasksCount && (
-                              <span className="inline-flex items-center gap-0.5 text-[#D93829] font-semibold">
+                              <span className="inline-flex items-center gap-0.5 text-[#D93829] dark:text-[#FF8C82] font-semibold">
                                 <CheckSquare className="w-3.5 h-3.5" />
                                 {lead.overdueTasksCount}
                               </span>
                             )}
-                            <span className="inline-flex items-center gap-0.5 text-[#8A91A3]">
+                            <span className="inline-flex items-center gap-0.5 text-[#8A91A3] dark:text-[#A8B7CE]">
                               <CheckSquare className="w-3.5 h-3.5" />
                               {lead.tasksCount}
                             </span>
@@ -307,7 +308,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setNewLeadModalStage(col.stage)}
-                  className="w-full h-9 rounded-[12px] border border-dashed border-[#8A91A3]/45 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B5BDCE] hover:bg-white/60 transition-colors cursor-pointer inline-flex items-center justify-center"
+                  className="w-full h-9 rounded-[12px] border border-dashed border-[#8A91A3]/45 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9] hover:bg-white/60 dark:hover:bg-white/10 transition-colors cursor-pointer inline-flex items-center justify-center"
                 >
                   + додати
                 </button>
@@ -319,7 +320,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
         <div className="glass-card rounded-[24px] p-4 overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="text-[12px] text-[#8A91A3] border-b border-black/5">
+              <tr className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/5 dark:border-white/10">
                 <th className="py-3 px-3 font-medium">Клієнт</th>
                 <th className="py-3 px-3 font-medium">Канал</th>
                 <th className="py-3 px-3 font-medium">Потреба</th>
@@ -327,12 +328,12 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                 <th className="py-3 px-3 font-medium">Дія</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-black/5 text-[13.5px]">
+            <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px] text-[#12141A] dark:text-white">
               {filteredLeads.map((l) => (
                 <tr key={l.id} className="h-[56px]">
                   <td className="px-3 font-semibold">{l.clientName}</td>
                   <td className="px-3">{l.channel}</td>
-                  <td className="px-3 text-[#5D6475]">{l.need}</td>
+                  <td className="px-3 text-[#5D6475] dark:text-[#B8C5D9]">{l.need}</td>
                   <td className="px-3 font-semibold tabular-nums">
                     {formatCurrencyUk(l.estimatedAmount)}
                   </td>
@@ -340,7 +341,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => onConvertLeadToOrder(l)}
-                      className="px-3 h-8 rounded-full bg-[#12141A] text-white text-[12px] font-medium cursor-pointer"
+                      className="px-3 h-8 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-medium cursor-pointer"
                     >
                       Створити замовлення
                     </button>
@@ -353,30 +354,31 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
       )}
 
       {/* Add Lead Modal */}
-      {newLeadModalStage && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#12141A]/30 backdrop-blur-xs"
-          onClick={() => setNewLeadModalStage(null)}
-        >
+      {newLeadModalStage &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#12141A]/40 dark:bg-black/60 backdrop-blur-sm"
+            onClick={() => setNewLeadModalStage(null)}
+          >
           <form
             onSubmit={handleCreateLead}
             onClick={(e) => e.stopPropagation()}
             className="glass-card w-full max-w-[440px] rounded-[24px] p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-[20px] font-bold">Новий лід</h2>
+              <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">Новий лід</h2>
               <button
                 type="button"
                 onClick={() => setNewLeadModalStage(null)}
                 aria-label="Закрити"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-1">
-              <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="lead-client">
+              <label className="text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="lead-client">
                 Покупець
               </label>
               <input
@@ -386,30 +388,30 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                 value={formClient}
                 onChange={(e) => setFormClient(e.target.value)}
                 placeholder="Наприклад: Андрій Коваленко"
-                className="w-full h-10 px-3.5 rounded-[12px] bg-white/85 border border-black/10 text-[14px] focus:outline-none"
+                className="w-full h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="lead-channel">
+                <label className="text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="lead-channel">
                   Канал
                 </label>
                 <select
                   id="lead-channel"
                   value={formChannel}
                   onChange={(e) => setFormChannel(e.target.value as Lead['channel'])}
-                  className="w-full h-10 px-3 rounded-[12px] bg-white/85 border border-black/10 text-[13.5px] focus:outline-none"
+                  className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none"
                 >
-                  <option value="Telegram">Telegram</option>
-                  <option value="Instagram">Instagram</option>
-                  <option value="Viber">Viber</option>
-                  <option value="WhatsApp">WhatsApp</option>
-                  <option value="Сайт (форма)">Сайт (форма)</option>
+                  <option value="Telegram" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Telegram</option>
+                  <option value="Instagram" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Instagram</option>
+                  <option value="Viber" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Viber</option>
+                  <option value="WhatsApp" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">WhatsApp</option>
+                  <option value="Сайт (форма)" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Сайт (форма)</option>
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="lead-phone">
+                <label className="text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="lead-phone">
                   Телефон
                 </label>
                 <input
@@ -417,13 +419,13 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                   type="text"
                   value={formPhone}
                   onChange={(e) => setFormPhone(e.target.value)}
-                  className="w-full h-10 px-3 rounded-[12px] bg-white/85 border border-black/10 text-[13.5px] focus:outline-none"
+                  className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none"
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="lead-need">
+              <label className="text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="lead-need">
                 Потреба
               </label>
               <textarea
@@ -433,7 +435,7 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
                 value={formNeed}
                 onChange={(e) => setFormNeed(e.target.value)}
                 placeholder="Що саме цікавить: розливне, пляшкове, снеки, самовивіз…"
-                className="w-full p-3 rounded-[12px] bg-white/85 border border-black/10 text-[13.5px] focus:outline-none"
+                className="w-full p-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
               />
             </div>
 
@@ -441,20 +443,21 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setNewLeadModalStage(null)}
-                className="h-10 px-4 rounded-full bg-white/70 border border-black/10 text-[13px] font-medium cursor-pointer"
+                className="h-10 px-4 rounded-full bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white cursor-pointer"
               >
                 Скасувати
               </button>
               <button
                 type="submit"
-                className="h-10 px-5 rounded-full bg-[#12141A] text-white text-[13px] font-medium cursor-pointer"
+                className="h-10 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-medium cursor-pointer"
               >
                 Додати лід
               </button>
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

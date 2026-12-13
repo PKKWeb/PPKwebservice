@@ -229,20 +229,20 @@ export const WeeklyBarChart: React.FC<WeeklyBarChartProps> = ({
       {/* Dotted horizontal gridlines */}
       <div className="relative h-[168px] flex flex-col justify-between">
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-[#8A91A3] w-[68px] shrink-0 tabular-nums">
+          <span className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] w-[68px] shrink-0 tabular-nums">
             {topLabel}
           </span>
-          <div className="flex-1 border-t border-dotted border-[#8A91A3]/35" />
+          <div className="flex-1 border-t border-dotted border-[#8A91A3]/45 dark:border-white/20" />
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-[#8A91A3] w-[68px] shrink-0 tabular-nums">
+          <span className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] w-[68px] shrink-0 tabular-nums">
             {midLabel}
           </span>
-          <div className="flex-1 border-t border-dotted border-[#8A91A3]/35" />
+          <div className="flex-1 border-t border-dotted border-[#8A91A3]/45 dark:border-white/20" />
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-[#8A91A3] w-[68px] shrink-0 tabular-nums">0</span>
-          <div className="flex-1 border-t border-black/10 dark:border-white/10" />
+          <span className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] w-[68px] shrink-0 tabular-nums">0</span>
+          <div className="flex-1 border-t border-black/10 dark:border-white/15" />
         </div>
 
         {/* Bars */}
@@ -275,7 +275,7 @@ export const WeeklyBarChart: React.FC<WeeklyBarChartProps> = ({
         {bars.map((bar, idx) => (
           <span
             key={idx}
-            className="flex-1 text-center text-[11px] text-[#8A91A3] truncate tabular-nums"
+            className="flex-1 text-center text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] truncate tabular-nums"
           >
             {bar.label}
           </span>
@@ -326,7 +326,7 @@ export const FinanceDailyChart: React.FC<FinanceDailyChartProps> = ({ days }) =>
           const y = getY(g.val);
           return (
             <g key={g.val}>
-              <text x="0" y={y + 4} fill="#8A91A3" fontSize="11">
+              <text x="0" y={y + 4} className="fill-[#6C788C] dark:fill-[#A8B7CE]" fontSize="11">
                 {g.label}
               </text>
               <line
@@ -334,7 +334,7 @@ export const FinanceDailyChart: React.FC<FinanceDailyChartProps> = ({ days }) =>
                 y1={y}
                 x2={chartWidth - padRight}
                 y2={y}
-                stroke={g.val === 0 ? 'rgba(138,145,163,0.28)' : 'rgba(138,145,163,0.32)'}
+                stroke={g.val === 0 ? 'rgba(168,183,206,0.35)' : 'rgba(168,183,206,0.28)'}
                 strokeDasharray={g.val === 0 ? undefined : '2 4'}
               />
             </g>
@@ -345,7 +345,7 @@ export const FinanceDailyChart: React.FC<FinanceDailyChartProps> = ({ days }) =>
         <path
           d={prevPath}
           fill="none"
-          stroke="#9CA3B5"
+          className="stroke-[#9CA3B5] dark:stroke-[#7F94B0]"
           strokeWidth="1.5"
           strokeDasharray="4 4"
         />
@@ -373,12 +373,12 @@ export const FinanceDailyChart: React.FC<FinanceDailyChartProps> = ({ days }) =>
         <path d={profitPath} fill="none" stroke="#E5A924" strokeWidth="2.2" />
         {days.map((d, i) => (
           <g key={`m-${d.day}`}>
-            <circle cx={getX(i)} cy={getY(d.profit)} r="3.5" fill="#12141A" />
+            <circle cx={getX(i)} cy={getY(d.profit)} r="3.5" className="fill-[#12141A] dark:fill-[#F4C44E]" />
             <text
               x={getX(i)}
               y={chartHeight + 8}
               textAnchor="middle"
-              fill="#8A91A3"
+              className="fill-[#6C788C] dark:fill-[#A8B7CE]"
               fontSize="11"
             >
               {d.day}

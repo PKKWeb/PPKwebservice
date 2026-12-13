@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   Plus,
@@ -198,15 +199,15 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           <MobileHeaderButton onOpen={onOpenMobileMenu} />
           <h1 className="text-[28px] md:text-[40px] font-bold tracking-[-0.02em] leading-none truncate">
             <span className="text-[#12141A] dark:text-white">Каса, </span>
-            <span className="text-[#8A91A3]">
+            <span className="text-[#8A91A3] dark:text-[#A8B7CE]">
               точка «{effectiveOutlet.replace('Точка «', '').replace('»', '')}»
             </span>
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="px-3.5 py-1.5 rounded-full bg-[#FFF5D6] text-[#7A5400] text-[12.5px] font-semibold inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#D93829]" />
+          <span className="px-3.5 py-1.5 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/20 text-[#7A5400] dark:text-[#FCD36A] border border-[#E5A924]/25 text-[12.5px] font-semibold inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#D93829] dark:bg-[#FF7367]" />
             офлайн: {outletReceipts.length} чеків локації
           </span>
 
@@ -226,10 +227,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               aria-label="Вибрати точку продажу"
               value={effectiveOutlet}
               onChange={(e) => setOutlet(e.target.value as RetailOutlet)}
-              className="hidden md:block glass-card rounded-full h-10 px-4 text-[13px] font-medium focus:outline-none cursor-pointer"
+              className="hidden md:block glass-card rounded-full h-10 px-4 text-[13px] font-medium text-[#12141A] dark:text-white focus:outline-none cursor-pointer"
             >
               {RETAIL_OUTLETS.map((ro) => (
-                <option key={ro} value={ro}>
+                <option key={ro} value={ro} className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
                   {ro}
                 </option>
               ))}
@@ -239,7 +240,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           <button
             type="button"
             onClick={handleDownload1CCsv}
-            className="hidden md:inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 text-[13px] font-medium hover:bg-white cursor-pointer whitespace-nowrap shrink-0"
+            className="hidden md:inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-4 h-4 shrink-0" />
             Вивантажити в 1С
@@ -253,13 +254,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         {/* Left 2/3: Search + Categories + 150px Glass Product Tiles */}
         <div className="col-span-8 space-y-3.5 min-w-0">
           <div className="glass-card rounded-full h-12 px-4 flex items-center gap-3">
-            <Search className="w-4 h-4 text-[#8A91A3] shrink-0" />
+            <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Скануйте штрихкод або введіть назву"
-              className="w-full min-w-0 bg-transparent text-[14.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+              className="w-full min-w-0 bg-transparent text-[14.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#A8B7CE] focus:outline-none"
             />
           </div>
 
@@ -295,14 +296,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                       {p.name}
                     </div>
                     {(p.unit === 'л' || p.unit === 'кг') && (
-                      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-bold leading-none shrink-0">
+                      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-bold leading-none shrink-0">
                         {p.unit}
                       </span>
                     )}
                   </div>
 
                   <div className="space-y-1 pt-2 w-full min-w-0">
-                    <div className="text-[11.5px] text-[#8A91A3] tabular-nums truncate">
+                    <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums truncate">
                       На точці: {formatQtyUk(stock, p.unit)}
                     </div>
                     <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums truncate">
@@ -325,14 +326,14 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               type="button"
               onClick={() => setCart([])}
               aria-label="Очистити чек"
-              className="w-8 h-8 rounded-full hover:bg-white/70 inline-flex items-center justify-center text-[#8A91A3] cursor-pointer shrink-0"
+              className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/15 inline-flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer shrink-0"
             >
               <Trash2 className="w-4 h-4" />
             </button>
           </div>
 
           {cart.length === 0 ? (
-            <div className="py-10 text-center text-[13.5px] text-[#8A91A3]">
+            <div className="py-10 text-center text-[13.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
               Додайте позиції з каталогу ліворуч
             </div>
           ) : (
@@ -348,7 +349,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12px] text-[#8A91A3] tabular-nums">
+                    <span className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                       {formatCurrencyUk(item.price, 2)} / {item.unit} ×{' '}
                       {formatQtyUk(item.qty, item.unit)}
                     </span>
@@ -357,7 +358,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                         type="button"
                         onClick={() => updateCartQty(item.productId, -1)}
                         aria-label={`Зменшити кількість ${item.name}`}
-                        className="w-7 h-7 rounded-full bg-white/85 dark:bg-white/15 border border-black/10 text-[#12141A] dark:text-white inline-flex items-center justify-center cursor-pointer shrink-0"
+                        className="w-7 h-7 rounded-full bg-white/85 dark:bg-white/15 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white inline-flex items-center justify-center cursor-pointer shrink-0"
                       >
                         <Minus className="w-3.5 h-3.5" />
                       </button>
@@ -365,7 +366,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                         type="button"
                         onClick={() => updateCartQty(item.productId, 1)}
                         aria-label={`Збільшити кількість ${item.name}`}
-                        className="w-7 h-7 rounded-full bg-white/85 dark:bg-white/15 border border-black/10 text-[#12141A] dark:text-white inline-flex items-center justify-center cursor-pointer shrink-0"
+                        className="w-7 h-7 rounded-full bg-white/85 dark:bg-white/15 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white inline-flex items-center justify-center cursor-pointer shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </button>
@@ -378,7 +379,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
           <div className="pt-3 border-t border-black/8 dark:border-white/10 space-y-3">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[14px] text-[#8A91A3]">Разом</span>
+              <span className="text-[14px] text-[#8A91A3] dark:text-[#A8B7CE]">Разом</span>
               <span className="text-[clamp(24px,2.1vw,32px)] font-bold tracking-tight text-[#12141A] dark:text-white tabular-nums truncate">
                 {formatCurrencyUk(cartTotal, 2)}
               </span>
@@ -414,19 +415,60 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       </div>
       )}
 
-      {/* MOBILE POS LAYOUT (390x844 power outage mode) */}
+      {/* MOBILE POS LAYOUT (<768px power outage mode) */}
       {isMobileViewport && (
       <div className="space-y-3">
+        <div className="glass-card rounded-full p-1 grid grid-cols-3 gap-1">
+          {[
+            { id: 'sale', label: 'Продаж', icon: ShoppingBag },
+            { id: 'journal', label: 'Журнал', icon: ReceiptIcon },
+            { id: 'catalog', label: 'Каталог', icon: Package },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = mobileTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMobileTab(tab.id as typeof mobileTab)}
+                className={`h-9 rounded-full flex items-center justify-center gap-1.5 text-[12.5px] font-semibold cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                    : 'text-[#5D6475] dark:text-[#B5BDCE]'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {cart.length > 0 && mobileTab === 'sale' && (
+          <div className="glass-card rounded-[18px] px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="text-[12.5px] font-semibold text-[#12141A] dark:text-white tabular-nums truncate">
+              Чек № {nextReceiptNumber} · {cart.length} поз. · {formatCurrencyUk(cartTotal, 2)}
+            </div>
+            <button
+              type="button"
+              onClick={handleCompleteSale}
+              className="h-9 px-3.5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-semibold shrink-0 cursor-pointer"
+            >
+              Записати
+            </button>
+          </div>
+        )}
+
         {mobileTab === 'sale' && (
           <>
             <div className="glass-card rounded-full h-11 px-4 flex items-center gap-2">
-              <Search className="w-4 h-4 text-[#8A91A3]" />
+              <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE]" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Штрихкод або назва…"
-                className="w-full bg-transparent text-[14px] focus:outline-none"
+                className="w-full bg-transparent text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
               />
             </div>
 
@@ -437,7 +479,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   type="button"
                   onClick={() => setCategory(cat)}
                   className={`h-8 px-3 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                    category === cat ? 'bg-[#12141A] text-white' : 'glass-card text-[#5D6475]'
+                    category === cat
+                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                      : 'glass-card text-[#5D6475] dark:text-[#B5BDCE]'
                   }`}
                 >
                   {cat}
@@ -445,23 +489,23 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               ))}
             </div>
 
-            <div className="glass-card rounded-[20px] divide-y divide-black/6">
+            <div className="glass-card rounded-[20px] divide-y divide-black/6 dark:divide-white/10">
               {filteredProducts.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => handleTileClick(p)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer"
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-white/50 dark:hover:bg-white/5 transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="text-[14px] font-semibold text-[#12141A] truncate">
+                    <div className="text-[14px] font-semibold text-[#12141A] dark:text-white truncate">
                       {p.name}
                     </div>
-                    <div className="text-[12px] text-[#8A91A3] tabular-nums">
+                    <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                       Залишок: {formatQtyUk(getOutletStock(p), p.unit)}
                     </div>
                   </div>
-                  <div className="text-[13.5px] font-bold text-[#12141A] tabular-nums shrink-0">
+                  <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white tabular-nums shrink-0">
                     {formatCurrencyUk(p.price, 2)} / {p.unit}
                   </div>
                 </button>
@@ -473,27 +517,27 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         {mobileTab === 'journal' && (
           <div className="space-y-3">
             <div className="glass-card rounded-[20px] p-4 space-y-3">
-              <div className="text-[14px] font-semibold text-[#12141A] tabular-nums">
+              <div className="text-[14px] font-semibold text-[#12141A] dark:text-white tabular-nums">
                 {unexportedReceipts.length} чеків ·{' '}
                 {formatCurrencyUk(unexportedSum, 2)} не вивантажено в 1С ({effectiveOutlet})
               </div>
               <button
                 type="button"
                 onClick={handleDownload1CCsv}
-                className="w-full h-11 rounded-full bg-[#12141A] text-white text-[14px] font-semibold cursor-pointer"
+                className="w-full h-11 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[14px] font-semibold cursor-pointer"
               >
                 Вивантажити в 1С
               </button>
             </div>
 
-            <div className="glass-card rounded-[20px] divide-y divide-black/6">
+            <div className="glass-card rounded-[20px] divide-y divide-black/6 dark:divide-white/10">
               {outletReceipts.map((r) => (
-                <div key={r.id} className="px-4 py-3 flex items-center justify-between text-[13px]">
+                <div key={r.id} className="px-4 py-3 flex items-center justify-between text-[13px] text-[#12141A] dark:text-white">
                   <div>
                     <div className="font-semibold">
                       Чек №{r.number} · {r.paymentMethod}
                     </div>
-                    <div className="text-[11.5px] text-[#8A91A3]">
+                    <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                       {r.time} · {r.items.length} поз.
                     </div>
                   </div>
@@ -505,12 +549,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         )}
 
         {mobileTab === 'catalog' && (
-          <div className="glass-card rounded-[20px] divide-y divide-black/6">
+          <div className="glass-card rounded-[20px] divide-y divide-black/6 dark:divide-white/10">
             {products.map((p) => (
-              <div key={p.id} className="px-4 py-3 flex items-center justify-between text-[13px]">
+              <div key={p.id} className="px-4 py-3 flex items-center justify-between text-[13px] text-[#12141A] dark:text-white">
                 <div>
                   <div className="font-semibold">{p.name}</div>
-                  <div className="text-[11.5px] text-[#8A91A3]">{p.code1C}</div>
+                  <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">{p.code1C}</div>
                 </div>
                 <div className="font-bold tabular-nums">{formatCurrencyUk(p.price, 2)}</div>
               </div>
@@ -518,141 +562,102 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           </div>
         )}
 
-        {/* Mobile Sticky Cart Bar + Bottom Tab Bar */}
-        <div className="fixed bottom-0 left-0 right-0 z-40 p-2.5 space-y-2 bg-white/80 backdrop-blur-md border-t border-white">
-          {cart.length > 0 && mobileTab === 'sale' && (
-            <div className="rounded-full bg-white/95 border border-black/10 px-4 py-2 flex items-center justify-between gap-2 shadow-sm">
-              <div className="text-[12.5px] font-semibold text-[#12141A] tabular-nums truncate">
-                Чек № {nextReceiptNumber} · {cart.length} поз. · {formatCurrencyUk(cartTotal, 2)}
-              </div>
-              <button
-                type="button"
-                onClick={handleCompleteSale}
-                className="h-8 px-3.5 rounded-full bg-[#12141A] text-white text-[12px] font-semibold shrink-0 cursor-pointer"
-              >
-                Записати продаж
-              </button>
-            </div>
-          )}
-
-          <div className="grid grid-cols-3 gap-1">
-            {[
-              { id: 'sale', label: 'Продаж', icon: ShoppingBag },
-              { id: 'journal', label: 'Журнал', icon: ReceiptIcon },
-              { id: 'catalog', label: 'Каталог', icon: Package },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const active = mobileTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setMobileTab(tab.id as typeof mobileTab)}
-                  className={`h-10 rounded-full flex items-center justify-center gap-1.5 text-[12.5px] font-medium cursor-pointer ${
-                    active ? 'bg-[#12141A] text-white' : 'text-[#5D6475]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
       </div>
       )}
 
-      {/* Bottom Sheet / Modal for Volume (Об’єм) or Weight */}
-      {sheetProduct && (
-        <div
-          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#12141A]/30 backdrop-blur-xs p-0 md:p-4"
-          onClick={() => setSheetProduct(null)}
-        >
+      {/* Bottom Sheet / Modal for Volume (Об’єм) or Weight (portaled above sidebar active bridge & dock) */}
+      {sheetProduct &&
+        createPortal(
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={sheetProduct.unit === 'л' ? 'Об’єм' : 'Вага'}
-            onClick={(e) => e.stopPropagation()}
-            className="glass-card w-full max-w-[440px] rounded-t-[24px] md:rounded-[24px] p-6 space-y-4 shadow-2xl"
+            className="fixed inset-0 z-[70] flex items-end md:items-center justify-center bg-[#12141A]/40 dark:bg-black/60 backdrop-blur-sm p-0 md:p-4"
+            onClick={() => setSheetProduct(null)}
           >
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-[12px] font-semibold text-[#8A91A3]">
-                  {sheetProduct.unit === 'л' ? 'Об’єм' : 'Вага'}
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={sheetProduct.unit === 'л' ? 'Об’єм' : 'Вага'}
+              onClick={(e) => e.stopPropagation()}
+              className="glass-card w-full max-w-[440px] rounded-t-[24px] md:rounded-[24px] p-6 space-y-4 shadow-2xl dark:bg-[#162235]/95 dark:border-white/15"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[12px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE]">
+                    {sheetProduct.unit === 'л' ? 'Об’єм' : 'Вага'}
+                  </div>
+                  <h3 className="text-[18px] font-bold text-[#12141A] dark:text-white">
+                    {sheetProduct.name}
+                  </h3>
                 </div>
-                <h3 className="text-[18px] font-bold text-[#12141A] dark:text-white">
-                  {sheetProduct.name}
-                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSheetProduct(null)}
+                  aria-label="Закрити вибір об’єму"
+                  className="w-8 h-8 rounded-full bg-white/80 dark:bg-white/10 text-[#12141A] dark:text-white flex items-center justify-center cursor-pointer hover:bg-black/5 dark:hover:bg-white/20 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
+
+              <div className="flex flex-wrap gap-2">
+                {(sheetProduct.unit === 'л'
+                  ? ['0.5', '1', '1.5', '2', '5']
+                  : ['0.2', '0.3', '0.5', '1', '2']
+                ).map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setSheetQty(val)}
+                    className={`h-9 px-3.5 rounded-full text-[13px] font-semibold cursor-pointer tabular-nums transition-colors ${
+                      sheetQty === val
+                        ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                        : 'bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white'
+                    }`}
+                  >
+                    {val.replace('.', ',')} {sheetProduct.unit}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-1">
+                <div className="flex-1">
+                  <label className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]" htmlFor="pos-qty-input">
+                    Кількість ({sheetProduct.unit})
+                  </label>
+                  <input
+                    id="pos-qty-input"
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    value={sheetQty}
+                    onChange={(e) => setSheetQty(e.target.value)}
+                    className="w-full h-11 px-3.5 mt-1 rounded-[14px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white text-[16px] font-bold tabular-nums focus:outline-none"
+                  />
+                </div>
+                <div className="text-right">
+                  <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">Сума</div>
+                  <div className="text-[22px] font-bold text-[#12141A] dark:text-white tabular-nums">
+                    {formatCurrencyUk((Number(sheetQty) || 0) * sheetProduct.price, 2)}
+                  </div>
+                </div>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setSheetProduct(null)}
-                aria-label="Закрити вибір об’єму"
-                className="w-8 h-8 rounded-full bg-white/80 flex items-center justify-center cursor-pointer"
+                onClick={() => {
+                  const qtyNum = Number(sheetQty) || 0;
+                  if (qtyNum > 0) {
+                    addItemToCart(sheetProduct, qtyNum);
+                  }
+                  setSheetProduct(null);
+                }}
+                className="w-full h-11 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[14px] font-semibold inline-flex items-center justify-center cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                Додати в чек
               </button>
             </div>
-
-            <div className="flex flex-wrap gap-2">
-              {(sheetProduct.unit === 'л'
-                ? ['0.5', '1', '1.5', '2', '5']
-                : ['0.2', '0.3', '0.5', '1', '2']
-              ).map((val) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => setSheetQty(val)}
-                  className={`h-9 px-3.5 rounded-full text-[13px] font-semibold cursor-pointer tabular-nums ${
-                    sheetQty === val
-                      ? 'bg-[#12141A] text-white'
-                      : 'bg-white/85 border border-black/10 text-[#12141A]'
-                  }`}
-                >
-                  {val.replace('.', ',')} {sheetProduct.unit}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between gap-4 pt-1">
-              <div className="flex-1">
-                <label className="text-[11.5px] text-[#8A91A3]" htmlFor="pos-qty-input">
-                  Кількість ({sheetProduct.unit})
-                </label>
-                <input
-                  id="pos-qty-input"
-                  type="number"
-                  step="0.1"
-                  min="0.1"
-                  value={sheetQty}
-                  onChange={(e) => setSheetQty(e.target.value)}
-                  className="w-full h-11 px-3.5 mt-1 rounded-[14px] bg-white/90 border border-black/10 text-[16px] font-bold tabular-nums focus:outline-none"
-                />
-              </div>
-              <div className="text-right">
-                <div className="text-[11.5px] text-[#8A91A3]">Сума</div>
-                <div className="text-[22px] font-bold text-[#12141A] dark:text-white tabular-nums">
-                  {formatCurrencyUk((Number(sheetQty) || 0) * sheetProduct.price, 2)}
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                const qtyNum = Number(sheetQty) || 0;
-                if (qtyNum > 0) {
-                  addItemToCart(sheetProduct, qtyNum);
-                }
-                setSheetProduct(null);
-              }}
-              className="w-full h-11 rounded-full bg-[#12141A] text-white text-[14px] font-semibold inline-flex items-center justify-center cursor-pointer"
-            >
-              Додати в чек
-            </button>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

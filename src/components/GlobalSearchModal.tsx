@@ -99,7 +99,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-[#12141A]/25 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-[#12141A]/30 dark:bg-black/60 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
@@ -109,21 +109,21 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         className="glass-card w-full max-w-[640px] rounded-[24px] p-4 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 px-3 py-2.5 rounded-[16px] bg-white/80 dark:bg-white/10 border border-white">
-          <Search className="w-4 h-4 text-[#8A91A3]" />
+        <div className="flex items-center gap-3 px-3 py-2.5 rounded-[16px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15">
+          <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Пошук по доступних розділах…"
-            className="w-full bg-transparent text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+            className="w-full bg-transparent text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
             aria-label="Закрити пошук"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -132,7 +132,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         <div className="mt-3 max-h-[380px] overflow-y-auto space-y-3 pr-1">
           {results.matchedOrders.length > 0 && (
             <div>
-              <div className="text-[11px] font-semibold text-[#8A91A3] px-2 mb-1">
+              <div className="text-[11px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE] px-2 mb-1">
                 Замовлення
               </div>
               {results.matchedOrders.map((o) => (
@@ -151,7 +151,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                       {o.number} {o.clientName}
                     </span>
                   </span>
-                  <span className="text-[13px] font-medium text-[#8A91A3] tabular-nums">
+                  <span className="text-[13px] font-medium text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                     {formatCurrencyUk(o.amount, 2)}
                   </span>
                 </button>
@@ -161,7 +161,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
           {results.matchedClients.length > 0 && (
             <div>
-              <div className="text-[11px] font-semibold text-[#8A91A3] px-2 mb-1">
+              <div className="text-[11px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE] px-2 mb-1">
                 Клієнти
               </div>
               {results.matchedClients.map((c) => (
@@ -180,7 +180,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                       {c.name}
                     </span>
                   </span>
-                  <span className="text-[12px] text-[#8A91A3]">{c.phone}</span>
+                  <span className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">{c.phone}</span>
                 </button>
               ))}
             </div>
@@ -188,7 +188,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
           {results.matchedProducts.length > 0 && (
             <div>
-              <div className="text-[11px] font-semibold text-[#8A91A3] px-2 mb-1">
+              <div className="text-[11px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE] px-2 mb-1">
                 Товари та склад
               </div>
               {results.matchedProducts.map((p) => (
@@ -207,7 +207,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                       {p.name}
                     </span>
                   </span>
-                  <span className="text-[12px] text-[#8A91A3] tabular-nums">
+                  <span className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                     Склад: {p.stockWarehouse} {p.unit}
                   </span>
                 </button>
@@ -217,7 +217,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
           {results.matchedLeads.length > 0 && (
             <div>
-              <div className="text-[11px] font-semibold text-[#8A91A3] px-2 mb-1">
+              <div className="text-[11px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE] px-2 mb-1">
                 Ліди
               </div>
               {results.matchedLeads.map((l) => (
@@ -231,12 +231,12 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   className="w-full flex items-center justify-between px-3 py-2 rounded-[12px] hover:bg-white/75 dark:hover:bg-white/10 text-left transition-colors cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5">
-                    <Target className="w-4 h-4 text-[#004B9B]" />
+                    <Target className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8]" />
                     <span className="text-[13.5px] font-medium text-[#12141A] dark:text-white">
                       {l.clientName}
                     </span>
                   </span>
-                  <span className="text-[12px] text-[#8A91A3] truncate max-w-[220px]">
+                  <span className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] truncate max-w-[220px]">
                     {l.need}
                   </span>
                 </button>

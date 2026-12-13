@@ -83,7 +83,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#5D6475] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#5D6475] dark:text-[#B8C5D9] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Замовлення
@@ -103,7 +103,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   className="appearance-none max-w-full truncate h-8 pl-6 pr-7 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium cursor-pointer focus:outline-none"
                 >
                   {STEPPER_STAGES.map((st) => (
-                    <option key={st.stage} value={st.stage} className="text-[#12141A]">
+                    <option key={st.stage} value={st.stage} className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
                       {st.label}
                     </option>
                   ))}
@@ -124,7 +124,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 {order.paymentStatus === 'paid' ? 'Оплачено' : 'Не оплачено'}
               </button>
 
-              <span className="h-8 px-3.5 rounded-full bg-white/70 dark:bg-white/10 border border-black/10 text-[12.5px] text-[#4B5263] dark:text-[#D1D6E3] inline-flex items-center gap-1.5">
+              <span className="h-8 px-3.5 rounded-full bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] text-[#4B5263] dark:text-[#D1D6E3] inline-flex items-center gap-1.5">
                 Джерело {order.source}
               </span>
             </div>
@@ -133,19 +133,19 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           {/* Right Date Pills + Actions */}
           <div className="flex flex-col items-start lg:items-end gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="h-9 px-3 rounded-[12px] bg-white/75 dark:bg-white/10 border border-black/8 flex items-center gap-2 text-[12.5px]">
-                <span className="text-[#8A91A3]">Дата</span>
+              <div className="h-9 px-3 rounded-[12px] bg-white/75 dark:bg-white/10 border border-black/8 dark:border-white/15 flex items-center gap-2 text-[12.5px]">
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Дата</span>
                 <span className="font-semibold tabular-nums text-[#12141A] dark:text-white">
                   {order.date}.2026
                 </span>
-                <Calendar className="w-3.5 h-3.5 text-[#8A91A3]" />
+                <Calendar className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE]" />
               </div>
-              <div className="h-9 px-3 rounded-[12px] bg-white/75 dark:bg-white/10 border border-black/8 flex items-center gap-2 text-[12.5px]">
-                <span className="text-[#8A91A3]">Готовність</span>
+              <div className="h-9 px-3 rounded-[12px] bg-white/75 dark:bg-white/10 border border-black/8 dark:border-white/15 flex items-center gap-2 text-[12.5px]">
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Готовність</span>
                 <span className="font-semibold tabular-nums text-[#12141A] dark:text-white">
                   11.12.2026
                 </span>
-                <Calendar className="w-3.5 h-3.5 text-[#8A91A3]" />
+                <Calendar className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE]" />
               </div>
             </div>
 
@@ -153,7 +153,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeStage(order.id, 'new')}
-                className="h-9 px-4 rounded-full bg-white/75 dark:bg-white/10 border border-black/10 text-[13px] font-medium inline-flex items-center justify-center gap-1.5 hover:bg-white cursor-pointer whitespace-nowrap"
+                className="h-9 px-4 rounded-full bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white inline-flex items-center justify-center gap-1.5 hover:bg-white dark:hover:bg-white/15 cursor-pointer whitespace-nowrap"
               >
                 <Copy className="w-3.5 h-3.5 shrink-0" />
                 Повторити
@@ -161,7 +161,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               <button
                 type="button"
                 aria-label="Додаткові дії"
-                className="w-9 h-9 rounded-full bg-white/75 dark:bg-white/10 border border-black/10 inline-flex items-center justify-center hover:bg-white cursor-pointer shrink-0"
+                className="w-9 h-9 rounded-full bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white inline-flex items-center justify-center hover:bg-white dark:hover:bg-white/15 cursor-pointer shrink-0"
               >
                 <MoreHorizontal className="w-4 h-4" />
               </button>
@@ -195,7 +195,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                     className={`mt-1.5 text-[11px] leading-tight ${
                       isCurrent
                         ? 'font-bold text-[#12141A] dark:text-white'
-                        : 'text-[#8A91A3]'
+                        : 'text-[#8A91A3] dark:text-[#A8B7CE]'
                     }`}
                   >
                     {step.label}
@@ -209,14 +209,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             <button
               type="button"
               onClick={() => onChangeStage(order.id, 'defect')}
-              className="px-2.5 py-0.5 rounded-full bg-white/70 border border-black/10 text-[11.5px] text-[#5D6475] hover:text-[#D93829] cursor-pointer"
+              className="px-2.5 py-0.5 rounded-full bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] hover:text-[#D93829] dark:hover:text-[#FF8C82] cursor-pointer"
             >
               × Брак
             </button>
             <button
               type="button"
               onClick={() => onChangeStage(order.id, 'cancelled')}
-              className="px-2.5 py-0.5 rounded-full bg-white/70 border border-black/10 text-[11.5px] text-[#5D6475] hover:text-[#D93829] cursor-pointer"
+              className="px-2.5 py-0.5 rounded-full bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] hover:text-[#D93829] dark:hover:text-[#FF8C82] cursor-pointer"
             >
               × Скасовано
             </button>
@@ -244,21 +244,21 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               </div>
               <div>
                 <div className="h-[5px] rounded-full bg-black/10 dark:bg-white/15" />
-                <div className="text-[11.5px] text-[#8A91A3] mt-1">Пакування</div>
+                <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1">Пакування</div>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-[11.5px] text-[#8A91A3]">
+          <div className="flex items-center justify-between text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
             <span className="inline-flex items-center gap-1.5">
               Оновлено 18:59 ·{' '}
-              <button type="button" className="inline-flex items-center gap-1 hover:text-[#12141A] cursor-pointer">
+              <button type="button" className="inline-flex items-center gap-1 hover:text-[#12141A] dark:hover:text-white cursor-pointer">
                 <RefreshCw className="w-3 h-3" /> Оновити
               </button>
             </span>
             <button
               type="button"
-              className="px-3 py-1 rounded-full border border-dashed border-[#8A91A3]/50 text-[#5D6475] hover:bg-white/60 cursor-pointer"
+              className="px-3 py-1 rounded-full border border-dashed border-[#8A91A3]/50 text-[#5D6475] dark:text-[#B8C5D9] hover:bg-white/60 dark:hover:bg-white/10 cursor-pointer"
             >
               + тег
             </button>
@@ -273,15 +273,15 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           <div className="glass-card rounded-[24px] p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-[15px] font-bold text-[#12141A] dark:text-white">Коментарі</h2>
-              <ChevronUp className="w-4 h-4 text-[#8A91A3]" />
+              <ChevronUp className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE]" />
             </div>
 
             {order.comments.map((cm) => (
               <div
                 key={cm.id}
-                className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3.5 border border-black/5 space-y-1"
+                className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3.5 border border-black/5 dark:border-white/10 space-y-1"
               >
-                <div className="text-[10.5px] font-semibold uppercase tracking-wide text-[#8A91A3]">
+                <div className="text-[10.5px] font-semibold uppercase tracking-wide text-[#8A91A3] dark:text-[#A8B7CE]">
                   {cm.isClientRequest ? 'ЗАПИТ ГОСТЯ' : cm.author}
                 </div>
                 <div className="text-[13.5px] text-[#12141A] dark:text-white">{cm.text}</div>
@@ -295,19 +295,19 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   value={commentInput}
                   onChange={(e) => setCommentInput(e.target.value)}
                   placeholder="Введіть коментар менеджера…"
-                  className="w-full h-9 px-3 rounded-[12px] bg-white/85 border border-black/10 text-[13px] focus:outline-none"
+                  className="w-full h-9 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowCommentBox(false)}
-                    className="text-[12px] text-[#8A91A3] px-2 cursor-pointer"
+                    className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white px-2 cursor-pointer"
                   >
                     Скасувати
                   </button>
                   <button
                     type="submit"
-                    className="h-7 px-3 rounded-full bg-[#12141A] text-white text-[12px] font-medium cursor-pointer"
+                    className="h-7 px-3 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-medium cursor-pointer"
                   >
                     Додати
                   </button>
@@ -317,7 +317,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCommentBox(true)}
-                className="text-[13px] text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+                className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
               >
                 + коментар менеджера
               </button>
@@ -329,37 +329,37 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               <h2 className="text-[15px] font-bold text-[#12141A] dark:text-white">
                 Клієнт · історія
               </h2>
-              <ChevronUp className="w-4 h-4 text-[#8A91A3]" />
+              <ChevronUp className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE]" />
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
-                <div className="text-[11px] text-[#8A91A3]">Замовлень</div>
+                <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Замовлень</div>
                 <div className="text-[22px] font-bold text-[#12141A] dark:text-white tabular-nums">
                   {client?.ordersCount ?? 32}
                 </div>
               </div>
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
-                <div className="text-[11px] text-[#8A91A3]">На суму</div>
+                <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">На суму</div>
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums mt-1">
                   {formatCurrencyUk(client?.totalRevenue ?? 28450, 2)}
                 </div>
               </div>
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
-                <div className="text-[11px] text-[#8A91A3]">Прибуток</div>
+                <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Прибуток</div>
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums mt-1">
                   {formatCurrencyUk(client?.totalProfit ?? 10240, 2)}
                 </div>
               </div>
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
-                <div className="text-[11px] text-[#8A91A3]">Середній чек</div>
+                <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Середній чек</div>
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums mt-1">
                   {formatCurrencyUk(client?.avgCheck ?? 889.06, 2)}
                 </div>
               </div>
             </div>
 
-            <div className="text-[11.5px] text-[#8A91A3]">
+            <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
               Перше {client?.firstOrderDate ?? '09.06'} · останнє {client?.lastOrderDate ?? '08.12'}
             </div>
 
@@ -376,9 +376,9 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                     <div className="font-semibold text-[#12141A] dark:text-white tabular-nums">
                       {past.num} · {formatCurrencyUk(past.amount, 2)}
                     </div>
-                    <div className="text-[11.5px] text-[#8A91A3]">{past.date}</div>
+                    <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">{past.date}</div>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#3F9B5B]/15 text-[#3F9B5B] text-[11.5px] font-semibold">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#3F9B5B]/15 text-[#3F9B5B] dark:text-[#6EE091] text-[11.5px] font-semibold">
                     ● Виконано
                   </span>
                 </div>
@@ -391,7 +391,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
         <div className="glass-card rounded-[24px] p-5 space-y-3.5 min-w-0 overflow-hidden">
           <div className="flex items-center justify-between">
             <h2 className="text-[15px] font-bold text-[#12141A] dark:text-white">Клієнт</h2>
-            <ChevronUp className="w-4 h-4 text-[#8A91A3] shrink-0" />
+            <ChevronUp className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
           </div>
 
           <div className="flex items-center gap-2">
@@ -405,7 +405,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             </button>
             <button
               type="button"
-              className="h-10 px-4 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="h-10 px-4 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <FileText className="w-3.5 h-3.5 shrink-0" />
               Документи
@@ -414,7 +414,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           </div>
 
           <div className="rounded-[16px] bg-white/75 dark:bg-white/10 p-3 flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-[10px] bg-[#DFF2FC] text-[#004B9B] inline-flex items-center justify-center font-bold text-[13px] leading-none shrink-0">
+            <span className="w-9 h-9 rounded-[10px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] inline-flex items-center justify-center font-bold text-[13px] leading-none shrink-0">
               {order.clientName
                 .split(/\s+/)
                 .filter(Boolean)
@@ -427,14 +427,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white truncate">
                 {order.clientName}
               </div>
-              <div className="text-[11.5px] text-[#8A91A3] tabular-nums truncate">
+              <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums truncate">
                 Картка лояльності {client?.loyaltyCard ?? 'ПК-1042'}
               </div>
             </div>
           </div>
 
           <div className="rounded-[16px] bg-white/75 dark:bg-white/10 p-3 flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-full bg-[#12141A] text-white inline-flex items-center justify-center text-[13px] font-semibold leading-none shrink-0">
+            <span className="w-9 h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] inline-flex items-center justify-center text-[13px] font-semibold leading-none shrink-0">
               {(client?.contactName ?? order.recipient)
                 .split(/\s+/)
                 .filter(Boolean)
@@ -450,44 +450,44 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
           <div className="space-y-2.5 text-[13px] pt-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[#8A91A3]">Чат</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[12px] font-medium whitespace-nowrap">
+              <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Чат</span>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[12px] font-medium whitespace-nowrap">
                 {order.source} (чат)
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 min-w-0">
-              <span className="text-[#8A91A3] shrink-0">Телефон</span>
-              <span className="inline-flex items-center gap-2 font-medium tabular-nums min-w-0 truncate">
+              <span className="text-[#8A91A3] dark:text-[#A8B7CE] shrink-0">Телефон</span>
+              <span className="inline-flex items-center gap-2 font-medium text-[#12141A] dark:text-white tabular-nums min-w-0 truncate">
                 <span className="truncate">{order.phone}</span>
-                <Phone className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                <Phone className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 min-w-0">
-              <span className="text-[#8A91A3] shrink-0">Email</span>
-              <span className="inline-flex items-center gap-2 font-medium min-w-0 truncate">
+              <span className="text-[#8A91A3] dark:text-[#A8B7CE] shrink-0">Email</span>
+              <span className="inline-flex items-center gap-2 font-medium text-[#12141A] dark:text-white min-w-0 truncate">
                 <span className="truncate">{client?.email ?? 'artem.koval@gmail.com'}</span>
-                <Mail className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                <Mail className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 min-w-0">
-              <span className="text-[#8A91A3] shrink-0">Telegram</span>
-              <span className="inline-flex items-center gap-2 font-medium min-w-0 truncate">
+              <span className="text-[#8A91A3] dark:text-[#A8B7CE] shrink-0">Telegram</span>
+              <span className="inline-flex items-center gap-2 font-medium text-[#12141A] dark:text-white min-w-0 truncate">
                 <span className="truncate">{client?.telegram ?? '@artem_koval_od'}</span>
-                <Send className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                <Send className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
               </span>
             </div>
           </div>
 
           <button
             type="button"
-            className="text-[12.5px] text-[#8A91A3] hover:text-[#12141A] cursor-pointer"
+            className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
           >
             + Додати контакт
           </button>
 
           <div className="pt-2 border-t border-black/5 dark:border-white/10">
-            <div className="text-[12px] text-[#8A91A3] mb-1">Коментар до клієнта</div>
-            <div className="rounded-[12px] bg-white/75 dark:bg-white/10 p-3 text-[12.5px] text-[#5D6475] dark:text-[#B5BDCE]">
+            <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mb-1">Коментар до клієнта</div>
+            <div className="rounded-[12px] bg-white/75 dark:bg-white/10 p-3 text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9]">
               {client?.comment ?? 'Що важливо знати про цього клієнта'}
             </div>
           </div>
@@ -498,22 +498,22 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           <div className="glass-card rounded-[24px] p-5 space-y-3 min-w-0 overflow-hidden">
             <div className="flex items-center justify-between">
               <h2 className="text-[15px] font-bold text-[#12141A] dark:text-white flex items-center gap-2">
-                <Truck className="w-4 h-4 text-[#8A91A3] shrink-0" />
+                <Truck className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                 Доставка
               </h2>
-              <ChevronUp className="w-4 h-4 text-[#8A91A3] shrink-0" />
+              <ChevronUp className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
             </div>
 
             <div className="space-y-2.5 text-[13px]">
               <div className="grid grid-cols-[90px_1fr] items-center gap-2">
-                <span className="text-[#8A91A3]">Спосіб</span>
-                <div className="h-9 px-3 rounded-[10px] bg-white/80 dark:bg-white/10 flex items-center justify-between font-medium min-w-0">
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Спосіб</span>
+                <div className="h-9 px-3 rounded-[10px] bg-white/80 dark:bg-white/10 flex items-center justify-between font-medium text-[#12141A] dark:text-white min-w-0">
                   <span className="truncate">{order.deliveryMethod}</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                  <ChevronDown className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                 </div>
               </div>
               <div className="grid grid-cols-[90px_1fr] items-center gap-2">
-                <span className="text-[#8A91A3]">Місто</span>
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Місто</span>
                 <input
                   type="text"
                   value={city}
@@ -522,7 +522,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 />
               </div>
               <div className="grid grid-cols-[90px_1fr] items-center gap-2">
-                <span className="text-[#8A91A3]">Адреса</span>
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Адреса</span>
                 <input
                   type="text"
                   value={address}
@@ -531,7 +531,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 />
               </div>
               <div className="grid grid-cols-[90px_1fr] items-center gap-2">
-                <span className="text-[#8A91A3]">Отримувач</span>
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Отримувач</span>
                 <input
                   type="text"
                   value={recipient}
@@ -540,7 +540,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 />
               </div>
               <div className="grid grid-cols-[90px_1fr] items-center gap-2">
-                <span className="text-[#8A91A3]">Телефон</span>
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Телефон</span>
                 <input
                   type="text"
                   value={phone}
@@ -557,7 +557,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                   setAddressSavedToast(true);
                   setTimeout(() => setAddressSavedToast(false), 2000);
                 }}
-                className="text-[12.5px] font-medium text-[#5D6475] hover:text-[#12141A] cursor-pointer"
+                className="text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
               >
                 {addressSavedToast ? '✓ Адресу збережено' : 'Зберегти адресу клієнту'}
               </button>
@@ -567,14 +567,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           <div className="glass-card rounded-[24px] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-[15px] font-bold text-[#12141A] dark:text-white">Задачі</h2>
-              <ChevronUp className="w-4 h-4 text-[#8A91A3]" />
+              <ChevronUp className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE]" />
             </div>
 
             <div className="py-6 flex flex-col items-center justify-center text-center gap-2">
-              <div className="w-10 h-10 rounded-[12px] bg-white/75 dark:bg-white/10 flex items-center justify-center text-[#8A91A3]">
+              <div className="w-10 h-10 rounded-[12px] bg-white/75 dark:bg-white/10 flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE]">
                 <CheckSquare className="w-5 h-5" />
               </div>
-              <div className="text-[13px] text-[#8A91A3]">Задач немає</div>
+              <div className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">Задач немає</div>
             </div>
           </div>
         </div>

@@ -197,7 +197,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </span>
               </div>
 
-              <span className="hidden lg:inline text-[12.5px] font-medium text-[#6C788C] dark:text-[#8CA0BC]">
+              <span className="hidden lg:inline text-[12.5px] font-medium text-[#6C788C] dark:text-[#9FB2CC]">
                 Авторизація співробітника
               </span>
 
@@ -234,7 +234,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
             {/* Quick Class / Employee Grid Selector (horizontal strip on mobile, 2-col grid on sm+) */}
             <div className="mb-4 space-y-1.5 sm:space-y-2">
-              <div className="text-[12px] font-semibold text-[#5D6475] dark:text-[#8CA0BC]">
+              <div className="text-[12px] font-semibold text-[#5D6475] dark:text-[#9FB2CC]">
                 Швидкий вибір класу доступу
               </div>
               <div className="flex sm:grid sm:grid-cols-2 gap-2 overflow-x-auto sm:overflow-visible no-scrollbar pb-0.5 sm:pb-0">
@@ -276,7 +276,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                           className={`text-[11.5px] truncate ${
                             active
                               ? 'text-[#004B9B]/80 dark:text-[#B9E6FC]'
-                              : 'text-[#6C788C] dark:text-[#8CA0BC]'
+                              : 'text-[#6C788C] dark:text-[#9FB2CC]'
                           }`}
                         >
                           · {roleOrOutlet}
@@ -332,7 +332,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </label>
                 <div className="relative">
                   <User
-                    className="w-4 h-4 text-[#8A91A3] dark:text-[#6E829F] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-[#8A91A3] dark:text-[#96A8C2] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={1.65}
                   />
                   <input
@@ -345,7 +345,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     }}
                     placeholder="Даніїл або daniil.kovalenko@pinta.ua"
                     autoComplete="username"
-                    className="w-full h-11 pl-11 pr-4 rounded-full bg-[#F7FAFD] dark:bg-[#131F32] border border-[#DCE4EF] dark:border-white/12 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#667994] focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/55 focus:border-[#1FA4DC] transition"
+                    className="w-full h-11 pl-11 pr-4 rounded-full bg-[#F7FAFD] dark:bg-[#131F32] border border-[#DCE4EF] dark:border-white/12 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/55 focus:border-[#1FA4DC] transition"
                   />
                 </div>
               </div>
@@ -359,7 +359,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </label>
                 <div className="relative">
                   <Lock
-                    className="w-4 h-4 text-[#8A91A3] dark:text-[#6E829F] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-[#8A91A3] dark:text-[#96A8C2] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={1.65}
                   />
                   <input
@@ -369,13 +369,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Можна залишити порожнім"
                     autoComplete="current-password"
-                    className="w-full h-11 pl-11 pr-12 rounded-full bg-[#F7FAFD] dark:bg-[#131F32] border border-[#DCE4EF] dark:border-white/12 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#667994] focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/55 focus:border-[#1FA4DC] transition"
+                    className="w-full h-11 pl-11 pr-12 rounded-full bg-[#F7FAFD] dark:bg-[#131F32] border border-[#DCE4EF] dark:border-white/12 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/55 focus:border-[#1FA4DC] transition"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? 'Приховати пароль' : 'Показати пароль'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] dark:text-[#7E90AB] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] dark:text-[#9FB2CC] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
                   >
                     {showPassword ? (
                       <EyeOff className="w-4 h-4" strokeWidth={1.65} />
@@ -426,7 +426,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <ArrowRight className="w-4 h-4 shrink-0" strokeWidth={1.9} />
               </button>
 
-              <p className="text-center text-[12px] text-[#6C788C] dark:text-[#7E90AB] pt-0.5">
+              <p className="text-center text-[12px] text-[#6C788C] dark:text-[#9FB2CC] pt-0.5">
                 Поля форми можна залишити порожніми для швидкого входу
               </p>
             </form>

@@ -767,13 +767,13 @@ export default function App() {
               <span className="text-[15px] font-semibold text-[#12141A] dark:text-white truncate">
                 {currentWindowTitle}
               </span>
-              <span className="hidden sm:inline text-[12.5px] text-[#6C788C] truncate">
+              <span className="hidden sm:inline text-[12.5px] text-[#6C788C] dark:text-[#B4C2D6] truncate">
                 · Пивна Кают Компанія
               </span>
             </div>
           </div>
 
-          <span className="text-[12px] font-medium text-[#8A91A3] tabular-nums shrink-0">
+          <span className="text-[12px] font-medium text-[#8A91A3] dark:text-[#B4C2D6] tabular-nums shrink-0">
             вт, 08.12.2026
           </span>
         </div>
@@ -1101,9 +1101,7 @@ export default function App() {
           type="button"
           onClick={() => handleSelectScreen('assistant')}
           aria-label="Відкрити Асистент"
-          className={`${
-            effectiveScreen === 'pos' ? 'hidden min-[860px]:inline-flex' : 'inline-flex'
-          } fixed right-5 min-[860px]:right-7 bottom-[84px] min-[860px]:bottom-6 z-30 h-11 px-4 rounded-full items-center justify-center gap-2 bg-[#004B9B] hover:bg-[#063B7A] border border-white/25 text-white text-[13.5px] font-semibold shadow-lg hover:scale-[1.02] transition-all cursor-pointer whitespace-nowrap`}
+          className="inline-flex fixed right-5 min-[860px]:right-7 bottom-[84px] min-[860px]:bottom-6 z-30 h-11 px-4 rounded-full items-center justify-center gap-2 bg-[#004B9B] hover:bg-[#063B7A] border border-white/25 text-white text-[13.5px] font-semibold shadow-lg hover:scale-[1.02] transition-all cursor-pointer whitespace-nowrap"
         >
           <Sparkles className="w-4 h-4 text-[#F4C44E] shrink-0" strokeWidth={1.9} />
           Асистент

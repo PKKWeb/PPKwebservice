@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   Filter,
@@ -145,7 +146,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
           <MobileHeaderButton onOpen={onOpenMobileMenu} />
           <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none">
             <span className="text-[#12141A] dark:text-white">Замовлення, </span>
-            <span className="text-[#8A91A3]">{inWorkCount} в роботі</span>
+            <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{inWorkCount} в роботі</span>
           </h1>
         </div>
 
@@ -191,42 +192,42 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex-1 min-w-[260px] glass-card rounded-full h-10 px-4 flex items-center gap-2.5">
-          <Search className="w-4 h-4 text-[#8A91A3] shrink-0" />
+          <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="№, клієнт, телефон, ТТН…"
-            className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+            className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
           />
         </div>
 
         <button
           type="button"
           onClick={() => setActiveTab(activeTab === 'unpaid' ? 'in_work' : 'unpaid')}
-          className="glass-card rounded-full h-10 px-4 inline-flex items-center justify-center gap-2 text-[13px] font-medium text-[#12141A] dark:text-white hover:bg-white/90 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="glass-card rounded-full h-10 px-4 inline-flex items-center justify-center gap-2 text-[13px] font-medium text-[#12141A] dark:text-white hover:bg-white/90 dark:hover:bg-white/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
-          <Filter className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+          <Filter className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
           Фільтри
         </button>
 
         <button
           type="button"
-          className="glass-card rounded-full h-10 px-4 inline-flex items-center justify-center gap-2 text-[13px] font-medium text-[#12141A] dark:text-white hover:bg-white/90 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="glass-card rounded-full h-10 px-4 inline-flex items-center justify-center gap-2 text-[13px] font-medium text-[#12141A] dark:text-white hover:bg-white/90 dark:hover:bg-white/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
-          <SlidersHorizontal className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+          <SlidersHorizontal className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
           Поля картки
         </button>
 
         <div className="flex items-center gap-2 ml-1">
-          <span className="text-[12.5px] text-[#8A91A3] inline-flex items-center gap-1 whitespace-nowrap">
+          <span className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE] inline-flex items-center gap-1 whitespace-nowrap">
             <ArrowUpDown className="w-3.5 h-3.5 shrink-0" />
             Порядок
           </span>
           <button
             type="button"
             onClick={() => setSortBy(sortBy === 'activity' ? 'amount' : 'activity')}
-            className="glass-card rounded-full h-9 px-3.5 inline-flex items-center justify-center text-[12.5px] font-medium text-[#12141A] dark:text-white cursor-pointer whitespace-nowrap shrink-0"
+            className="glass-card rounded-full h-9 px-3.5 inline-flex items-center justify-center text-[12.5px] font-medium text-[#12141A] dark:text-white hover:bg-white/90 dark:hover:bg-white/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             {sortBy === 'activity' ? 'За активністю' : 'За сумою'}
           </button>
@@ -245,13 +246,13 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
               className={`h-9 px-4 rounded-full text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer ${
                 active
                   ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                  : 'glass-card text-[#4B5263] dark:text-[#B5BDCE] hover:bg-white/90'
+                  : 'glass-card text-[#4B5263] dark:text-[#C5D2E6] hover:bg-white/90 dark:hover:bg-white/15'
               }`}
             >
               <span>{tab.label}</span>
               <span
                 className={`text-[11.5px] tabular-nums ${
-                  active ? 'text-white/75 dark:text-[#12141A]/75' : 'text-[#8A91A3]'
+                  active ? 'text-white/75 dark:text-[#12141A]/75' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
                 }`}
               >
                 {tab.count}
@@ -275,10 +276,10 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                   key={col.stage}
                   className="glass-card rounded-[24px] w-[54px] shrink-0 py-4 flex flex-col items-center justify-start gap-4"
                 >
-                  <span className="w-6 h-6 rounded-full bg-white/80 dark:bg-white/15 border border-black/10 text-[11px] font-semibold leading-none text-[#8A91A3] inline-flex items-center justify-center shrink-0 tabular-nums">
+                  <span className="w-6 h-6 rounded-full bg-white/80 dark:bg-white/15 border border-black/10 dark:border-white/15 text-[11px] font-semibold leading-none text-[#8A91A3] dark:text-[#C8D4E6] inline-flex items-center justify-center shrink-0 tabular-nums">
                     0
                   </span>
-                  <div className="flex items-center gap-2 [writing-mode:vertical-rl] rotate-180 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B5BDCE] whitespace-nowrap py-2">
+                  <div className="flex items-center gap-2 [writing-mode:vertical-rl] rotate-180 text-[12.5px] font-medium text-[#5D6475] dark:text-[#C8D4E6] whitespace-nowrap py-2">
                     <span>{col.title}</span>
                     <span
                       className="w-2 h-2 rounded-full shrink-0"
@@ -310,7 +311,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                       {colOrders.length}
                     </span>
                   </div>
-                  <div className="text-[12px] text-[#8A91A3] mt-0.5 tabular-nums truncate">
+                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-0.5 tabular-nums truncate">
                     {formatCurrencyUk(colTotal, 2)}
                   </div>
                 </div>
@@ -329,14 +330,14 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                       className={`rounded-[16px] p-3.5 transition-all cursor-pointer border min-w-0 overflow-hidden ${
                         order.highlighted
                           ? 'bg-[#DFF2FC]/85 dark:bg-[#1FA4DC]/20 border-[#1FA4DC]/40'
-                          : 'bg-white/90 dark:bg-white/10 border-white hover:shadow-md'
+                          : 'bg-white/90 dark:bg-white/10 border-white dark:border-white/12 dark:hover:bg-white/[0.13] hover:shadow-md'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 text-[12px]">
-                        <span className="font-semibold text-[#4B5263] dark:text-[#B5BDCE] tabular-nums">
+                        <span className="font-semibold text-[#4B5263] dark:text-[#C5D2E6] tabular-nums">
                           {order.number}
                         </span>
-                        <span className="text-[#8A91A3] tabular-nums">{order.date}</span>
+                        <span className="text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">{order.date}</span>
                       </div>
 
                       <div className="text-[14px] font-bold text-[#12141A] dark:text-white mt-0.5 truncate">
@@ -357,14 +358,14 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                             }
                             className={`appearance-none max-w-full truncate pl-6 pr-6 py-1 rounded-full text-[11.5px] font-medium cursor-pointer focus:outline-none ${
                               order.stage === 'new'
-                                ? 'bg-[#DFF2FC] text-[#004B9B]'
+                                ? 'bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA]'
                                 : order.stage === 'picking' || order.stage === 'shipped_outlet'
                                 ? 'bg-[#004B9B] text-white'
                                 : 'bg-black/5 dark:bg-white/15 text-[#12141A] dark:text-white'
                             }`}
                           >
                             {KANBAN_COLUMNS.map((opt) => (
-                              <option key={opt.stage} value={opt.stage} className="text-[#12141A]">
+                              <option key={opt.stage} value={opt.stage} className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
                                 {opt.title}
                               </option>
                             ))}
@@ -392,7 +393,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                             }`}
                           />
                         </div>
-                        <span className="text-[11px] font-medium text-[#8A91A3] tabular-nums">
+                        <span className="text-[11px] font-medium text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                           {order.progress}%
                         </span>
                       </div>
@@ -409,13 +410,13 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                           </span>
                         )}
                         {order.paymentStatus === 'paid' && (
-                          <span className="inline-flex items-center gap-1 text-[#3F9B5B] text-[11px] font-semibold whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 text-[#3F9B5B] dark:text-[#6EE091] text-[11px] font-semibold whitespace-nowrap">
                             <Check className="w-3 h-3" />
                             оплачено
                           </span>
                         )}
                         {order.paymentStatus === 'debt' && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#FFF5D6] text-[#7A5400] text-[10.5px] font-semibold whitespace-nowrap tabular-nums">
+                          <span className="px-2 py-0.5 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[10.5px] font-semibold whitespace-nowrap tabular-nums">
                             післяплата {formatCurrencyUk(order.debtAmount, 2)}
                           </span>
                         )}
@@ -425,15 +426,15 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                       <div className="mt-2.5 space-y-1 text-[11.5px]">
                         {order.readinessDate && order.stage !== 'new' && (
                           <div className="flex items-center justify-between">
-                            <span className="text-[#8A91A3]">Готовність</span>
-                            <span className="font-medium text-[#D93829] tabular-nums">
+                            <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Готовність</span>
+                            <span className="font-medium text-[#D93829] dark:text-[#FF8C82] tabular-nums">
                               {order.readinessDate}
                             </span>
                           </div>
                         )}
                         {order.ttn && (
                           <div className="flex items-center justify-between">
-                            <span className="text-[#8A91A3]">ТТН</span>
+                            <span className="text-[#8A91A3] dark:text-[#A8B7CE]">ТТН</span>
                             <span className="font-medium text-[#12141A] dark:text-white tabular-nums">
                               {order.ttn}
                             </span>
@@ -443,10 +444,10 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
 
                       {/* Dashed action pills */}
                       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                        <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B5BDCE]">
+                        <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
                           + Готовність
                         </span>
-                        <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B5BDCE]">
+                        <span className="px-2.5 py-0.5 rounded-full border border-dashed border-[#8A91A3]/50 text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
                           + тег
                         </span>
                       </div>
@@ -458,7 +459,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowNewModal(true)}
-                    className="w-full h-9 rounded-[12px] border border-dashed border-[#8A91A3]/45 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B5BDCE] hover:bg-white/60 transition-colors cursor-pointer inline-flex items-center justify-center"
+                    className="w-full h-9 rounded-[12px] border border-dashed border-[#8A91A3]/45 text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9] hover:bg-white/60 dark:hover:bg-white/10 transition-colors cursor-pointer inline-flex items-center justify-center"
                   >
                     + додати
                   </button>
@@ -472,7 +473,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
         <div className="glass-card rounded-[24px] p-4 overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="text-[12px] text-[#8A91A3] border-b border-black/5 dark:border-white/10">
+              <tr className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/5 dark:border-white/10">
                 <th className="py-3 px-3 font-medium">№</th>
                 <th className="py-3 px-3 font-medium">Клієнт</th>
                 <th className="py-3 px-3 font-medium">Етап</th>
@@ -482,7 +483,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                 <th className="py-3 px-3 font-medium">Оплата</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px]">
+            <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px] text-[#12141A] dark:text-white">
               {filteredOrders.map((o) => (
                 <tr
                   key={o.id}
@@ -493,19 +494,19 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                   <td className="px-3 font-semibold text-[#12141A] dark:text-white">
                     {o.clientName}
                   </td>
-                  <td className="px-3 text-[#5D6475] dark:text-[#B5BDCE]">
+                  <td className="px-3 text-[#5D6475] dark:text-[#B8C5D9]">
                     {getOrderStageLabel(o.stage)}
                   </td>
                   <td className="px-3 tabular-nums">{getOrderProgressForStage(o.stage)}%</td>
-                  <td className="px-3 tabular-nums text-[#8A91A3]">{o.ttn ?? '—'}</td>
+                  <td className="px-3 tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">{o.ttn ?? '—'}</td>
                   <td className="px-3 font-semibold tabular-nums">
                     {formatCurrencyUk(o.amount, 2)}
                   </td>
                   <td className="px-3">
                     {o.paymentStatus === 'paid' ? (
-                      <span className="text-[#3F9B5B] font-medium">Оплачено</span>
+                      <span className="text-[#3F9B5B] dark:text-[#6EE091] font-medium">Оплачено</span>
                     ) : o.paymentStatus === 'debt' ? (
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[12px] font-medium">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[12px] font-medium">
                         Післяплата {formatCurrencyUk(o.debtAmount, 2)}
                       </span>
                     ) : (
@@ -522,11 +523,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
       )}
 
       {/* New Order Modal */}
-      {showNewModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#12141A]/30 backdrop-blur-xs"
-          onClick={() => setShowNewModal(false)}
-        >
+      {showNewModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#12141A]/40 dark:bg-black/60 backdrop-blur-sm"
+            onClick={() => setShowNewModal(false)}
+          >
           <form
             onSubmit={handleCreateOrder}
             onClick={(e) => e.stopPropagation()}
@@ -540,24 +542,24 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                 type="button"
                 onClick={() => setShowNewModal(false)}
                 aria-label="Закрити форму"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="new-order-client">
+              <label className="text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="new-order-client">
                 Клієнт
               </label>
               <select
                 id="new-order-client"
                 value={newClientId}
                 onChange={(e) => setNewClientId(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-[14px] bg-white/80 dark:bg-white/10 border border-white text-[14px] focus:outline-none"
+                className="w-full h-11 px-3.5 rounded-[14px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 text-[14px] text-[#12141A] dark:text-white focus:outline-none"
               >
                 {clients.map((c) => (
-                  <option key={c.id} value={c.id} className="text-[#12141A]">
+                  <option key={c.id} value={c.id} className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
                     {c.name}
                   </option>
                 ))}
@@ -565,7 +567,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="new-order-amount">
+              <label className="text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="new-order-amount">
                 Сума (грн)
               </label>
               <input
@@ -574,12 +576,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                 min={100}
                 value={newAmount}
                 onChange={(e) => setNewAmount(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-[14px] bg-white/80 dark:bg-white/10 border border-white text-[14px] tabular-nums focus:outline-none"
+                className="w-full h-11 px-3.5 rounded-[14px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 text-[14px] text-[#12141A] dark:text-white tabular-nums focus:outline-none"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[12.5px] font-medium text-[#5D6475]" htmlFor="new-order-note">
+              <label className="text-[12.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="new-order-note">
                 Склад замовлення
               </label>
               <textarea
@@ -587,7 +589,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                 rows={3}
                 value={newComment}
                 onChange={(e) => setNewComment(e.target.value)}
-                className="w-full p-3 rounded-[14px] bg-white/80 dark:bg-white/10 border border-white text-[14px] focus:outline-none"
+                className="w-full p-3 rounded-[14px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 text-[14px] text-[#12141A] dark:text-white focus:outline-none"
               />
             </div>
 
@@ -595,20 +597,21 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setShowNewModal(false)}
-                className="h-10 px-4 rounded-full bg-white/70 border border-black/10 text-[13.5px] font-medium cursor-pointer"
+                className="h-10 px-4 rounded-full bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-medium text-[#12141A] dark:text-white cursor-pointer"
               >
                 Скасувати
               </button>
               <button
                 type="submit"
-                className="h-10 px-5 rounded-full bg-[#12141A] text-white text-[13.5px] font-medium cursor-pointer"
+                className="h-10 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13.5px] font-medium cursor-pointer"
               >
                 Створити
               </button>
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

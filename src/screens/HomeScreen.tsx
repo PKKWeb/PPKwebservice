@@ -170,14 +170,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <MobileHeaderButton onOpen={onOpenMobileMenu} />
             <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-[1.1] truncate">
               <span className="text-[#12141A] dark:text-white">Доброго дня, </span>
-              <span className="text-[#8A91A3]">{userProfile.displayName}</span>
+              <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{userProfile.displayName}</span>
             </h1>
           </div>
 
           {/* Employee Class, Access, Telegram & Assistant Pills */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-card text-[12px] text-[#5D6475] dark:text-[#B5BDCE]">
-              <Calendar className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" strokeWidth={1.6} />
+              <Calendar className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" strokeWidth={1.6} />
               <span>{stats.periodLabel}</span>
             </div>
 
@@ -191,7 +191,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 className="w-2 h-2 rounded-full shrink-0"
               />
               <span>Клас: {classDefinition.shortName}</span>
-              <span className="text-[#8A91A3] font-normal">
+              <span className="text-[#8A91A3] dark:text-[#A8B7CE] font-normal">
                 · {classDefinition.allowedScreens.length} модулів
               </span>
             </button>
@@ -229,7 +229,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <div className="glass-card rounded-full px-3.5 py-1.5 flex items-center gap-2.5">
             <Calendar className="w-4 h-4 text-[#12141A] dark:text-white shrink-0" strokeWidth={1.6} />
             <div className="flex flex-col leading-tight">
-              <span className="text-[10px] text-[#8A91A3]">Сьогодні</span>
+              <span className="text-[10px] text-[#8A91A3] dark:text-[#A8B7CE]">Сьогодні</span>
               <span className="text-[12.5px] font-semibold text-[#12141A] dark:text-white tabular-nums">
                 вт, 08.12 · 15:56
               </span>
@@ -274,7 +274,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <h2 className="text-[18px] font-bold text-[#12141A] dark:text-white">
               {stats.sectionTitle}
             </h2>
-            <span className="text-[13px] text-[#8A91A3]">{stats.sectionSubtitle}</span>
+            <span className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">{stats.sectionSubtitle}</span>
           </div>
         </div>
 
@@ -303,7 +303,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className={`h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                      : 'glass-card text-[#4B5263] dark:text-[#B5BDCE] hover:bg-white/90'
+                      : 'glass-card text-[#4B5263] dark:text-[#B5BDCE] hover:bg-white/90 dark:hover:bg-white/15'
                   }`}
                 >
                   {short}
@@ -312,7 +312,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             })}
           </div>
         ) : (
-          <span className="text-[12px] text-[#8A91A3] truncate">
+          <span className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
             {userProfile.position.includes(stats.activeLocation)
               ? userProfile.position
               : `${userProfile.position} · ${stats.activeLocation}`}
@@ -358,7 +358,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </span>
                 <span
                   className={`text-[13px] font-medium truncate ${
-                    isHero ? 'text-[#4B5263] dark:text-[#D1D6E3]' : 'text-[#8A91A3]'
+                    isHero ? 'text-[#4B5263] dark:text-[#D5DFEE]' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
                   }`}
                 >
                   {kpi.label}
@@ -376,7 +376,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <Sparkline
                     points={kpi.sparkline}
                     series={kpi.sparklinePoints}
-                    strokeColor={isHero ? '#004B9B' : '#1FA4DC'}
+                    strokeColor={isHero ? '#1FA4DC' : '#1FA4DC'}
                     className="w-[82px] 2xl:w-[90px] h-[32px]"
                     ariaLabel={`${kpi.label} — інтерактивний графік`}
                     testId={`kpi-sparkline-${kpi.id}`}
@@ -429,7 +429,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 )}
                 <div
                   className={`text-[12px] truncate ${
-                    isHero ? 'text-[#5D6475] dark:text-[#B5BDCE]' : 'text-[#8A91A3]'
+                    isHero ? 'text-[#5D6475] dark:text-[#C5D2E6]' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
                   }`}
                 >
                   {activePoint ? `Разом: ${kpi.valueText}` : kpi.subText}
@@ -448,13 +448,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
                 {stats.chartTitle}
               </h3>
-              <span className="text-[13px] text-[#8A91A3] truncate">{stats.periodLabel}</span>
+              <span className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">{stats.periodLabel}</span>
             </div>
             <button
               type="button"
               onClick={() => onNavigate(stats.chartTargetScreen)}
               aria-label={`Відкрити ${stats.chartTitle}`}
-              className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/10 inline-flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white transition-colors cursor-pointer shrink-0"
+              className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/10 inline-flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white transition-colors cursor-pointer shrink-0"
             >
               <ArrowUpRight className="w-4 h-4" />
             </button>
@@ -470,7 +470,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 >
                   {item.valueText}
                 </div>
-                <div className="text-[12px] text-[#8A91A3]">{item.label}</div>
+                <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">{item.label}</div>
               </div>
             ))}
           </div>
@@ -488,13 +488,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
                   {stats.panelTitle}
                 </h3>
-                <span className="text-[13px] text-[#8A91A3]">{stats.panelSubtitle}</span>
+                <span className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">{stats.panelSubtitle}</span>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate(stats.panelTargetScreen)}
                 aria-label={`Відкрити ${stats.panelTitle}`}
-                className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/10 inline-flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white transition-colors cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/10 inline-flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white transition-colors cursor-pointer shrink-0"
               >
                 <ArrowUpRight className="w-4 h-4" />
               </button>
@@ -528,7 +528,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     )}
                   </div>
                   {row.subLabel && (
-                    <div className="text-[11.5px] text-[#8A91A3] truncate">{row.subLabel}</div>
+                    <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">{row.subLabel}</div>
                   )}
                 </div>
               ))}
@@ -546,14 +546,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
                   Статистика за класами команди
                 </h3>
-                <span className="text-[12.5px] text-[#8A91A3]">
+                <span className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                   окремі показники та права кожного класу
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('settings')}
-                className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer shrink-0 hover:bg-white"
+                className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer shrink-0 hover:bg-white dark:hover:bg-white/15"
               >
                 <span>Керувати правами</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -575,7 +575,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <div className="font-semibold text-[#12141A] dark:text-white truncate">
                         {row.className}
                       </div>
-                      <div className="text-[11.5px] text-[#8A91A3] truncate">
+                      <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
                         {row.headlineLabel} · {row.allowedModulesCount} модулів
                       </div>
                     </div>
@@ -594,14 +594,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white truncate">
                   Мій клас та права доступу
                 </h3>
-                <p className="text-[12.5px] text-[#8A91A3] truncate">
+                <p className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
                   {classDefinition.name} · {classDefinition.accessSummary}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onOpenProfile}
-                className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0"
+                className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-[#3F9B5B]" />
                 <span>Мій профіль</span>
@@ -625,14 +625,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </div>
 
               <div className="rounded-[16px] bg-white/65 dark:bg-white/5 border border-black/5 dark:border-white/10 p-3.5 space-y-2 min-w-0">
-                <div className="flex items-center gap-1.5 font-semibold text-[#8A91A3]">
+                <div className="flex items-center gap-1.5 font-semibold text-[#8A91A3] dark:text-[#A8B7CE]">
                   <Lock className="w-3.5 h-3.5 shrink-0" />
                   <span>Обмежений доступ</span>
                 </div>
-                <ul className="space-y-1.5 text-[#5D6475] dark:text-[#9AA2B8]">
+                <ul className="space-y-1.5 text-[#5D6475] dark:text-[#B5C4DA]">
                   {classDefinition.restrictedAreas.map((area) => (
                     <li key={area} className="flex items-start gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#8A91A3] shrink-0 mt-1.5" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#8A91A3] dark:bg-[#A8B7CE] shrink-0 mt-1.5" />
                       <span>{area}</span>
                     </li>
                   ))}
@@ -650,7 +650,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
                   Оплата при отриманні
                 </h3>
-                <span className="text-[12.5px] text-[#8A91A3]">
+                <span className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                   замовлення із самовивозом або кур’єрською післяплатою
                 </span>
               </div>
@@ -672,9 +672,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <div className="font-medium text-[#12141A] dark:text-white truncate">
                       {ord.number} · {ord.clientName}
                     </div>
-                    <div className="text-[11.5px] text-[#8A91A3]">Дата: {ord.date}</div>
+                    <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">Дата: {ord.date}</div>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[12px] font-semibold tabular-nums shrink-0">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[12px] font-semibold tabular-nums shrink-0">
                     {formatCurrencyUk(ord.debtAmount, 2)}
                   </span>
                 </div>
@@ -690,7 +690,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     ? `Залишки на точці (${activeRetailOutlet.replace('Точка «', '').replace('»', '')})`
                     : 'Закінчується на складі'}
                 </h3>
-                <span className="text-[12.5px] text-[#8A91A3]">
+                <span className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                   {isOutletScoped
                     ? `позиції з найменшим залишком саме на ${activeRetailOutlet}`
                     : 'позиції нижче мінімуму на точках та складі'}
@@ -729,13 +729,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <div className="font-medium text-[#12141A] dark:text-white truncate">
                         {item.name}
                       </div>
-                      <div className="text-[11.5px] text-[#8A91A3]">{item.zone}</div>
+                      <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">{item.zone}</div>
                     </div>
                     <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                      <span className="text-[#8A91A3] text-[12px]">
+                      <span className="text-[#8A91A3] dark:text-[#A8B7CE] text-[12px]">
                         Склад: {formatQtyUk(item.stockWarehouse, item.unit)}
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] text-[#7A5400] text-[11.5px] font-semibold">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[11.5px] font-semibold">
                         {outletShort}: {formatQtyUk(outletQty, item.unit)}
                       </span>
                     </div>
@@ -756,7 +756,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
                   Статистика та задачі по локаціях
                 </h3>
-                <span className="text-[12.5px] text-[#8A91A3]">
+                <span className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                   натисніть на локацію, щоб переглянути її показники вище
                 </span>
               </div>
@@ -764,7 +764,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedLocation('Усі локації')}
-                  className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 text-[12px] font-medium cursor-pointer"
+                  className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 text-[12px] font-medium cursor-pointer"
                 >
                   Скинути до всієї мережі
                 </button>
@@ -796,7 +796,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         <div className="text-[13px] font-semibold text-[#12141A] dark:text-white truncate">
                           {locRow.label}
                         </div>
-                        <div className="text-[11.5px] text-[#8A91A3] truncate">
+                        <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
                           {locRow.responsibleName} · {locRow.secondaryText}
                         </div>
                       </div>
@@ -822,7 +822,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <h3 className="text-[16px] font-bold text-[#12141A] dark:text-white">
                   Продано за категоріями
                 </h3>
-                <span className="text-[12.5px] text-[#8A91A3]">розливне, пляшкове, снеки</span>
+                <span className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">розливне, пляшкове, снеки</span>
               </div>
 
               <div className="space-y-4">
@@ -845,7 +845,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         className="h-full rounded-full"
                       />
                     </div>
-                    <div className="text-[12px] text-[#8A91A3] tabular-nums">
+                    <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                       {formatCurrencyUk(cat.amount)}
                     </div>
                   </div>

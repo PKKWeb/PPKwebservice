@@ -408,7 +408,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     </option>
                   </select>
                   <ChevronDown
-                    className="w-4 h-4 text-[#8A91A3] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
+                    className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                     strokeWidth={1.7}
                   />
                 </div>
@@ -444,7 +444,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <Users className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
                   <span>Перемкнути співробітника (Клас доступу)</span>
                 </div>
-                <span className="text-[11px] text-[#8A91A3]">одразу змінює права та статистику</span>
+                <span className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">одразу змінює права та статистику</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {employees.map((emp) => {
@@ -460,11 +460,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       className={`h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] shadow-xs'
-                          : 'bg-white/85 dark:bg-white/10 text-[#4B5263] dark:text-[#D1D6E3] border border-black/8 hover:bg-white'
+                          : 'bg-white/85 dark:bg-white/10 text-[#4B5263] dark:text-[#D1D6E3] border border-black/8 dark:border-white/15 hover:bg-white dark:hover:bg-white/15'
                       }`}
                     >
                       <span className="font-bold">{emp.displayName}</span>
-                      <span className={active ? 'text-white/75 dark:text-[#12141A]/75' : 'text-[#8A91A3]'}>
+                      <span className={active ? 'text-white/75 dark:text-[#12141A]/75' : 'text-[#8A91A3] dark:text-[#A8B7CE]'}>
                         · {roleLabel}
                       </span>
                     </button>
@@ -514,7 +514,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <div className="text-[13px] font-bold text-[#12141A] dark:text-white truncate">
                       Персональний асистент
                     </div>
-                    <div className="text-[11.5px] text-[#8A91A3] truncate">
+                    <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
                       Підказки для класу «{classDefinition.shortName}»
                     </div>
                   </div>
@@ -529,7 +529,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <FileText className="w-4 h-4" strokeWidth={1.6} />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[11.5px] text-[#8A91A3] truncate">Замовлень у роботі</div>
+                  <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">Замовлень у роботі</div>
                   <div className="text-[18px] font-bold text-[#12141A] dark:text-white tabular-nums leading-tight">
                     {activeOrdersCount}
                   </div>
@@ -541,7 +541,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <CheckSquare className="w-4 h-4" strokeWidth={1.6} />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[11.5px] text-[#8A91A3] truncate">Відкритих задач</div>
+                  <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">Відкритих задач</div>
                   <div className="text-[18px] font-bold text-[#12141A] dark:text-white tabular-nums leading-tight">
                     {openTasksCount}
                   </div>
@@ -553,7 +553,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <Calendar className="w-4 h-4" strokeWidth={1.6} />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[11.5px] text-[#8A91A3] truncate">У команді з</div>
+                  <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">У команді з</div>
                   <div className="text-[16px] font-bold text-[#12141A] dark:text-white tabular-nums leading-tight">
                     {profile.hireDate}
                   </div>
@@ -570,7 +570,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     Клас: {classDefinition.name}
                   </h3>
                 </div>
-                <span className="text-[11.5px] text-[#8A91A3]">
+                <span className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                   Доступно {classDefinition.allowedScreens.length} з 14 модулів
                 </span>
               </div>
@@ -591,7 +591,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
 
               {classDefinition.restrictedAreas.length > 0 && (
-                <div className="pt-1 border-t border-black/5 dark:border-white/10 text-[12px] text-[#8A91A3] flex items-start gap-1.5">
+                <div className="pt-1 border-t border-black/5 dark:border-white/10 text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] flex items-start gap-1.5">
                   <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                   <span>Обмежено: {classDefinition.restrictedAreas.join(' · ')}</span>
                 </div>
@@ -613,29 +613,29 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
                 <dl className="space-y-2.5 text-[12.5px] min-w-0">
                   <div className="min-w-0">
-                    <dt className="text-[11px] text-[#8A91A3]">Посада</dt>
+                    <dt className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Посада</dt>
                     <dd className="font-semibold text-[#12141A] dark:text-white break-words">
                       {profile.position}
                     </dd>
                   </div>
                   <div className="min-w-0">
-                    <dt className="text-[11px] text-[#8A91A3]">Підрозділ</dt>
+                    <dt className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Підрозділ</dt>
                     <dd className="text-[#2B303C] dark:text-[#D1D6E3] flex items-center gap-1.5 min-w-0">
-                      <Building2 className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                      <Building2 className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                       <span className="truncate">{profile.department}</span>
                     </dd>
                   </div>
                   <div className="min-w-0">
-                    <dt className="text-[11px] text-[#8A91A3]">Робоча точка</dt>
+                    <dt className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Робоча точка</dt>
                     <dd className="text-[#2B303C] dark:text-[#D1D6E3] flex items-center gap-1.5 min-w-0">
-                      <Store className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                      <Store className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                       <span className="truncate">{profile.primaryOutlet}</span>
                     </dd>
                   </div>
                   <div className="min-w-0">
-                    <dt className="text-[11px] text-[#8A91A3]">Графік роботи</dt>
+                    <dt className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Графік роботи</dt>
                     <dd className="text-[#2B303C] dark:text-[#D1D6E3] flex items-center gap-1.5 min-w-0">
-                      <Clock className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                      <Clock className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                       <span className="truncate">{profile.workSchedule}</span>
                     </dd>
                   </div>
@@ -655,36 +655,36 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
                 <dl className="space-y-2.5 text-[12.5px] min-w-0">
                   <div className="min-w-0">
-                    <dt className="text-[11px] text-[#8A91A3]">Повне ім’я</dt>
+                    <dt className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Повне ім’я</dt>
                     <dd className="font-semibold text-[#12141A] dark:text-white truncate">
                       {profile.fullName}
                     </dd>
                   </div>
                   <div className="min-w-0">
-                    <dt className="text-[11px] text-[#8A91A3]">Електронна пошта</dt>
+                    <dt className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Електронна пошта</dt>
                     <dd className="text-[#2B303C] dark:text-[#D1D6E3] flex items-center gap-1.5 min-w-0">
-                      <Mail className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                      <Mail className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                       <span className="truncate">{profile.email}</span>
                     </dd>
                   </div>
                   <div className="min-w-0">
-                    <dt className="text-[11px] text-[#8A91A3]">Телефон</dt>
+                    <dt className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Телефон</dt>
                     <dd className="text-[#2B303C] dark:text-[#D1D6E3] flex items-center gap-1.5 min-w-0 tabular-nums">
-                      <Phone className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                      <Phone className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                       <span className="truncate">{profile.phone}</span>
                     </dd>
                   </div>
                   <div className="min-w-0">
-                    <dt className="text-[11px] text-[#8A91A3]">Telegram</dt>
+                    <dt className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Telegram</dt>
                     <dd className="text-[#2B303C] dark:text-[#D1D6E3] flex items-center gap-1.5 min-w-0">
-                      <Send className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                      <Send className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                       <span className="truncate">{profile.telegram || 'Не вказано'}</span>
                     </dd>
                   </div>
                   <div className="min-w-0">
-                    <dt className="text-[11px] text-[#8A91A3]">Місто та адреса</dt>
+                    <dt className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Місто та адреса</dt>
                     <dd className="text-[#2B303C] dark:text-[#D1D6E3] flex items-center gap-1.5 min-w-0">
-                      <MapPin className="w-3.5 h-3.5 text-[#8A91A3] shrink-0" />
+                      <MapPin className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                       <span className="truncate">{profile.city}</span>
                     </dd>
                   </div>
@@ -702,7 +702,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <div className="text-[13px] font-semibold text-[#12141A] dark:text-white truncate">
                     Сповіщення про задачі та нагадування класу
                   </div>
-                  <div className="text-[11.5px] text-[#8A91A3] truncate">
+                  <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
                     Щоденний підсумок у Telegram ({profile.telegram})
                   </div>
                 </div>
@@ -741,7 +741,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <span>Класи і налаштування</span>
                 </button>
               ) : (
-                <span className="text-[12px] text-[#8A91A3] inline-flex items-center gap-1.5">
+                <span className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] inline-flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5" />
                   <span>Налаштування системи доступні власнику</span>
                 </span>

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Plus,
   Search,
@@ -235,7 +236,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
           <div className="min-w-0">
             <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none truncate">
               <span className="text-[#12141A] dark:text-white">Задачі, </span>
-              <span className="text-[#8A91A3]">{openCount} відкриті</span>
+              <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{openCount} відкриті</span>
             </h1>
           </div>
         </div>
@@ -288,7 +289,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
           >
             <Lock className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
             <span>Локація: {lockedLocation}</span>
-            <span className="text-[#8A91A3] font-normal">
+            <span className="text-[#8A91A3] dark:text-[#A8B7CE] font-normal">
               · задачі від керівника та самостійні
             </span>
           </div>
@@ -308,14 +309,14 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                   className={`h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                      : 'glass-card text-[#4B5263] dark:text-[#B5BDCE] hover:bg-white/90'
+                      : 'glass-card text-[#4B5263] dark:text-[#C5D2E6] hover:bg-white/90 dark:hover:bg-white/15'
                   }`}
                 >
                   <MapPin className="w-3 h-3 shrink-0" />
                   <span>{LOCATION_SHORT_LABELS[loc] ?? loc}</span>
                   <span
                     className={`tabular-nums text-[11px] ${
-                      active ? 'opacity-80' : 'text-[#8A91A3]'
+                      active ? 'opacity-80' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
                     }`}
                   >
                     {locOpenCount}
@@ -339,7 +340,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               className={`h-9 px-3.5 rounded-full text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
                 active
                   ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                  : 'glass-card text-[#4B5263] dark:text-[#B5BDCE]'
+                  : 'glass-card text-[#4B5263] dark:text-[#C5D2E6] hover:bg-white/90 dark:hover:bg-white/15'
               }`}
             >
               <span>{tab.label}</span>
@@ -349,7 +350,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                     ? 'bg-[#D93829] text-white'
                     : active
                     ? 'text-white/75 dark:text-[#12141A]/75'
-                    : 'text-[#8A91A3]'
+                    : 'text-[#8A91A3] dark:text-[#A8B7CE]'
                 }`}
               >
                 {tab.count}
@@ -362,13 +363,13 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex-1 min-w-[260px] glass-card rounded-full h-10 px-4 flex items-center gap-2">
-          <Search className="w-4 h-4 text-[#8A91A3] shrink-0" />
+          <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Пошук: назва, клієнт, локація, виконавець…"
-            className="w-full bg-transparent text-[13.5px] focus:outline-none"
+            className="w-full bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
           />
         </div>
 
@@ -376,19 +377,19 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
           aria-label="Фільтр за пріоритетом"
           value={priorityFilter}
           onChange={(e) => setPriorityFilter(e.target.value as typeof priorityFilter)}
-          className="glass-card rounded-full h-10 px-3.5 text-[12.5px] font-medium text-[#4B5263] dark:text-[#D1D6E3] focus:outline-none cursor-pointer"
+          className="glass-card rounded-full h-10 px-3.5 text-[12.5px] font-medium text-[#4B5263] dark:text-white focus:outline-none cursor-pointer"
         >
-          <option value="all">Будь-який пріоритет</option>
-          <option value="high">Високий (критичні)</option>
-          <option value="medium">Середній</option>
-          <option value="low">Низький</option>
+          <option value="all" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Будь-який пріоритет</option>
+          <option value="high" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Високий (критичні)</option>
+          <option value="medium" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Середній</option>
+          <option value="low" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Низький</option>
         </select>
       </div>
 
       {/* Main Layout: List + Right Overview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-9 glass-card rounded-[24px] p-4 space-y-2 min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-3 px-2 py-1.5 text-[12px] text-[#8A91A3] border-b border-black/5 dark:border-white/10">
+          <div className="flex items-center justify-between gap-3 px-2 py-1.5 text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/5 dark:border-white/10">
             <div className="flex items-center gap-3 min-w-0">
               <span className="w-5 h-5 rounded-full border border-[#8A91A3]/50 shrink-0" />
               <span>Показано: {filteredTasks.length} із {locationScopedTasks.length}</span>
@@ -401,7 +402,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
           </div>
 
           {filteredTasks.length === 0 ? (
-            <div className="py-12 text-center text-[13.5px] text-[#8A91A3]">
+            <div className="py-12 text-center text-[13.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
               Для обраної локації та фільтрів задач не знайдено. Натисніть «+ Задача», щоб створити нову.
             </div>
           ) : viewMode === 'list' ? (
@@ -420,21 +421,21 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {groupExpanded ? (
-                        <ChevronDown className="w-4 h-4 text-[#8A91A3] shrink-0" />
+                        <ChevronDown className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                       ) : (
-                        <ChevronUp className="w-4 h-4 text-[#8A91A3] shrink-0" />
+                        <ChevronUp className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
                       )}
-                      <span className="w-7 h-7 rounded-full bg-[#DFF2FC] text-[#004B9B] text-[11px] font-bold leading-none inline-flex items-center justify-center shrink-0">
+                      <span className="w-7 h-7 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-bold leading-none inline-flex items-center justify-center shrink-0">
                         АК
                       </span>
                       <span className="font-bold text-[13.5px] text-[#12141A] dark:text-white truncate">
                         Артем Коваль
                       </span>
-                      <span className="text-[12px] text-[#8A91A3] shrink-0">
+                      <span className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] shrink-0">
                         {groupedItems.length} задачі
                       </span>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#FFF5D6] text-[#7A5400] text-[11.5px] font-medium whitespace-nowrap shrink-0">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[11.5px] font-medium whitespace-nowrap shrink-0">
                       Точка «Центр»
                     </span>
                   </button>
@@ -470,7 +471,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                   key={col.label}
                   className="rounded-[18px] bg-white/60 dark:bg-white/5 p-3 space-y-2 min-w-0 overflow-hidden"
                 >
-                  <div className="font-semibold text-[13.5px] flex items-center justify-between gap-2">
+                  <div className="font-semibold text-[13.5px] text-[#12141A] dark:text-white flex items-center justify-between gap-2">
                     <span className="truncate">{col.label}</span>
                     <span className="w-5 h-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11px] leading-none inline-flex items-center justify-center shrink-0 tabular-nums">
                       {col.items.length}
@@ -481,18 +482,18 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                       key={t.id}
                       className="rounded-[14px] bg-white dark:bg-white/10 p-3 space-y-1.5 shadow-xs min-w-0 overflow-hidden"
                     >
-                      <div className="text-[13px] font-semibold truncate">{t.title}</div>
+                      <div className="text-[13px] font-semibold text-[#12141A] dark:text-white truncate">{t.title}</div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="px-2 py-0.5 rounded-full bg-[#DFF2FC] text-[#004B9B] font-medium">
+                        <span className="px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] font-medium">
                           {LOCATION_SHORT_LABELS[t.location] ?? t.location}
                         </span>
-                        <span className="text-[#8A91A3]">
+                        <span className="text-[#8A91A3] dark:text-[#A8B7CE]">
                           {t.assignedByRole === 'Самостійно'
                             ? 'Самостійно'
                             : `Від: ${t.assignedBy}`}
                         </span>
                       </div>
-                      <div className="text-[11.5px] text-[#8A91A3]">{t.dueLabel}</div>
+                      <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">{t.dueLabel}</div>
                     </div>
                   ))}
                 </div>
@@ -504,8 +505,8 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
         {/* Right Overview Card (Dynamic per Location) */}
         <div className="lg:col-span-3 glass-card rounded-[24px] p-4 space-y-4 min-w-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[16px] font-bold">Огляд</h2>
-            <span className="text-[11px] font-medium text-[#8A91A3] truncate">
+            <h2 className="text-[16px] font-bold text-[#12141A] dark:text-white">Огляд</h2>
+            <span className="text-[11px] font-medium text-[#8A91A3] dark:text-[#A8B7CE] truncate">
               {isCashier
                 ? LOCATION_SHORT_LABELS[lockedLocation ?? ''] ?? lockedLocation
                 : LOCATION_SHORT_LABELS[effectiveLocationFilter] ?? effectiveLocationFilter}
@@ -514,8 +515,8 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
 
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-[14px] bg-white/80 dark:bg-white/10 p-3">
-              <div className="text-[11px] text-[#8A91A3]">На сьогодні</div>
-              <div className="text-[22px] font-bold tabular-nums">{todayCount}</div>
+              <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">На сьогодні</div>
+              <div className="text-[22px] font-bold text-[#12141A] dark:text-white tabular-nums">{todayCount}</div>
             </div>
             <div className="rounded-[14px] bg-[#FDE8E6] dark:bg-[#D93829]/20 p-3">
               <div className="text-[11px] text-[#D93829] dark:text-[#FF8A80]">Прострочено</div>
@@ -524,14 +525,14 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               </div>
             </div>
             <div className="rounded-[14px] bg-white/80 dark:bg-white/10 p-3">
-              <div className="text-[11px] text-[#8A91A3]">Виконано</div>
-              <div className="text-[22px] font-bold text-[#3F9B5B] tabular-nums">
+              <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Виконано</div>
+              <div className="text-[22px] font-bold text-[#3F9B5B] dark:text-[#6EE091] tabular-nums">
                 {doneCount}
               </div>
             </div>
             <div className="rounded-[14px] bg-white/80 dark:bg-white/10 p-3">
-              <div className="text-[11px] text-[#8A91A3]">Самостійних</div>
-              <div className="text-[22px] font-bold tabular-nums">{manualCount}</div>
+              <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Самостійних</div>
+              <div className="text-[22px] font-bold text-[#12141A] dark:text-white tabular-nums">{manualCount}</div>
             </div>
           </div>
 
@@ -543,7 +544,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                   key={b.day}
                   className="flex-1 flex flex-col items-center justify-end h-full min-w-0"
                 >
-                  <span className="text-[10px] text-[#8A91A3] tabular-nums mb-0.5">{b.val}</span>
+                  <span className="text-[10px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums mb-0.5">{b.val}</span>
                   <div
                     style={{ height: `${Math.max(8, Math.round((b.val / maxBar) * 48))}px` }}
                     className="w-full rounded-t-[6px] bg-[#1FA4DC]"
@@ -551,7 +552,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                 </div>
               ))}
             </div>
-            <div className="flex items-center justify-between gap-1.5 text-[11px] text-[#8A91A3] mt-1">
+            <div className="flex items-center justify-between gap-1.5 text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1">
               {weekBars.map((b) => (
                 <span key={b.day} className="flex-1 text-center">
                   {b.day}
@@ -560,15 +561,15 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
             </div>
           </div>
 
-          <div className="text-[12px] text-[#5D6475] dark:text-[#B5BDCE] space-y-1 pt-2 border-t border-black/5 dark:border-white/10">
+          <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9] space-y-1 pt-2 border-t border-black/5 dark:border-white/10">
             <div>У роботі по локації: {openCount} задач.</div>
             <div>Критичних задач: {criticalCount}.</div>
           </div>
 
           <div className="space-y-2 pt-1">
-            <div className="text-[12.5px] font-semibold text-[#8A91A3]">Найближчі</div>
+            <div className="text-[12.5px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE]">Найближчі</div>
             {upcomingTasks.length === 0 ? (
-              <div className="text-[12px] text-[#8A91A3]">Немає відкритих задач</div>
+              <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Немає відкритих задач</div>
             ) : (
               upcomingTasks.map((t) => (
                 <div key={t.id} className="text-[12px] text-[#12141A] dark:text-white truncate">
@@ -581,11 +582,12 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
       </div>
 
       {/* Add Task Modal */}
-      {showNewModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#12141A]/30 backdrop-blur-xs"
-          onClick={() => setShowNewModal(false)}
-        >
+      {showNewModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#12141A]/40 dark:bg-black/60 backdrop-blur-sm"
+            onClick={() => setShowNewModal(false)}
+          >
           <form
             onSubmit={handleCreateTask}
             onClick={(e) => e.stopPropagation()}
@@ -596,7 +598,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                 <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
                   Нова задача
                 </h2>
-                <p className="text-[12px] text-[#8A91A3]">
+                <p className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
                   {isCashier
                     ? `Самостійна задача для локації ${lockedLocation}`
                     : 'Призначте задачу для потрібної локації та співробітника'}
@@ -606,14 +608,14 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                 type="button"
                 onClick={() => setShowNewModal(false)}
                 aria-label="Закрити"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11.5px] font-medium text-[#5D6475]" htmlFor="task-title-input">
+              <label className="text-[11.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="task-title-input">
                 Опис задачі *
               </label>
               <input
@@ -623,17 +625,17 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder="Наприклад: Перевірити залишок кег перед вечірньою зміною"
-                className="w-full h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 text-[13.5px]"
+                className="w-full h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-[11.5px] font-medium text-[#5D6475]" htmlFor="task-location-select">
+                <label className="text-[11.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="task-location-select">
                   Локація
                 </label>
                 {isCashier && lockedLocation ? (
-                  <div className="h-10 px-3 rounded-[12px] bg-white/70 dark:bg-white/10 border border-black/10 text-[13px] font-semibold flex items-center gap-1.5 text-[#12141A] dark:text-white">
+                  <div className="h-10 px-3 rounded-[12px] bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-semibold flex items-center gap-1.5 text-[#12141A] dark:text-white">
                     <Lock className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
                     <span className="truncate">{lockedLocation}</span>
                   </div>
@@ -642,10 +644,10 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                     id="task-location-select"
                     value={newLocation}
                     onChange={(e) => handleLocationChangeInModal(e.target.value as WorkLocation)}
-                    className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 text-[13px] cursor-pointer"
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white cursor-pointer focus:outline-none"
                   >
                     {WORK_LOCATIONS.map((loc) => (
-                      <option key={loc} value={loc}>
+                      <option key={loc} value={loc} className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
                         {loc}
                       </option>
                     ))}
@@ -654,12 +656,12 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11.5px] font-medium text-[#5D6475]" htmlFor="task-assignee-select">
+                <label className="text-[11.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="task-assignee-select">
                   Виконавець
                 </label>
                 {isCashier ? (
-                  <div className="h-10 px-3 rounded-[12px] bg-white/70 dark:bg-white/10 border border-black/10 text-[13px] font-semibold flex items-center gap-1.5 text-[#12141A] dark:text-white">
-                    <UserCheck className="w-3.5 h-3.5 text-[#3F9B5B] shrink-0" />
+                  <div className="h-10 px-3 rounded-[12px] bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-semibold flex items-center gap-1.5 text-[#12141A] dark:text-white">
+                    <UserCheck className="w-3.5 h-3.5 text-[#3F9B5B] dark:text-[#6EE091] shrink-0" />
                     <span className="truncate">{currentUser.displayName} (Самостійно)</span>
                   </div>
                 ) : (
@@ -667,10 +669,10 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                     id="task-assignee-select"
                     value={newAssigneeId}
                     onChange={(e) => setNewAssigneeId(e.target.value)}
-                    className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 text-[13px] cursor-pointer"
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white cursor-pointer focus:outline-none"
                   >
                     {employees.map((emp) => (
-                      <option key={emp.employeeId} value={emp.employeeId}>
+                      <option key={emp.employeeId} value={emp.employeeId} className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
                         {emp.displayName} · {emp.assignedOutlet ? emp.assignedOutlet.replace('Точка «', '').replace('»', '') : emp.position.split('·')[0].trim()}
                       </option>
                     ))}
@@ -681,7 +683,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-[11.5px] font-medium text-[#5D6475]" htmlFor="task-client-input">
+                <label className="text-[11.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="task-client-input">
                   Клієнт / об’єкт
                 </label>
                 <input
@@ -690,12 +692,12 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                   value={newClient}
                   onChange={(e) => setNewClient(e.target.value)}
                   placeholder="Клієнт або точка"
-                  className="w-full h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 text-[13.5px]"
+                  className="w-full h-10 px-3.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11.5px] font-medium text-[#5D6475]" htmlFor="task-priority-select">
+                <label className="text-[11.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="task-priority-select">
                   Пріоритет і термін
                 </label>
                 <div className="flex gap-1.5">
@@ -703,21 +705,21 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                     id="task-priority-select"
                     value={newPriority}
                     onChange={(e) => setNewPriority(e.target.value as typeof newPriority)}
-                    className="flex-1 h-10 px-2.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 text-[12.5px] cursor-pointer"
+                    className="flex-1 h-10 px-2.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] text-[#12141A] dark:text-white cursor-pointer focus:outline-none"
                   >
-                    <option value="high">Високий</option>
-                    <option value="medium">Середній</option>
-                    <option value="low">Низький</option>
+                    <option value="high" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Високий</option>
+                    <option value="medium" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Середній</option>
+                    <option value="low" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Низький</option>
                   </select>
                   <select
                     aria-label="Термін виконання"
                     value={newDueLabel}
                     onChange={(e) => setNewDueLabel(e.target.value)}
-                    className="flex-1 h-10 px-2.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 text-[12.5px] cursor-pointer"
+                    className="flex-1 h-10 px-2.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] text-[#12141A] dark:text-white cursor-pointer focus:outline-none"
                   >
-                    <option value="сьогодні, 17:00">Сьогодні 17:00</option>
-                    <option value="завтра, 10:00">Завтра 10:00</option>
-                    <option value="завтра, 14:00">Завтра 14:00</option>
+                    <option value="сьогодні, 17:00" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Сьогодні 17:00</option>
+                    <option value="завтра, 10:00" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Завтра 10:00</option>
+                    <option value="завтра, 14:00" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Завтра 14:00</option>
                   </select>
                 </div>
               </div>
@@ -727,7 +729,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setShowNewModal(false)}
-                className="h-10 px-4 rounded-full bg-white/75 border border-black/10 text-[13px] cursor-pointer"
+                className="h-10 px-4 rounded-full bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white cursor-pointer"
               >
                 Скасувати
               </button>
@@ -739,8 +741,9 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };
@@ -760,7 +763,7 @@ const TaskRow: React.FC<{ task: CrmTask; onToggle: (id: string) => void }> = ({
         className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 cursor-pointer ${
           task.completed
             ? 'bg-[#3F9B5B] border-[#3F9B5B] text-white'
-            : 'border-[#8A91A3]/55 bg-white/80'
+            : 'border-[#8A91A3]/55 bg-white/80 dark:bg-white/10'
         }`}
       >
         {task.completed && <Check className="w-3 h-3" strokeWidth={2.5} />}
@@ -768,36 +771,36 @@ const TaskRow: React.FC<{ task: CrmTask; onToggle: (id: string) => void }> = ({
 
       <SignalHigh
         className={`w-4 h-4 shrink-0 ${
-          task.priority === 'high' ? 'text-[#D93829]' : 'text-[#8A91A3]'
+          task.priority === 'high' ? 'text-[#D93829] dark:text-[#FF8C82]' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
         }`}
       />
 
       <div className="min-w-0 flex-1 truncate text-[13.5px]">
         <span
           className={`font-semibold ${
-            task.completed ? 'line-through text-[#8A91A3]' : 'text-[#12141A] dark:text-white'
+            task.completed ? 'line-through text-[#8A91A3] dark:text-[#A8B7CE]' : 'text-[#12141A] dark:text-white'
           }`}
         >
           {task.title}
         </span>{' '}
-        {task.quote && <span className="text-[#8A91A3]">{task.quote}</span>}
+        {task.quote && <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{task.quote}</span>}
       </div>
     </div>
 
     <div className="flex items-center gap-2 shrink-0">
-      <span className="hidden xl:inline text-[12px] text-[#8A91A3] max-w-[140px] truncate">
+      <span className="hidden xl:inline text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] max-w-[140px] truncate">
         {task.clientName}
       </span>
-      <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC]/85 text-[#004B9B] text-[11px] font-semibold whitespace-nowrap">
+      <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC]/85 dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold whitespace-nowrap">
         {LOCATION_SHORT_LABELS[task.location] ?? task.location}
       </span>
       <span
         className={`hidden md:inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap ${
           task.assignedByRole === 'Самостійно'
-            ? 'bg-[#3F9B5B]/15 text-[#2C7B45]'
+            ? 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091]'
             : task.assignedByRole === 'Керівник'
-            ? 'bg-[#FFF5D6] text-[#7A5400]'
-            : 'bg-white/85 border border-black/8 text-[#4B5263]'
+            ? 'bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A]'
+            : 'bg-white/85 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[#4B5263] dark:text-[#C5D2E6]'
         }`}
       >
         {task.assignedByRole === 'Самостійно'
@@ -808,7 +811,7 @@ const TaskRow: React.FC<{ task: CrmTask; onToggle: (id: string) => void }> = ({
       </span>
       <span
         className={`text-[12px] font-medium tabular-nums min-w-[86px] text-right ${
-          task.isOverdue ? 'text-[#D93829]' : 'text-[#8A91A3]'
+          task.isOverdue ? 'text-[#D93829] dark:text-[#FF8C82]' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
         }`}
       >
         {task.dueLabel}
