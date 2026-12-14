@@ -30,6 +30,7 @@ import {
   validateUserProfileDraft,
   type UserProfileDraft,
 } from '../utils/businessLogic';
+import { sanitizePlainText } from '../../security/clientAuth';
 
 const SCREEN_LABELS: Record<NavScreenId, string> = {
   home: 'Головна',
@@ -55,6 +56,7 @@ interface UserProfileModalProps {
   classDefinition: EmployeeClassDefinition;
   employees: UserProfile[];
   canOpenSettings: boolean;
+  canSwitchEmployees?: boolean;
   onSwitchEmployee: (employeeId: string) => void;
   onSaveProfile: (updated: UserProfile) => void;
   onToggleTelegramAlerts: () => void;
@@ -73,6 +75,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   classDefinition,
   employees,
   canOpenSettings,
+  canSwitchEmployees = false,
   onSwitchEmployee,
   onSaveProfile,
   onToggleTelegramAlerts,
@@ -139,7 +142,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    const validation = validateUserProfileDraft(draft);
+    const cleanedDraft: UserProfileDraft = {
+      ...draft,
+      fullName: sanitizePlainText(draft.fullName, 120),
+      position: sanitizePlainText(draft.position, 120),
+      department: sanitizePlainText(draft.department, 120),
+      email: sanitizePlainText(draft.email, 160),
+      phone: sanitizePlainText(draft.phone, 40),
+      telegram: sanitizePlainText(draft.telegram, 64),
+      city: sanitizePlainText(draft.city, 160),
+      birthDate: sanitizePlainText(draft.birthDate, 40),
+      workSchedule: sanitizePlainText(draft.workSchedule, 100),
+      primaryOutlet: sanitizePlainText(draft.primaryOutlet, 120),
+    };
+    const validation = validateUserProfileDraft(cleanedDraft);
     if (!validation.valid) {
       setErrors(validation.errors);
       return;
@@ -437,41 +453,43 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           </form>
         ) : (
           <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 min-w-0">
-            {/* Switch Employee / Class Strip */}
-            <div className="rounded-[18px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-3.5 space-y-2.5 min-w-0 overflow-hidden">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-[12.5px] font-bold text-[#12141A] dark:text-white">
-                  <Users className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
-                  <span>Перемкнути співробітника (Клас доступу)</span>
+            {/* Switch Employee / Class Strip (Owner authority only) */}
+            {canSwitchEmployees && (
+              <div className="rounded-[18px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-3.5 space-y-2.5 min-w-0 overflow-hidden">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[12.5px] font-bold text-[#12141A] dark:text-white">
+                    <Users className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
+                    <span>Перемкнути співробітника (Клас доступу)</span>
+                  </div>
+                  <span className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">одразу змінює права та статистику</span>
                 </div>
-                <span className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">одразу змінює права та статистику</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {employees.map((emp) => {
+                    const active = emp.employeeId === profile.employeeId;
+                    const roleLabel = emp.assignedOutlet
+                      ? `Каса ${emp.assignedOutlet.replace('Точка «', '').replace('»', '')}`
+                      : emp.accessLevel.split(' · ')[0];
+                    return (
+                      <button
+                        key={emp.employeeId}
+                        type="button"
+                        onClick={() => onSwitchEmployee(emp.employeeId)}
+                        className={`h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] shadow-xs'
+                            : 'bg-white/85 dark:bg-white/10 text-[#4B5263] dark:text-[#D1D6E3] border border-black/8 dark:border-white/15 hover:bg-white dark:hover:bg-white/15'
+                        }`}
+                      >
+                        <span className="font-bold">{emp.displayName}</span>
+                        <span className={active ? 'text-white/75 dark:text-[#12141A]/75' : 'text-[#8A91A3] dark:text-[#A8B7CE]'}>
+                          · {roleLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {employees.map((emp) => {
-                  const active = emp.employeeId === profile.employeeId;
-                  const roleLabel = emp.assignedOutlet
-                    ? `Каса ${emp.assignedOutlet.replace('Точка «', '').replace('»', '')}`
-                    : emp.accessLevel.split(' · ')[0];
-                  return (
-                    <button
-                      key={emp.employeeId}
-                      type="button"
-                      onClick={() => onSwitchEmployee(emp.employeeId)}
-                      className={`h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] shadow-xs'
-                          : 'bg-white/85 dark:bg-white/10 text-[#4B5263] dark:text-[#D1D6E3] border border-black/8 dark:border-white/15 hover:bg-white dark:hover:bg-white/15'
-                      }`}
-                    >
-                      <span className="font-bold">{emp.displayName}</span>
-                      <span className={active ? 'text-white/75 dark:text-[#12141A]/75' : 'text-[#8A91A3] dark:text-[#A8B7CE]'}>
-                        · {roleLabel}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            )}
 
             {/* Services Quick Actions: Personal Telegram & Personal Assistant */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

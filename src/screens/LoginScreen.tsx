@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowRight,
   Boxes,
   Check,
   Eye,
   EyeOff,
   FileText,
+  KeyRound,
   Lock,
   Moon,
+  ShieldCheck,
   Store,
   Sun,
   User,
@@ -25,13 +28,15 @@ interface LoginScreenProps {
   onToggleDarkMode: () => void;
   employees: UserProfile[];
   classesMap: Record<EmployeeClassId, EmployeeClassDefinition>;
+  passwordStatus?: Record<string, boolean>;
   onLogin: (payload: {
+    mode: 'login' | 'setup';
     login: string;
     password: string;
     rememberSession: boolean;
     initialScreen: NavScreenId;
     selectedEmployeeId?: string;
-  }) => void;
+  }) => Promise<{ ok: boolean; errorMessage?: string }>;
 }
 
 const WORKSPACE_OPTIONS: { id: NavScreenId; label: string }[] = [
@@ -45,18 +50,50 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onToggleDarkMode,
   employees,
   classesMap,
+  passwordStatus = {},
   onLogin,
 }) => {
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberSession, setRememberSession] = useState(true);
   const [workspace, setWorkspace] = useState<NavScreenId>('home');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('');
+  const [manualMode, setManualMode] = useState<'auto' | 'login' | 'setup'>('auto');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const matchedEmployee = useMemo(() => {
+    if (selectedEmployeeId) {
+      return employees.find((e) => e.employeeId === selectedEmployeeId) ?? null;
+    }
+    const norm = login.trim().toLowerCase();
+    if (!norm) return null;
+    return (
+      employees.find(
+        (e) =>
+          e.email.toLowerCase() === norm ||
+          e.displayName.toLowerCase() === norm ||
+          e.fullName.toLowerCase() === norm ||
+          e.telegram.toLowerCase() === norm
+      ) ?? null
+    );
+  }, [employees, login, selectedEmployeeId]);
+
+  const effectiveMode: 'login' | 'setup' = useMemo(() => {
+    if (manualMode !== 'auto') return manualMode;
+    if (matchedEmployee && passwordStatus[matchedEmployee.employeeId] === false) {
+      return 'setup';
+    }
+    return 'login';
+  }, [manualMode, matchedEmployee, passwordStatus]);
 
   const handleSelectEmployeePreset = (emp: UserProfile) => {
     setSelectedEmployeeId(emp.employeeId);
     setLogin(emp.email);
+    setErrorMessage(null);
+    setManualMode('auto');
     if (emp.classId === 'warehouse_keeper') {
       setWorkspace('warehouse');
     } else if (emp.classId === 'cashier') {
@@ -66,15 +103,46 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onLogin({
-      login,
-      password,
-      rememberSession,
-      initialScreen: workspace,
-      selectedEmployeeId: selectedEmployeeId || undefined,
-    });
+    if (submitting) return;
+    setErrorMessage(null);
+
+    if (!login.trim() && !selectedEmployeeId) {
+      setErrorMessage('Вкажіть логін або оберіть співробітника зі списку.');
+      return;
+    }
+
+    if (effectiveMode === 'setup') {
+      if (password.length < 6) {
+        setErrorMessage('Для активації профілю пароль має містити щонайменше 6 символів.');
+        return;
+      }
+      if (confirmPassword && confirmPassword !== password) {
+        setErrorMessage('Паролі не збігаються. Перевірте підтвердження.');
+        return;
+      }
+    } else if (password.length === 0) {
+      setErrorMessage('Введіть пароль співробітника для входу.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await onLogin({
+        mode: effectiveMode,
+        login: login.trim(),
+        password,
+        rememberSession,
+        initialScreen: workspace,
+        selectedEmployeeId: selectedEmployeeId || undefined,
+      });
+      if (!result.ok) {
+        setErrorMessage(result.errorMessage || 'Не вдалося виконати вхід.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -119,7 +187,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <span className="text-[#8AD7FA]">в одній системі</span>
               </h2>
               <p className="text-[13.5px] leading-relaxed text-[#D7E8FA] max-w-[38ch]">
-                Єдина платформа з ролями доступу для власника, складу, роздрібної каси та бухгалтерії.
+                Єдина платформа із серверною авторизацією, захищеними сесіями та розмежуванням прав доступу.
               </p>
             </div>
 
@@ -170,8 +238,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
 
           <div className="relative pt-5 mt-5 border-t border-white/12 flex items-center justify-between gap-3">
-            <p className="text-[12px] text-[#A8C7E8]">
-              Одеса · 3 власні роздрібні точки · Склад і доставка
+            <p className="text-[12px] text-[#A8C7E8] inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#6EE091] shrink-0" />
+              <span>Захищено scrypt · HttpOnly · CSRF Origin Guard</span>
             </p>
             <span
               aria-hidden="true"
@@ -197,7 +266,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </span>
               </div>
 
-              <span className="hidden lg:inline text-[12.5px] font-medium text-[#6C788C] dark:text-[#9FB2CC]">
+              <span className="hidden lg:inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#6C788C] dark:text-[#9FB2CC]">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#3F9B5B]" />
                 Авторизація співробітника
               </span>
 
@@ -225,17 +295,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             {/* Form Title */}
             <div className="space-y-1 mb-4 sm:mb-5">
               <h1 className="text-[26px] sm:text-[32px] font-bold tracking-[-0.02em] leading-[1.12] text-[#12141A] dark:text-white text-balance">
-                Вхід у систему
+                {effectiveMode === 'setup' ? 'Активація профілю' : 'Вхід у систему'}
               </h1>
               <p className="text-[13px] sm:text-[13.5px] text-[#5D6475] dark:text-[#96A7C2]">
-                Оберіть профіль доступу або увійдіть із порожніми полями
+                {effectiveMode === 'setup'
+                  ? 'Перший вхід для цього співробітника: встановіть персональний пароль (від 6 символів).'
+                  : 'Оберіть співробітника або введіть логін та персональний пароль.'}
               </p>
             </div>
 
-            {/* Quick Class / Employee Grid Selector (horizontal strip on mobile, 2-col grid on sm+) */}
+            {/* Quick Class / Employee Grid Selector */}
             <div className="mb-4 space-y-1.5 sm:space-y-2">
               <div className="text-[12px] font-semibold text-[#5D6475] dark:text-[#9FB2CC]">
-                Швидкий вибір класу доступу
+                Оберіть обліковий запис співробітника
               </div>
               <div className="flex sm:grid sm:grid-cols-2 gap-2 overflow-x-auto sm:overflow-visible no-scrollbar pb-0.5 sm:pb-0">
                 {employees.map((emp, idx) => {
@@ -245,11 +317,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     ? emp.assignedOutlet.replace('Точка «', '').replace('»', '')
                     : cls?.shortName;
                   const spanLast = idx === employees.length - 1 && employees.length % 2 === 1;
+                  const isActivated = passwordStatus[emp.employeeId] === true;
 
                   return (
                     <button
                       key={emp.employeeId}
                       type="button"
+                      data-testid={`login-emp-${emp.employeeId}`}
                       onClick={() => handleSelectEmployeePreset(emp)}
                       className={`h-10 px-2.5 rounded-full border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer shrink-0 sm:shrink min-w-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1FA4DC] ${
                         spanLast ? 'sm:col-span-2' : ''
@@ -283,11 +357,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                         </span>
                       </span>
 
-                      {active && (
+                      {active ? (
                         <Check
                           className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#F4C44E] shrink-0"
                           strokeWidth={2.4}
                         />
+                      ) : isActivated ? (
+                        <Lock className="w-3 h-3 text-[#3F9B5B] shrink-0" />
+                      ) : (
+                        <KeyRound className="w-3 h-3 text-[#8A91A3] shrink-0" />
                       )}
                     </button>
                   );
@@ -322,6 +400,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               })}
             </div>
 
+            {errorMessage && (
+              <div
+                role="alert"
+                data-testid="login-error-alert"
+                className="mb-3.5 px-3.5 py-2.5 rounded-[16px] bg-[#FDE8E6] dark:bg-[#D93829]/20 border border-[#D93829]/25 text-[#A82419] dark:text-[#FF9E96] text-[12.5px] font-medium flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
               <div className="space-y-1.5">
                 <label
@@ -342,8 +431,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     onChange={(e) => {
                       setLogin(e.target.value);
                       if (selectedEmployeeId) setSelectedEmployeeId('');
+                      if (errorMessage) setErrorMessage(null);
                     }}
-                    placeholder="Даніїл або daniil.kovalenko@pinta.ua"
+                    placeholder="daniil.kovalenko@pinta.ua"
                     autoComplete="username"
                     className="w-full h-11 pl-11 pr-4 rounded-full bg-[#F7FAFD] dark:bg-[#131F32] border border-[#DCE4EF] dark:border-white/12 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/55 focus:border-[#1FA4DC] transition"
                   />
@@ -355,7 +445,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   htmlFor="login-password"
                   className="block text-[12.5px] font-medium text-[#4B5568] dark:text-[#B5C4DA]"
                 >
-                  Пароль
+                  {effectiveMode === 'setup' ? 'Новий пароль (мін. 6 символів)' : 'Пароль'}
                 </label>
                 <div className="relative">
                   <Lock
@@ -366,9 +456,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     id="login-password"
                     type={showPassword ? 'text' : 'password'}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Можна залишити порожнім"
-                    autoComplete="current-password"
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorMessage) setErrorMessage(null);
+                    }}
+                    placeholder={
+                      effectiveMode === 'setup'
+                        ? 'Встановіть надійний пароль (від 6 символів)'
+                        : 'Введіть ваш пароль'
+                    }
+                    autoComplete={effectiveMode === 'setup' ? 'new-password' : 'current-password'}
                     className="w-full h-11 pl-11 pr-12 rounded-full bg-[#F7FAFD] dark:bg-[#131F32] border border-[#DCE4EF] dark:border-white/12 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/55 focus:border-[#1FA4DC] transition"
                   />
                   <button
@@ -386,7 +483,36 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-0.5">
+              {effectiveMode === 'setup' && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="login-password-confirm"
+                    className="block text-[12.5px] font-medium text-[#4B5568] dark:text-[#B5C4DA]"
+                  >
+                    Підтвердження пароля
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      className="w-4 h-4 text-[#8A91A3] dark:text-[#96A8C2] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                      strokeWidth={1.65}
+                    />
+                    <input
+                      id="login-password-confirm"
+                      type={showPassword ? 'text' : 'password'}
+                      value={confirmPassword}
+                      onChange={(e) => {
+                        setConfirmPassword(e.target.value);
+                        if (errorMessage) setErrorMessage(null);
+                      }}
+                      placeholder="Повторіть пароль"
+                      autoComplete="new-password"
+                      className="w-full h-11 pl-11 pr-4 rounded-full bg-[#F7FAFD] dark:bg-[#131F32] border border-[#DCE4EF] dark:border-white/12 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/55 focus:border-[#1FA4DC] transition"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-0.5 gap-2">
                 <label className="flex items-center gap-2.5 cursor-pointer select-none">
                   <button
                     type="button"
@@ -413,21 +539,36 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   </span>
                 </label>
 
-                <span className="text-[11.5px] font-medium text-[#D93829] dark:text-[#F4C44E]">
-                  Демо-доступ
-                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualMode(effectiveMode === 'setup' ? 'login' : 'setup');
+                    setErrorMessage(null);
+                  }}
+                  className="text-[12px] font-medium text-[#004B9B] dark:text-[#7CD4F8] hover:underline cursor-pointer shrink-0"
+                >
+                  {effectiveMode === 'setup' ? 'Вже є пароль?' : 'Перший вхід?'}
+                </button>
               </div>
 
               <button
                 type="submit"
-                className="mt-1 w-full h-11 px-5 rounded-full bg-[#004B9B] hover:bg-[#053A75] dark:bg-[#1FA4DC] dark:hover:bg-[#36B6EC] text-white dark:text-[#041324] text-[14px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.99] transition cursor-pointer whitespace-nowrap shadow-[0_8px_20px_-6px_rgba(0,75,155,0.45)] dark:shadow-[0_8px_22px_-6px_rgba(31,164,220,0.40)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1FA4DC]"
+                disabled={submitting}
+                data-testid="login-submit-btn"
+                className="mt-1 w-full h-11 px-5 rounded-full bg-[#004B9B] hover:bg-[#053A75] dark:bg-[#1FA4DC] dark:hover:bg-[#36B6EC] text-white dark:text-[#041324] text-[14px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.99] transition cursor-pointer whitespace-nowrap shadow-[0_8px_20px_-6px_rgba(0,75,155,0.45)] dark:shadow-[0_8px_22px_-6px_rgba(31,164,220,0.40)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1FA4DC] disabled:opacity-65 disabled:cursor-not-allowed"
               >
-                <span>Увійти в систему</span>
+                <span>
+                  {submitting
+                    ? 'Перевірка…'
+                    : effectiveMode === 'setup'
+                    ? 'Активувати та увійти'
+                    : 'Увійти в систему'}
+                </span>
                 <ArrowRight className="w-4 h-4 shrink-0" strokeWidth={1.9} />
               </button>
 
-              <p className="text-center text-[12px] text-[#6C788C] dark:text-[#9FB2CC] pt-0.5">
-                Поля форми можна залишити порожніми для швидкого входу
+              <p className="text-center text-[11.5px] text-[#6C788C] dark:text-[#9FB2CC] pt-0.5">
+                Паролі зберігаються у вигляді scrypt-хешу з унікальною сіллю, сесія захищена HttpOnly cookie.
               </p>
             </form>
           </div>

@@ -18,6 +18,7 @@ import type {
 } from '../types/crm';
 import { formatQtyUk } from '../utils/formatters';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { sendAssistantChatRequest } from '../../security/clientAuth';
 
 interface AssistantScreenProps {
   currentUser: UserProfile;
@@ -73,6 +74,16 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [mobilePanel, setMobilePanel] = useState<'list' | 'thread'>('list');
   const [prevConvCount, setPrevConvCount] = useState(conversations.length);
+  const [collapsedList, setCollapsedList] = useState(false);
+  const messagesEndRef = React.useRef<HTMLDivElement | null>(null);
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [conversations, activeId, loading]);
 
   useEffect(() => {
     if (conversations.length > prevConvCount && conversations[0]) {
@@ -176,27 +187,16 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
     setAiNotice(null);
 
     try {
-      const res = await fetch('/api/assistant/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt,
-          conversationHistory: activeConv.messages,
-          mode,
-          userContext: {
-            role: classDefinition.shortName,
-            name: currentUser.displayName,
-            classId: currentUser.classId,
-            outlet: currentUser.primaryOutlet || 'Одеса · Усі точки',
-          },
-        }),
+      const result = await sendAssistantChatRequest({
+        prompt,
+        mode,
+        conversationHistory: activeConv.messages,
       });
 
-      const json = await res.json();
-      if (res.ok && json.data) {
-        onSendPrompt(activeConv.id, prompt, json.data);
+      if (result.ok) {
+        onSendPrompt(activeConv.id, prompt, result.data);
       } else {
-        const errorMsg = json.message || 'ШІ тимчасово недоступний';
+        const errorMsg = result.message || 'ШІ тимчасово недоступний';
         setAiNotice(errorMsg);
         const fallback = buildSmartReply(prompt);
         onSendPrompt(activeConv.id, prompt, {
@@ -204,8 +204,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
           note: fallback.note ? `${fallback.note} • (${errorMsg})` : `(${errorMsg})`,
         });
       }
-    } catch (err: any) {
-      console.warn('AI request fallback:', err);
+    } catch {
       setAiNotice('Мережевий збій — відповідь сформовано в офлайн-режимі');
       const fallback = buildSmartReply(prompt);
       onSendPrompt(activeConv.id, prompt, fallback);
@@ -254,84 +253,136 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
       </div>
 
       {/* Telegram-style Master-Detail Grid */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden">
-        {/* Left Card: Conversations List (Step 1 on mobile) */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden transition-all duration-300">
+        {/* Left Card: Conversations List (Collapsible on desktop, full-step on mobile) */}
         <div
           data-testid="assistant-list-panel"
           className={`${
             mobilePanel === 'list' ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-4 xl:col-span-3 glass-card rounded-[24px] p-3.5 sm:p-4 flex-col gap-3 min-h-0 min-w-0 overflow-hidden`}
+          } ${
+            collapsedList ? 'lg:col-span-1 xl:col-span-1 p-2 items-center' : 'lg:col-span-4 xl:col-span-3 p-3.5 sm:p-4'
+          } glass-card rounded-[24px] flex-col gap-3 min-h-0 min-w-0 overflow-hidden transition-all duration-300 relative`}
         >
-          <button
-            type="button"
-            onClick={() => {
-              onNewConversation();
-              setMobilePanel('thread');
-            }}
-            className="w-full h-11 shrink-0 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            Нова розмова
-          </button>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {[
-              { id: 'open', label: 'Відкриті' },
-              { id: 'closed', label: 'Закриті' },
-              { id: 'memory', label: 'Пам’ять' },
-            ].map((t) => (
+          <div className="w-full flex items-center justify-between gap-2 shrink-0">
+            {!collapsedList && (
               <button
-                key={t.id}
                 type="button"
-                onClick={() => setConvTab(t.id as typeof convTab)}
-                className={`px-3 h-8 rounded-full text-[12.5px] font-medium inline-flex items-center justify-center cursor-pointer whitespace-nowrap ${
-                  convTab === t.id
-                    ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                    : 'text-[#5D6475] dark:text-[#C5D2E6] hover:bg-white/60 dark:hover:bg-white/10'
-                }`}
+                onClick={() => {
+                  onNewConversation();
+                  setMobilePanel('thread');
+                }}
+                className="flex-1 h-10 shrink-0 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                {t.label}
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Нова розмова</span>
               </button>
-            ))}
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCollapsedList(!collapsedList)}
+              title={collapsedList ? 'Розгорнути історію розмов' : 'Згорнути історію розмов'}
+              aria-label={collapsedList ? 'Розгорнути історію розмов' : 'Згорнути історію розмов'}
+              className="w-9 h-9 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0"
+            >
+              {collapsedList ? (
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 5l7 7-7 7M5 5l7 7-7 7" /></svg>
+              ) : (
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" /></svg>
+              )}
+            </button>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 thin-scroll">
-            {conversations.map((c) => {
-              const active = c.id === activeConv?.id;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  data-testid={`assistant-conv-item-${c.id}`}
-                  onClick={() => {
-                    setActiveId(c.id);
-                    setMobilePanel('thread');
-                  }}
-                  className={`w-full text-left rounded-[16px] p-3 transition-colors cursor-pointer min-w-0 overflow-hidden ${
-                    active
-                      ? 'bg-white/95 dark:bg-white/15 shadow-xs border border-white dark:border-white/20'
-                      : 'hover:bg-white/60 dark:hover:bg-white/10'
-                  }`}
-                >
-                  <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white truncate">
-                    {c.title}
-                  </div>
-                  <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2 mt-0.5">
-                    {c.preview}
-                  </div>
-                  <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1">{c.time}</div>
-                </button>
-              );
-            })}
-          </div>
+          {!collapsedList && (
+            <>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {[
+                  { id: 'open', label: 'Відкриті' },
+                  { id: 'closed', label: 'Закриті' },
+                  { id: 'memory', label: 'Пам’ять' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setConvTab(t.id as typeof convTab)}
+                    className={`px-3 h-8 rounded-full text-[12.5px] font-medium inline-flex items-center justify-center cursor-pointer whitespace-nowrap ${
+                      convTab === t.id
+                        ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                        : 'text-[#5D6475] dark:text-[#C5D2E6] hover:bg-white/60 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-2 thin-scroll">
+                {conversations.map((c) => {
+                  const active = c.id === activeConv?.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      data-testid={`assistant-conv-item-${c.id}`}
+                      onClick={() => {
+                        setActiveId(c.id);
+                        setMobilePanel('thread');
+                      }}
+                      className={`w-full text-left rounded-[16px] p-3 transition-colors cursor-pointer min-w-0 overflow-hidden ${
+                        active
+                          ? 'bg-white/95 dark:bg-white/15 shadow-xs border border-white dark:border-white/20'
+                          : 'hover:bg-white/60 dark:hover:bg-white/10'
+                      }`}
+                    >
+                      <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white truncate">
+                        {c.title}
+                      </div>
+                      <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2 mt-0.5">
+                        {c.preview}
+                      </div>
+                      <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1">{c.time}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {collapsedList && (
+            <div className="flex-1 flex flex-col items-center gap-2 overflow-y-auto thin-scroll pt-2">
+              {conversations.map((c) => {
+                const active = c.id === activeConv?.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    title={c.title}
+                    onClick={() => {
+                      setActiveId(c.id);
+                      setMobilePanel('thread');
+                    }}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-[13px] transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#12141A] text-white dark:bg-white dark:text-[#12141A]'
+                        : 'bg-white/60 dark:bg-white/10 text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/20'
+                    }`}
+                  >
+                    {c.title.slice(0, 2).toUpperCase()}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Right Card: Chat Workspace (Step 2 on mobile with Back Arrow) */}
+        {/* Right Card: Chat Workspace (Enlarged dynamically when sidebar is collapsed) */}
         <div
           data-testid="assistant-thread-panel"
           className={`${
             mobilePanel === 'thread' ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-8 xl:col-span-9 glass-card rounded-[24px] p-3.5 sm:p-4 md:p-5 flex-col min-h-0 min-w-0 overflow-hidden`}
+          } ${
+            collapsedList ? 'lg:col-span-11 xl:col-span-11' : 'lg:col-span-8 xl:col-span-9'
+          } glass-card rounded-[24px] p-3.5 sm:p-4 md:p-5 flex-col min-h-0 min-w-0 overflow-hidden transition-all duration-300`}
         >
           {activeConv && (
             <>
@@ -527,6 +578,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                     </div>
                   </div>
                 )}
+                <div ref={messagesEndRef} />
               </div>
 
               {/* Quick Prompt Chips + Input */}

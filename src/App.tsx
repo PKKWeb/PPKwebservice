@@ -46,7 +46,6 @@ import {
 } from './data/employeesData';
 import {
   applyShipmentStockTransfer,
-  buildUserProfileFromLogin,
   calculatePosCartTotal,
   canAccessScreen,
   createOrderFromLeadData,
@@ -57,6 +56,12 @@ import {
   getOrderProgressForStage,
   resolvePosOutletForUser,
 } from './utils/businessLogic';
+import {
+  authenticateEmployee,
+  fetchAuthSession,
+  logoutSession,
+  switchEmployeeOnServer,
+} from '../security/clientAuth';
 import { formatCurrencyUk } from './utils/formatters';
 import { Sidebar } from './components/Sidebar';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -81,8 +86,6 @@ import {
 } from './screens/ClientsAndCatalogScreens';
 
 const POS_STORAGE_KEY = 'pinta_pos_receipts_v1';
-const AUTH_SESSION_KEY = 'pinta_auth_session_v1';
-const PROFILE_STORAGE_KEY = 'pinta_user_profile_v1';
 const THEME_STORAGE_KEY = 'pinta_dark_mode_v1';
 
 interface AuthSessionUser {
@@ -95,45 +98,14 @@ export default function App() {
     useState<Record<EmployeeClassId, EmployeeClassDefinition>>(EMPLOYEE_CLASSES);
   const [employees, setEmployees] = useState<UserProfile[]>(SEED_EMPLOYEES);
 
-  const [userProfile, setUserProfile] = useState<UserProfile>(() => {
-    try {
-      const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (
-          parsed &&
-          typeof parsed.fullName === 'string' &&
-          typeof parsed.email === 'string' &&
-          parsed.classId !== 'sales_manager' &&
-          parsed.employeeId !== 'emp-2'
-        ) {
-          const seedMatch = SEED_EMPLOYEES.find((e) => e.employeeId === parsed.employeeId);
-          return { ...DEFAULT_USER_PROFILE, ...seedMatch, ...parsed };
-        }
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return DEFAULT_USER_PROFILE;
-  });
-
-  const [authUser, setAuthUser] = useState<AuthSessionUser | null>(() => {
-    try {
-      const saved = sessionStorage.getItem(AUTH_SESSION_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed.displayName === 'string' && typeof parsed.initial === 'string') {
-          return parsed;
-        }
-      }
-    } catch {
-      // Ignore sessionStorage errors
-    }
-    return null;
-  });
+  const [userProfile, setUserProfile] = useState<UserProfile>(DEFAULT_USER_PROFILE);
+  const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [canSwitchEmployees, setCanSwitchEmployees] = useState(false);
+  const [passwordStatus, setPasswordStatus] = useState<Record<string, boolean>>({});
 
   const [activeScreen, setActiveScreen] = useState<NavScreenId>(() =>
-    getDefaultScreenForUser(userProfile, EMPLOYEE_CLASSES)
+    getDefaultScreenForUser(DEFAULT_USER_PROFILE, EMPLOYEE_CLASSES)
   );
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [warehouseInitialTab, setWarehouseInitialTab] = useState<
@@ -228,14 +200,33 @@ export default function App() {
     }
   }, [posReceipts]);
 
-  // Persist user profile
+  // Hydrate server-verified HttpOnly session on initial load
   useEffect(() => {
-    try {
-      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(userProfile));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [userProfile]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const session = await fetchAuthSession();
+        if (cancelled) return;
+        setPasswordStatus(session.passwordStatus);
+        if (session.authenticated && session.user) {
+          setUserProfile(session.user);
+          setAuthUser({
+            displayName: session.user.displayName,
+            initial: session.user.initial,
+          });
+          setCanSwitchEmployees(session.canSwitchEmployees);
+          setActiveScreen(getDefaultScreenForUser(session.user, EMPLOYEE_CLASSES));
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthChecking(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Ctrl+K / Cmd+K global search shortcut
   useEffect(() => {
@@ -249,39 +240,41 @@ export default function App() {
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
-  const syncAuthSession = (profile: UserProfile, remember = true) => {
-    const resolved: AuthSessionUser = {
+  const applyAuthenticatedProfile = (profile: UserProfile, allowSwitch: boolean) => {
+    setUserProfile(profile);
+    setAuthUser({
       displayName: profile.displayName,
       initial: profile.initial,
-    };
-    setAuthUser(resolved);
-    try {
-      if (remember || sessionStorage.getItem(AUTH_SESSION_KEY)) {
-        sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(resolved));
-      } else {
-        sessionStorage.removeItem(AUTH_SESSION_KEY);
-      }
-    } catch {
-      // Ignore storage errors
-    }
+    });
+    setCanSwitchEmployees(allowSwitch);
   };
 
-  const handleLogin = (payload: {
+  const handleLogin = async (payload: {
+    mode: 'login' | 'setup';
     login: string;
     password: string;
     rememberSession: boolean;
     initialScreen: NavScreenId;
     selectedEmployeeId?: string;
-  }) => {
-    const matchedPreset = payload.selectedEmployeeId
-      ? employees.find((e) => e.employeeId === payload.selectedEmployeeId)
-      : undefined;
-    const nextProfile = matchedPreset
-      ? { ...matchedPreset }
-      : buildUserProfileFromLogin(payload.login, userProfile, employees);
+  }): Promise<{ ok: boolean; errorMessage?: string }> => {
+    const result = await authenticateEmployee({
+      mode: payload.mode,
+      login: payload.login,
+      password: payload.password,
+      rememberSession: payload.rememberSession,
+      selectedEmployeeId: payload.selectedEmployeeId,
+    });
 
-    setUserProfile(nextProfile);
-    syncAuthSession(nextProfile, payload.rememberSession);
+    if (!result.ok) {
+      return { ok: false, errorMessage: result.message };
+    }
+    if (!result.session.user) {
+      return { ok: false, errorMessage: 'Не вдалося завантажити профіль сесії.' };
+    }
+
+    const nextProfile = result.session.user;
+    setPasswordStatus(result.session.passwordStatus);
+    applyAuthenticatedProfile(nextProfile, result.session.canSwitchEmployees);
 
     const targetScreen =
       nextProfile.classId === 'cashier'
@@ -296,26 +289,38 @@ export default function App() {
     }
     const nextCls = getEmployeeClassDef(nextProfile.classId, classesMap);
     showToast(`Вітаємо, ${nextProfile.displayName} · ${nextCls.shortName}`);
+    return { ok: true };
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await logoutSession();
+      const latest = await fetchAuthSession();
+      setPasswordStatus(latest.passwordStatus);
+    } catch {
+      // Clear local UI state regardless of network failure
+    }
     setAuthUser(null);
+    setCanSwitchEmployees(false);
     setMobileMenuOpen(false);
     setSearchOpen(false);
     setProfileOpen(false);
-    try {
-      sessionStorage.removeItem(AUTH_SESSION_KEY);
-    } catch {
-      // Ignore storage errors
-    }
   };
 
-  const handleSwitchEmployee = (employeeId: string) => {
-    const nextEmp = employees.find((e) => e.employeeId === employeeId);
-    if (!nextEmp) return;
+  const handleSwitchEmployee = async (employeeId: string) => {
+    if (!canSwitchEmployees) {
+      showToast('Перемикання співробітників доступне лише власнику');
+      return;
+    }
 
-    setUserProfile(nextEmp);
-    syncAuthSession(nextEmp, true);
+    const result = await switchEmployeeOnServer(employeeId);
+    if (!result.ok || !result.session.user) {
+      showToast(result.ok ? 'Помилка перемикання профілю' : result.message);
+      return;
+    }
+
+    const nextEmp = result.session.user;
+    applyAuthenticatedProfile(nextEmp, result.session.canSwitchEmployees);
     setSelectedOrderId(null);
 
     const nextDefault = getDefaultScreenForUser(nextEmp, classesMap);
@@ -327,11 +332,22 @@ export default function App() {
   };
 
   const handleSaveProfile = (updated: UserProfile) => {
-    setUserProfile(updated);
+    // Role, classId, employeeId, and accessLevel remain locked to server-verified identity
+    const safeUpdated: UserProfile = {
+      ...updated,
+      employeeId: userProfile.employeeId,
+      classId: userProfile.classId,
+      accessLevel: userProfile.accessLevel,
+      assignedOutlet: userProfile.assignedOutlet,
+    };
+    setUserProfile(safeUpdated);
     setEmployees((prev) =>
-      prev.map((e) => (e.employeeId === updated.employeeId ? updated : e))
+      prev.map((e) => (e.employeeId === safeUpdated.employeeId ? safeUpdated : e))
     );
-    syncAuthSession(updated, Boolean(sessionStorage.getItem(AUTH_SESSION_KEY)));
+    setAuthUser({
+      displayName: safeUpdated.displayName,
+      initial: safeUpdated.initial,
+    });
     showToast('Профіль користувача збережено');
   };
 
@@ -774,6 +790,16 @@ export default function App() {
     ? orders.find((o) => o.id === selectedOrderId) ?? orders[0]
     : null;
 
+  if (authChecking) {
+    return (
+      <div className="login-shell-canvas min-h-screen flex items-center justify-center p-6">
+        <div className="glass-card rounded-[24px] px-6 py-4 text-[14px] font-medium text-[#12141A] dark:text-white shadow-lg">
+          Перевірка захищеної сесії…
+        </div>
+      </div>
+    );
+  }
+
   if (!authUser) {
     return (
       <LoginScreen
@@ -781,6 +807,7 @@ export default function App() {
         onToggleDarkMode={() => setDarkMode((v) => !v)}
         employees={employees}
         classesMap={classesMap}
+        passwordStatus={passwordStatus}
         onLogin={handleLogin}
       />
     );
@@ -1204,6 +1231,7 @@ export default function App() {
         classDefinition={activeClassDef}
         employees={employees}
         canOpenSettings={canAccessScreen(userProfile.classId, 'settings', classesMap)}
+        canSwitchEmployees={canSwitchEmployees}
         onSwitchEmployee={handleSwitchEmployee}
         onSaveProfile={handleSaveProfile}
         onToggleTelegramAlerts={() =>

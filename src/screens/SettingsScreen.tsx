@@ -31,6 +31,7 @@ import type {
 } from '../types/crm';
 import { EMPLOYEE_CLASS_ORDER } from '../data/employeesData';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { changePasswordOnServer } from '../../security/clientAuth';
 
 interface SettingsScreenProps {
   rules: AutomationRule[];
@@ -113,6 +114,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const [newRuleTitle, setNewRuleTitle] = useState('');
   const [newRuleWhen, setNewRuleWhen] = useState('Замовлення перейшло на етап «Доставлено»');
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [pwdStatus, setPwdStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
 
   const activeMenuItem = SETTINGS_MENU.find((m) => m.id === activeSection) ?? SETTINGS_MENU[0];
@@ -877,21 +882,91 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     Безпека входу та сесії
                   </h2>
                   <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
-                    Захист акаунтів співробітників, вимоги до паролів та керування активними сесіями.
+                    Серверна авторизація співробітників (scrypt + унікальна сіль), захист сесій і контроль доступу.
                   </p>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] text-[12px] font-semibold shrink-0">
+                  Активно
+                </span>
+              </div>
+
+              <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-2.5 border border-white dark:border-white/15 text-[13px] text-[#12141A] dark:text-white">
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-[#3F9B5B] shrink-0" />
+                  <span>Хешування паролів scrypt з індивідуальною 16-байтною сіллю та timingSafeEqual</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-[#3F9B5B] shrink-0" />
+                  <span>HttpOnly, SameSite, Secure сесійні cookie з перевіркою Origin та CSRF-заголовка</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-[#3F9B5B] shrink-0" />
+                  <span>Обмеження спроб входу (захист від підбору паролів) та серверна перевірка ролі</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-[#3F9B5B] shrink-0" />
+                  <span>Сувора валідація JSON, захист від prototype pollution, XSS та витоку стек-трейсів</span>
                 </div>
               </div>
 
-              <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-3 border border-white dark:border-white/15">
-                <label className="flex items-center gap-2.5 cursor-pointer text-[13.5px] font-medium text-[#12141A] dark:text-white">
-                  <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
-                  <span>Вимагати повторний вхід при зміні посади або виході з облікового запису</span>
-                </label>
-                <label className="flex items-center gap-2.5 cursor-pointer text-[13.5px] font-medium text-[#12141A] dark:text-white">
-                  <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
-                  <span>Зберігати активні сесії співробітників у захищеному сховищі sessionStorage</span>
-                </label>
-              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setPwdStatus(null);
+                  if (newPwd.length < 6) {
+                    setPwdStatus({ ok: false, text: 'Новий пароль має містити щонайменше 6 символів.' });
+                    return;
+                  }
+                  setPwdSaving(true);
+                  try {
+                    const res = await changePasswordOnServer(currentPwd, newPwd);
+                    setPwdStatus({ ok: res.ok, text: res.message });
+                    if (res.ok) {
+                      setCurrentPwd('');
+                      setNewPwd('');
+                    }
+                  } finally {
+                    setPwdSaving(false);
+                  }
+                }}
+                className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-3 border border-white dark:border-white/15"
+              >
+                <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white">
+                  Зміна пароля активного акаунта
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="password"
+                    required
+                    value={currentPwd}
+                    onChange={(e) => setCurrentPwd(e.target.value)}
+                    placeholder="Поточний пароль"
+                    autoComplete="current-password"
+                    className="h-10 px-3.5 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    required
+                    value={newPwd}
+                    onChange={(e) => setNewPwd(e.target.value)}
+                    placeholder="Новий пароль (мін. 6 символів)"
+                    autoComplete="new-password"
+                    className="h-10 px-3.5 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+                {pwdStatus && (
+                  <p className={`text-[12.5px] font-medium ${pwdStatus.ok ? 'text-[#2C7B45] dark:text-[#6EE091]' : 'text-[#A82419] dark:text-[#FF9E96]'}`}>
+                    {pwdStatus.text}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={pwdSaving}
+                  className="h-9 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-semibold inline-flex items-center justify-center cursor-pointer disabled:opacity-60"
+                >
+                  {pwdSaving ? 'Збереження…' : 'Оновити пароль'}
+                </button>
+              </form>
             </div>
           ) : (
             <div className="glass-card rounded-[24px] p-6 space-y-4 min-w-0 overflow-hidden">

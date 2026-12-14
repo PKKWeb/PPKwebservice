@@ -118,6 +118,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
   const [showMobileDetails, setShowMobileDetails] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [collapsedChatsList, setCollapsedChatsList] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -488,32 +489,57 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
       )}
 
       {/* 3 Main Columns inside workspace (Telegram Master-Detail on <lg, 3-column on lg+) */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden">
-        {/* Column 2: Conversation List (Step 1 on mobile) */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden transition-all duration-300">
+        {/* Column 2: Conversation List (Collapsible on desktop) */}
         <div
           data-testid="chats-list-panel"
           className={`${
             mobilePanel === 'list' ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-4 xl:col-span-3 glass-card rounded-[24px] p-3.5 flex-col min-h-0 min-w-0 overflow-hidden`}
+          } ${
+            collapsedChatsList ? 'lg:col-span-1 xl:col-span-1 p-2 items-center' : 'lg:col-span-4 xl:col-span-3 p-3.5'
+          } glass-card rounded-[24px] flex-col min-h-0 min-w-0 overflow-hidden transition-all duration-300 relative`}
         >
-          <div className="flex items-center justify-between gap-2 mb-2.5 shrink-0">
-            <h1 className="text-[22px] lg:text-[24px] font-bold text-[#12141A] dark:text-white truncate">
-              Чати
-            </h1>
-            <button
-              type="button"
-              onClick={onMarkAllRead}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white cursor-pointer hover:bg-white dark:hover:bg-white/15 whitespace-nowrap shrink-0"
-            >
-              <CheckCheck className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#7CD4F8] shrink-0" />
-              Прочитати всі
-              <span className="inline-flex items-center justify-center px-1.5 min-w-[20px] h-4 rounded-full bg-[#D93829] text-white text-[10.5px] font-semibold leading-none tabular-nums">
-                {totalUnread}
-              </span>
-            </button>
+          <div className="w-full flex items-center justify-between gap-2 mb-2.5 shrink-0">
+            {!collapsedChatsList && (
+              <h1 className="text-[22px] lg:text-[24px] font-bold text-[#12141A] dark:text-white truncate">
+                Чати
+              </h1>
+            )}
+
+            <div className="flex items-center gap-1.5 shrink-0 w-full justify-between">
+              {!collapsedChatsList && (
+                <button
+                  type="button"
+                  onClick={onMarkAllRead}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white cursor-pointer hover:bg-white dark:hover:bg-white/15 whitespace-nowrap shrink-0"
+                >
+                  <CheckCheck className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#7CD4F8] shrink-0" />
+                  <span>Прочитати всі</span>
+                  <span className="inline-flex items-center justify-center px-1.5 min-w-[20px] h-4 rounded-full bg-[#D93829] text-white text-[10.5px] font-semibold leading-none tabular-nums">
+                    {totalUnread}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setCollapsedChatsList(!collapsedChatsList)}
+                title={collapsedChatsList ? 'Розгорнути список чатів' : 'Згорнути список чатів'}
+                aria-label={collapsedChatsList ? 'Розгорнути список чатів' : 'Згорнути список чатів'}
+                className="w-9 h-9 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0 ml-auto"
+              >
+                {collapsedChatsList ? (
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 5l7 7-7 7M5 5l7 7-7 7" /></svg>
+                ) : (
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" /></svg>
+                )}
+              </button>
+            </div>
           </div>
 
-          {/* Active Employee Telegram Service Profile Banner */}
+          {!collapsedChatsList && (
+            <>
+              {/* Active Employee Telegram Service Profile Banner */}
           <button
             type="button"
             onClick={() => {
@@ -765,14 +791,44 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
               })
             )}
           </div>
+          </>
+          )}
+
+          {collapsedChatsList && (
+            <div className="flex-1 flex flex-col items-center gap-2 overflow-y-auto thin-scroll pt-2">
+              {filteredThreads.map((t) => {
+                const isActive = t.id === activeThread?.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    title={t.clientName}
+                    onClick={() => {
+                      onSelectThread(t.id);
+                      setMobilePanel('thread');
+                    }}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-[13px] transition-colors cursor-pointer shrink-0 ${
+                      isActive
+                        ? 'bg-[#12141A] text-white dark:bg-white dark:text-[#12141A]'
+                        : 'bg-white/60 dark:bg-white/10 text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/20'
+                    }`}
+                  >
+                    {t.clientName.slice(0, 2).toUpperCase()}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Column 3: Active Thread (Step 2 on mobile with Back Arrow) */}
+        {/* Column 3: Active Thread (Enlarged dynamically when sidebar is collapsed) */}
         <div
           data-testid="chats-thread-panel"
           className={`${
             mobilePanel === 'thread' ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-5 xl:col-span-6 glass-card rounded-[24px] flex-col min-h-0 min-w-0 overflow-hidden relative`}
+          } ${
+            collapsedChatsList ? 'lg:col-span-11 xl:col-span-11' : 'lg:col-span-8 xl:col-span-9'
+          } glass-card rounded-[24px] flex-col min-h-0 min-w-0 overflow-hidden relative transition-all duration-300`}
         >
           {activeThread && (
             <>
