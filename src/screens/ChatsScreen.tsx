@@ -22,6 +22,10 @@ import {
   Store,
   Download,
   Play,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
 } from 'lucide-react';
 import type {
   ChatAttachment,
@@ -119,8 +123,21 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [collapsedChatsList, setCollapsedChatsList] = useState(false);
+  const [showDesktopDetails, setShowDesktopDetails] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1360 : true
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1360px)');
+    const handleMediaChange = (e: MediaQueryListEvent) => {
+      setShowDesktopDetails(e.matches);
+    };
+    mq.addEventListener('change', handleMediaChange);
+    return () => mq.removeEventListener('change', handleMediaChange);
+  }, []);
 
   useEffect(() => {
     if (openThreadSignal > 0) {
@@ -488,54 +505,64 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
         </div>
       )}
 
-      {/* 3 Main Columns inside workspace (Telegram Master-Detail on <lg, 3-column on lg+) */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden transition-all duration-300">
-        {/* Column 2: Conversation List (Collapsible on desktop) */}
+      {/* 3 Main Columns inside workspace (Telegram Master-Detail on <lg, crisp 3-pane Flex on lg+) */}
+      <div className="flex-1 min-h-0 flex gap-3.5 overflow-hidden">
+        {/* Column 2: Conversation List (Collapsible rail on desktop) */}
         <div
           data-testid="chats-list-panel"
           className={`${
             mobilePanel === 'list' ? 'flex' : 'hidden lg:flex'
           } ${
-            collapsedChatsList ? 'lg:col-span-1 xl:col-span-1 p-2 items-center' : 'lg:col-span-4 xl:col-span-3 p-3.5'
-          } glass-card rounded-[24px] flex-col min-h-0 min-w-0 overflow-hidden transition-all duration-300 relative`}
+            collapsedChatsList
+              ? 'lg:w-[72px] p-2.5 items-center'
+              : 'w-full lg:w-[276px] xl:w-[292px] 2xl:w-[312px] p-3.5'
+          } shrink-0 glass-card rounded-[24px] flex-col min-h-0 min-w-0 overflow-hidden transition-[width] duration-200 relative`}
         >
-          <div className="w-full flex items-center justify-between gap-2 mb-2.5 shrink-0">
-            {!collapsedChatsList && (
-              <h1 className="text-[22px] lg:text-[24px] font-bold text-[#12141A] dark:text-white truncate">
+          {collapsedChatsList ? (
+            <div className="w-full flex justify-center mb-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCollapsedChatsList(false)}
+                title="Розгорнути список чатів"
+                aria-label="Розгорнути список чатів"
+                data-testid="chats-expand-list"
+                className="w-10 h-10 rounded-full bg-white/85 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0 transition-colors"
+              >
+                <PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            </div>
+          ) : (
+            <div className="w-full flex items-center justify-between gap-2 mb-2.5 shrink-0 min-w-0">
+              <h1 className="text-[21px] xl:text-[23px] font-bold text-[#12141A] dark:text-white truncate">
                 Чати
               </h1>
-            )}
 
-            <div className="flex items-center gap-1.5 shrink-0 w-full justify-between">
-              {!collapsedChatsList && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={onMarkAllRead}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white cursor-pointer hover:bg-white dark:hover:bg-white/15 whitespace-nowrap shrink-0"
+                  className="h-8 inline-flex items-center justify-center gap-1 px-2.5 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[11.5px] font-medium text-[#12141A] dark:text-white cursor-pointer hover:bg-white dark:hover:bg-white/15 whitespace-nowrap shrink-0"
                 >
                   <CheckCheck className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#7CD4F8] shrink-0" />
-                  <span>Прочитати всі</span>
-                  <span className="inline-flex items-center justify-center px-1.5 min-w-[20px] h-4 rounded-full bg-[#D93829] text-white text-[10.5px] font-semibold leading-none tabular-nums">
+                  <span>Прочитати</span>
+                  <span className="inline-flex items-center justify-center px-1.5 min-w-[18px] h-4 rounded-full bg-[#D93829] text-white text-[10px] font-semibold leading-none tabular-nums">
                     {totalUnread}
                   </span>
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => setCollapsedChatsList(!collapsedChatsList)}
-                title={collapsedChatsList ? 'Розгорнути список чатів' : 'Згорнути список чатів'}
-                aria-label={collapsedChatsList ? 'Розгорнути список чатів' : 'Згорнути список чатів'}
-                className="w-9 h-9 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0 ml-auto"
-              >
-                {collapsedChatsList ? (
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 5l7 7-7 7M5 5l7 7-7 7" /></svg>
-                ) : (
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" /></svg>
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setCollapsedChatsList(true)}
+                  title="Згорнути список чатів"
+                  aria-label="Згорнути список чатів"
+                  data-testid="chats-collapse-list"
+                  className="hidden lg:inline-flex w-8 h-8 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0 transition-colors"
+                >
+                  <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {!collapsedChatsList && (
             <>
@@ -578,8 +605,8 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
             />
           </div>
 
-          {/* Channel filter icons */}
-          <div className="flex items-center gap-1 mb-2.5 overflow-x-auto no-scrollbar shrink-0">
+          {/* Channel filter chips (wrap cleanly so no pill clips half-cut) */}
+          <div className="flex flex-wrap items-center gap-1.5 mb-2.5 shrink-0">
             {[
               { id: 'Усі', label: 'Усі', count: totalUnread },
               { id: 'Команда', label: 'Команда', icon: Users, count: teamUnread, color: 'text-[#004B9B] dark:text-[#7CD4F8]' },
@@ -596,12 +623,13 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                 <button
                   key={ch.id}
                   type="button"
+                  title={ch.id === 'Усі' ? 'Усі канали' : ch.id}
                   aria-label={ch.id === 'Усі' ? 'Усі канали' : ch.id}
                   onClick={() => setChannelFilter(ch.id)}
-                  className={`relative shrink-0 h-8 min-w-[32px] px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-[11.5px] font-semibold cursor-pointer ${
+                  className={`relative shrink-0 h-7 min-w-[28px] px-2 rounded-full inline-flex items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
                     active
                       ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                      : 'bg-white/80 dark:bg-white/10 text-[#5D6475] dark:text-[#C5D2E6]'
+                      : 'bg-white/80 dark:bg-white/10 text-[#5D6475] dark:text-[#C5D2E6] hover:bg-white dark:hover:bg-white/15'
                   }`}
                 >
                   {Icon ? (
@@ -613,7 +641,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                     ch.label
                   )}
                   {typeof ch.count === 'number' && ch.count > 0 && (
-                    <span className="inline-flex items-center justify-center min-w-[18px] h-4 px-1.5 rounded-full bg-[#D93829] text-white text-[10px] leading-none tabular-nums">
+                    <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[#D93829] text-white text-[9.5px] leading-none tabular-nums">
                       {ch.count}
                     </span>
                   )}
@@ -622,15 +650,15 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
             })}
           </div>
 
-          <div className="flex items-center justify-between text-[12px] text-[#5D6475] dark:text-[#B8C5D9] pb-2 border-b border-black/5 dark:border-white/10 shrink-0">
-            <label className="inline-flex items-center gap-2 cursor-pointer">
+          <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] pb-2 border-b border-black/5 dark:border-white/10 shrink-0 min-w-0">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer truncate min-w-0">
               <input
                 type="checkbox"
                 checked={onlyUnread}
                 onChange={(e) => setOnlyUnread(e.target.checked)}
-                className="accent-[#12141A] dark:accent-[#1FA4DC] rounded"
+                className="accent-[#12141A] dark:accent-[#1FA4DC] rounded shrink-0"
               />
-              Лише непрочитані
+              <span className="truncate">Лише непрочитані</span>
             </label>
             <button
               type="button"
@@ -639,7 +667,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                 setOnlyUnread(false);
                 setSearch('');
               }}
-              className="text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+              className="text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer whitespace-nowrap shrink-0"
             >
               ✓ Скинути
             </button>
@@ -795,7 +823,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
           )}
 
           {collapsedChatsList && (
-            <div className="flex-1 flex flex-col items-center gap-2 overflow-y-auto thin-scroll pt-2">
+            <div className="w-full flex-1 min-h-0 flex flex-col items-center gap-2.5 overflow-y-auto no-scrollbar py-1">
               {filteredThreads.map((t) => {
                 const isActive = t.id === activeThread?.id;
                 return (
@@ -803,17 +831,30 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                     key={t.id}
                     type="button"
                     title={t.clientName}
+                    aria-label={t.clientName}
                     onClick={() => {
                       onSelectThread(t.id);
                       setMobilePanel('thread');
                     }}
-                    className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-[13px] transition-colors cursor-pointer shrink-0 ${
+                    className={`relative w-11 h-11 rounded-full flex items-center justify-center font-bold text-[12.5px] transition-all cursor-pointer shrink-0 ${
                       isActive
-                        ? 'bg-[#12141A] text-white dark:bg-white dark:text-[#12141A]'
-                        : 'bg-white/60 dark:bg-white/10 text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/20'
+                        ? 'ring-2 ring-[#004B9B] dark:ring-[#1FA4DC] ring-offset-2 ring-offset-white dark:ring-offset-[#0D1522] shadow-sm scale-[1.03]'
+                        : 'opacity-85 hover:opacity-100'
                     }`}
+                    style={{ backgroundColor: t.avatarColor, color: '#12141A' }}
                   >
-                    {t.clientName.slice(0, 2).toUpperCase()}
+                    <span>{t.initials}</span>
+                    {t.online && (
+                      <span
+                        title="В мережі"
+                        className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#3F9B5B] ring-2 ring-white dark:ring-[#0D1522]"
+                      />
+                    )}
+                    {t.unreadCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D93829] text-white text-[10px] font-bold leading-none inline-flex items-center justify-center ring-2 ring-white dark:ring-[#0D1522] tabular-nums">
+                        {t.unreadCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -821,14 +862,12 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
           )}
         </div>
 
-        {/* Column 3: Active Thread (Enlarged dynamically when sidebar is collapsed) */}
+        {/* Column 3: Active Thread (Flexes cleanly to fill remaining space) */}
         <div
           data-testid="chats-thread-panel"
           className={`${
             mobilePanel === 'thread' ? 'flex' : 'hidden lg:flex'
-          } ${
-            collapsedChatsList ? 'lg:col-span-11 xl:col-span-11' : 'lg:col-span-8 xl:col-span-9'
-          } glass-card rounded-[24px] flex-col min-h-0 min-w-0 overflow-hidden relative transition-all duration-300`}
+          } flex-1 min-w-0 min-h-0 glass-card rounded-[24px] flex-col overflow-hidden relative`}
         >
           {activeThread && (
             <>
@@ -916,11 +955,17 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setChannelFilter('Усі')}
-                    aria-label="Показати всі чати"
-                    className="hidden lg:flex w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/15 items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer shrink-0"
+                    onClick={() => setShowDesktopDetails((v) => !v)}
+                    title={showDesktopDetails ? 'Згорнути картку профілю' : 'Показати картку профілю'}
+                    aria-label={showDesktopDetails ? 'Згорнути картку профілю' : 'Показати картку профілю'}
+                    data-testid="chats-toggle-details"
+                    className="hidden lg:inline-flex w-8 h-8 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0 transition-colors"
                   >
-                    <X className="w-4 h-4" />
+                    {showDesktopDetails ? (
+                      <PanelRightClose className="w-4 h-4" strokeWidth={1.75} />
+                    ) : (
+                      <PanelRightOpen className="w-4 h-4" strokeWidth={1.75} />
+                    )}
                   </button>
                 </div>
               </div>
@@ -1222,9 +1267,14 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
         </div>
 
         {/* Column 4: Desktop Employee Telegram Profile OR Client Panel */}
-        <div className="hidden lg:flex lg:col-span-3 glass-card rounded-[24px] p-4 flex-col gap-4 overflow-y-auto thin-scroll min-w-0">
-          {renderDetailsContent()}
-        </div>
+        {showDesktopDetails && (
+          <div
+            data-testid="chats-details-panel"
+            className="hidden lg:flex lg:w-[252px] xl:w-[268px] 2xl:w-[288px] shrink-0 glass-card rounded-[24px] p-4 flex-col gap-4 overflow-y-auto thin-scroll min-w-0 min-h-0"
+          >
+            {renderDetailsContent()}
+          </div>
+        )}
       </div>
     </div>
   );

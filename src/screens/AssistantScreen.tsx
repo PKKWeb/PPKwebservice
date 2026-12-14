@@ -7,6 +7,8 @@ import {
   Minimize2,
   Trash2,
   Sparkles,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import type {
   AssistantConversation,
@@ -252,19 +254,17 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
         </div>
       </div>
 
-      {/* Telegram-style Master-Detail Grid */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 overflow-hidden transition-all duration-300">
-        {/* Left Card: Conversations List (Collapsible on desktop, full-step on mobile) */}
-        <div
-          data-testid="assistant-list-panel"
-          className={`${
-            mobilePanel === 'list' ? 'flex' : 'hidden lg:flex'
-          } ${
-            collapsedList ? 'lg:col-span-1 xl:col-span-1 p-2 items-center' : 'lg:col-span-4 xl:col-span-3 p-3.5 sm:p-4'
-          } glass-card rounded-[24px] flex-col gap-3 min-h-0 min-w-0 overflow-hidden transition-all duration-300 relative`}
-        >
-          <div className="w-full flex items-center justify-between gap-2 shrink-0">
-            {!collapsedList && (
+      {/* Professional Master-Detail Flex Workspace */}
+      <div className="flex-1 min-h-0 flex gap-3.5 overflow-hidden">
+        {/* Left Card: Conversations List (Full collapse on desktop like ChatGPT/Linear, step 1 on mobile) */}
+        {!collapsedList && (
+          <div
+            data-testid="assistant-list-panel"
+            className={`${
+              mobilePanel === 'list' ? 'flex' : 'hidden lg:flex'
+            } w-full lg:w-[296px] xl:w-[320px] shrink-0 glass-card rounded-[24px] p-3.5 sm:p-4 flex-col gap-3 min-h-0 min-w-0 overflow-hidden`}
+          >
+            <div className="w-full flex items-center justify-between gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -276,119 +276,98 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                 <Plus className="w-4 h-4 shrink-0" />
                 <span>Нова розмова</span>
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setCollapsedList(!collapsedList)}
-              title={collapsedList ? 'Розгорнути історію розмов' : 'Згорнути історію розмов'}
-              aria-label={collapsedList ? 'Розгорнути історію розмов' : 'Згорнути історію розмов'}
-              className="w-9 h-9 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0"
-            >
-              {collapsedList ? (
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 5l7 7-7 7M5 5l7 7-7 7" /></svg>
-              ) : (
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" /></svg>
-              )}
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setCollapsedList(true)}
+                title="Згорнути історію розмов"
+                aria-label="Згорнути історію розмов"
+                data-testid="assistant-collapse-list"
+                className="hidden lg:inline-flex w-9 h-9 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0 transition-colors"
+              >
+                <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            </div>
 
-          {!collapsedList && (
-            <>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {[
-                  { id: 'open', label: 'Відкриті' },
-                  { id: 'closed', label: 'Закриті' },
-                  { id: 'memory', label: 'Пам’ять' },
-                ].map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setConvTab(t.id as typeof convTab)}
-                    className={`px-3 h-8 rounded-full text-[12.5px] font-medium inline-flex items-center justify-center cursor-pointer whitespace-nowrap ${
-                      convTab === t.id
-                        ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                        : 'text-[#5D6475] dark:text-[#C5D2E6] hover:bg-white/60 dark:hover:bg-white/10'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {[
+                { id: 'open', label: 'Відкриті' },
+                { id: 'closed', label: 'Закриті' },
+                { id: 'memory', label: 'Пам’ять' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setConvTab(t.id as typeof convTab)}
+                  className={`px-3 h-8 rounded-full text-[12.5px] font-medium inline-flex items-center justify-center cursor-pointer whitespace-nowrap ${
+                    convTab === t.id
+                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                      : 'text-[#5D6475] dark:text-[#C5D2E6] hover:bg-white/60 dark:hover:bg-white/10'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto space-y-2 thin-scroll">
-                {conversations.map((c) => {
-                  const active = c.id === activeConv?.id;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      data-testid={`assistant-conv-item-${c.id}`}
-                      onClick={() => {
-                        setActiveId(c.id);
-                        setMobilePanel('thread');
-                      }}
-                      className={`w-full text-left rounded-[16px] p-3 transition-colors cursor-pointer min-w-0 overflow-hidden ${
-                        active
-                          ? 'bg-white/95 dark:bg-white/15 shadow-xs border border-white dark:border-white/20'
-                          : 'hover:bg-white/60 dark:hover:bg-white/10'
-                      }`}
-                    >
-                      <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white truncate">
-                        {c.title}
-                      </div>
-                      <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2 mt-0.5">
-                        {c.preview}
-                      </div>
-                      <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1">{c.time}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {collapsedList && (
-            <div className="flex-1 flex flex-col items-center gap-2 overflow-y-auto thin-scroll pt-2">
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2 thin-scroll">
               {conversations.map((c) => {
                 const active = c.id === activeConv?.id;
                 return (
                   <button
                     key={c.id}
                     type="button"
-                    title={c.title}
+                    data-testid={`assistant-conv-item-${c.id}`}
                     onClick={() => {
                       setActiveId(c.id);
                       setMobilePanel('thread');
                     }}
-                    className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-[13px] transition-colors cursor-pointer ${
+                    className={`w-full text-left rounded-[16px] p-3 transition-colors cursor-pointer min-w-0 overflow-hidden ${
                       active
-                        ? 'bg-[#12141A] text-white dark:bg-white dark:text-[#12141A]'
-                        : 'bg-white/60 dark:bg-white/10 text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/20'
+                        ? 'bg-white/95 dark:bg-white/15 shadow-xs border border-white dark:border-white/20'
+                        : 'hover:bg-white/60 dark:hover:bg-white/10'
                     }`}
                   >
-                    {c.title.slice(0, 2).toUpperCase()}
+                    <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white truncate">
+                      {c.title}
+                    </div>
+                    <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2 mt-0.5">
+                      {c.preview}
+                    </div>
+                    <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1">{c.time}</div>
                   </button>
                 );
               })}
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
-        {/* Right Card: Chat Workspace (Enlarged dynamically when sidebar is collapsed) */}
+        {/* Right Card: Chat Workspace (Expands to 100% width when sidebar is collapsed) */}
         <div
           data-testid="assistant-thread-panel"
           className={`${
             mobilePanel === 'thread' ? 'flex' : 'hidden lg:flex'
-          } ${
-            collapsedList ? 'lg:col-span-11 xl:col-span-11' : 'lg:col-span-8 xl:col-span-9'
-          } glass-card rounded-[24px] p-3.5 sm:p-4 md:p-5 flex-col min-h-0 min-w-0 overflow-hidden transition-all duration-300`}
+          } flex-1 glass-card rounded-[24px] p-3.5 sm:p-4 md:p-5 flex-col min-h-0 min-w-0 overflow-hidden`}
         >
           {activeConv && (
             <>
               {/* Top Bar */}
               <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-black/5 dark:border-white/10">
                 <div className="flex items-center gap-2 min-w-0 flex-1">
+                  {collapsedList && (
+                    <button
+                      type="button"
+                      onClick={() => setCollapsedList(false)}
+                      title="Показати історію розмов"
+                      aria-label="Показати історію розмов"
+                      data-testid="assistant-expand-list"
+                      className="hidden lg:inline-flex h-8 px-2.5 rounded-full bg-white/85 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 items-center justify-center gap-1.5 text-[12px] font-medium text-[#12141A] dark:text-white cursor-pointer shrink-0 transition-colors"
+                    >
+                      <PanelLeftOpen className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                      <span>Історія</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setMobilePanel('list')}
