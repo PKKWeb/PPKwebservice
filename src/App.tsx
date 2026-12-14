@@ -718,9 +718,9 @@ export default function App() {
           productId: 'prod-11',
           productName: 'Фісташки солоні',
           location: 'Стелаж D',
-          packingInstruction: '1 коробка по 5 кг',
-          qty: 5,
-          unit: 'кг',
+          packingInstruction: '1 коробка по 5 кг (100 × 50 г)',
+          qty: 100,
+          unit: '50 г',
           checked: false,
         },
       ],
@@ -1069,6 +1069,7 @@ export default function App() {
         {effectiveScreen === 'products' && (
           <ProductsScreen
             products={products}
+            isOwner={userProfile.classId === 'owner'}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}

@@ -986,9 +986,11 @@ export function getClassHomeStats(
   const totalWarehouseLitres = context.products
     .filter((p) => p.unit === 'л')
     .reduce((s, p) => s + p.stockWarehouse, 0);
-  const totalWarehouseKg = context.products
-    .filter((p) => p.unit === 'кг')
-    .reduce((s, p) => s + p.stockWarehouse, 0);
+  const totalWarehouseKg = Math.round(
+    context.products
+      .filter((p) => p.unit === 'кг' || p.unit === '50 г')
+      .reduce((s, p) => s + (p.unit === '50 г' ? p.stockWarehouse * 0.05 : p.stockWarehouse), 0) * 10
+  ) / 10;
 
   const pending1CReceipts = context.posReceipts.filter((r) => !r.exportedTo1C).length;
   const openTasks = context.tasks.filter((t) => !t.completed).length;

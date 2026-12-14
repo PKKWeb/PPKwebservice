@@ -45,12 +45,21 @@ test('Dashboard period selector returns accurate Ukrainian beer metrics', () => 
   assert.equal(month.netProfit, 150318);
 });
 
-test('POS cart calculation handles fractional litres and kg accurately', () => {
+test('POS cart calculation handles fractional litres, kg, and 50g snack portions accurately', () => {
   const total = calculatePosCartTotal([
     { productId: 'p1', name: 'Львівське світле (розлив)', unit: 'л', price: 62, qty: 1.5 },
     { productId: 'p2', name: 'Вобла в’ялена', unit: 'кг', price: 640, qty: 0.5 },
   ]);
   assert.equal(total, 413);
+
+  assert.equal(formatQtyUk(10, '50 г'), '500 г');
+  assert.equal(formatQtyUk(1, '50 г'), '50 г');
+
+  const snack50gTotal = calculatePosCartTotal([
+    { productId: 'prod-1', name: 'Львівське світле (розлив)', unit: 'л', price: 62, qty: 1.5 },
+    { productId: 'prod-8', name: 'Вобла в’ялена', unit: '50 г', price: 32, qty: 10 },
+  ]);
+  assert.equal(snack50gTotal, 413);
 });
 
 test('Warehouse shipment transfer requires all items ticked and moves stock from warehouse to outlet', () => {

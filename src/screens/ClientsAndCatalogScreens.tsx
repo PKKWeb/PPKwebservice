@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   Plus,
@@ -7,10 +7,36 @@ import {
   MapPin,
   AlertTriangle,
   Trash2,
+  Database,
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import type { Client, Product } from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
 import { MobileHeaderButton } from '../components/Sidebar';
+
+interface FullCatalogRow {
+  code: string;
+  barcode: string;
+  name: string;
+  category: string;
+  unit: string;
+  price: number;
+  pricePer50g: number | null;
+  packWeightGrams: number | null;
+  originalUnit: string;
+  originalPrice: number;
+}
+
+interface CatalogProductsResponse {
+  ok: boolean;
+  source?: 'postgresql' | 'csv-fallback';
+  total?: number;
+  returned?: number;
+  categoryCounts?: Record<string, number>;
+  rows?: FullCatalogRow[];
+}
 
 export const ClientsScreen: React.FC<{
   clients: Client[];
@@ -110,74 +136,360 @@ export const ClientsScreen: React.FC<{
   );
 };
 
+const CATALOG_PAGE_SIZE = 50;
+
 export const ProductsScreen: React.FC<{
   products: Product[];
+  isOwner?: boolean;
   onOpenMobileMenu: () => void;
-}> = ({ products, onOpenMobileMenu }) => {
+}> = ({ products, isOwner = false, onOpenMobileMenu }) => {
+  const [viewMode, setViewMode] = useState<'crm' | 'full'>('crm');
   const [search, setSearch] = useState('');
-  const filtered = products.filter(
-    (p) =>
-      !search.trim() ||
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      p.code1C.toLowerCase().includes(search.toLowerCase()) ||
-      p.barcode.includes(search)
+  const [selectedCategory, setSelectedCategory] = useState<string>('Усі');
+  const [page, setPage] = useState(1);
+
+  const [fullCatalog, setFullCatalog] = useState<FullCatalogRow[]>([]);
+  const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
+  const [catalogSource, setCatalogSource] = useState<'postgresql' | 'csv-fallback' | null>(null);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [syncingDb, setSyncingDb] = useState(false);
+  const [catalogNotice, setCatalogNotice] = useState<string | null>(null);
+
+  const loadFullCatalog = async () => {
+    setLoadingCatalog(true);
+    setCatalogNotice(null);
+    try {
+      const res = await fetch('/api/catalog/products?limit=1000', {
+        credentials: 'same-origin',
+      });
+      const json = (await res.json()) as CatalogProductsResponse & { error?: { message?: string } };
+      if (!res.ok || !json.ok) {
+        setCatalogNotice(json.error?.message ?? 'Не вдалося завантажити каталог.');
+        return;
+      }
+      setFullCatalog(json.rows ?? []);
+      setCategoryCounts(json.categoryCounts ?? {});
+      setCatalogSource(json.source ?? null);
+    } catch {
+      setCatalogNotice('Помилка зʼєднання при завантаженні каталогу.');
+    } finally {
+      setLoadingCatalog(false);
+    }
+  };
+
+  useEffect(() => {
+    if (viewMode === 'full' && fullCatalog.length === 0 && !loadingCatalog) {
+      void loadFullCatalog();
+    }
+  }, [viewMode]);
+
+  const handleSyncToPostgres = async () => {
+    setSyncingDb(true);
+    setCatalogNotice(null);
+    try {
+      const res = await fetch('/api/catalog/upload', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        data?: { upsertedCount: number; totalRowsInTable: number; weighted50gCount: number };
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        setCatalogNotice(json.error?.message ?? 'Не вдалося синхронізувати каталог із PostgreSQL.');
+        return;
+      }
+      setCatalogNotice(
+        `Завантажено ${json.data.totalRowsInTable} позицій у PostgreSQL (з них ${json.data.weighted50gCount} по 50 г).`
+      );
+      await loadFullCatalog();
+    } catch {
+      setCatalogNotice('Не вдалося виконати запит синхронізації.');
+    } finally {
+      setSyncingDb(false);
+    }
+  };
+
+  const filteredCrm = useMemo(
+    () =>
+      products.filter(
+        (p) =>
+          !search.trim() ||
+          p.name.toLowerCase().includes(search.toLowerCase()) ||
+          p.code1C.toLowerCase().includes(search.toLowerCase()) ||
+          p.barcode.includes(search)
+      ),
+    [products, search]
   );
+
+  const filteredFull = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return fullCatalog.filter((item) => {
+      const matchesCat = selectedCategory === 'Усі' || item.category === selectedCategory;
+      const matchesSearch =
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.code.toLowerCase().includes(q) ||
+        item.barcode.includes(q);
+      return matchesCat && matchesSearch;
+    });
+  }, [fullCatalog, search, selectedCategory]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredFull.length / CATALOG_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedFull = useMemo(() => {
+    const start = (safePage - 1) * CATALOG_PAGE_SIZE;
+    return filteredFull.slice(start, start + CATALOG_PAGE_SIZE);
+  }, [filteredFull, safePage]);
+
+  const categoriesList = useMemo(() => {
+    const entries = Object.entries(categoryCounts);
+    if (entries.length > 0) return entries;
+    const map: Record<string, number> = {};
+    for (const r of fullCatalog) map[r.category] = (map[r.category] ?? 0) + 1;
+    return Object.entries(map);
+  }, [categoryCounts, fullCatalog]);
+
+  const headerCountText =
+    viewMode === 'crm'
+      ? `${products.length} позицій`
+      : `${fullCatalog.length || 1000} позицій`;
 
   return (
     <div className="space-y-4 pb-16">
-      <div className="flex items-center gap-3">
-        <MobileHeaderButton onOpen={onOpenMobileMenu} />
-        <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none">
-          <span className="text-[#12141A] dark:text-white">Товари, </span>
-          <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{products.length} позицій</span>
-        </h1>
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <MobileHeaderButton onOpen={onOpenMobileMenu} />
+          <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none">
+            <span className="text-[#12141A] dark:text-white">Товари, </span>
+            <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{headerCountText}</span>
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="glass-card rounded-full p-1 inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('crm');
+                setPage(1);
+              }}
+              className={`h-8 px-3.5 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer ${
+                viewMode === 'crm'
+                  ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                  : 'text-[#5D6475] dark:text-[#B8C5D9] hover:text-[#12141A] dark:hover:text-white'
+              }`}
+            >
+              Точки CRM ({products.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('full');
+                setPage(1);
+              }}
+              className={`h-8 px-3.5 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                viewMode === 'full'
+                  ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                  : 'text-[#5D6475] dark:text-[#B8C5D9] hover:text-[#12141A] dark:hover:text-white'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5 shrink-0" />
+              <span>Повний каталог (1 000)</span>
+            </button>
+          </div>
+
+          {viewMode === 'full' && isOwner && (
+            <button
+              type="button"
+              disabled={syncingDb}
+              onClick={handleSyncToPostgres}
+              className="h-10 px-4 rounded-full bg-[#004B9B] dark:bg-[#1FA4DC] text-white dark:text-[#08131E] text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingDb ? 'animate-spin' : ''}`} />
+              <span>{syncingDb ? 'Синхронізація…' : 'Синхронізувати БД'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="glass-card rounded-full h-11 px-4 max-w-[420px] flex items-center gap-2 min-w-0">
-        <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Назва, код 1С або штрихкод…"
-          className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
-        />
+      <div className="flex flex-col md:flex-row md:items-center gap-3">
+        <div className="glass-card rounded-full h-11 px-4 w-full md:max-w-[420px] flex items-center gap-2 min-w-0">
+          <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Назва, код або штрихкод…"
+            className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
+          />
+        </div>
+
+        {viewMode === 'full' && catalogSource && (
+          <div className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
+            Джерело: {catalogSource === 'postgresql' ? 'PostgreSQL' : 'Локальний CSV-каталог'} · Показано{' '}
+            {filteredFull.length} з {fullCatalog.length}
+          </div>
+        )}
       </div>
 
-      <div className="glass-card rounded-[24px] p-4 overflow-x-auto min-w-0">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/5 dark:border-white/10">
-              <th className="py-3 px-3 font-medium">Назва</th>
-              <th className="py-3 px-3 font-medium">Категорія</th>
-              <th className="py-3 px-3 font-medium">Фасування</th>
-              <th className="py-3 px-3 font-medium">Од.</th>
-              <th className="py-3 px-3 font-medium">Код 1С</th>
-              <th className="py-3 px-3 font-medium">Штрихкод</th>
-              <th className="py-3 px-3 font-medium text-right">Собівартість</th>
-              <th className="py-3 px-3 font-medium text-right">Прайс</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px] text-[#12141A] dark:text-white">
-            {filtered.map((p) => (
-              <tr key={p.id} className="h-[56px]">
-                <td className="px-3 font-semibold">{p.name}</td>
-                <td className="px-3 text-[#5D6475] dark:text-[#B8C5D9]">{p.category}</td>
-                <td className="px-3 text-[#8A91A3] dark:text-[#A8B7CE]">{p.packDescription}</td>
-                <td className="px-3 font-medium">{p.unit}</td>
-                <td className="px-3 tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">{p.code1C}</td>
-                <td className="px-3 tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">{p.barcode}</td>
-                <td className="px-3 text-right tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">
-                  {formatCurrencyUk(p.costPrice, 2)}
-                </td>
-                <td className="px-3 text-right font-bold tabular-nums">
-                  {formatCurrencyUk(p.price, 2)}
-                </td>
+      {catalogNotice && (
+        <div className="glass-card rounded-[16px] px-4 py-2.5 text-[13px] text-[#12141A] dark:text-white">
+          {catalogNotice}
+        </div>
+      )}
+
+      {viewMode === 'full' && categoriesList.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedCategory('Усі');
+              setPage(1);
+            }}
+            className={`h-8 px-3 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
+              selectedCategory === 'Усі'
+                ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                : 'glass-card text-[#5D6475] dark:text-[#B8C5D9]'
+            }`}
+          >
+            Усі · {fullCatalog.length}
+          </button>
+          {categoriesList.map(([cat, count]) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => {
+                setSelectedCategory(cat);
+                setPage(1);
+              }}
+              className={`h-8 px-3 rounded-full text-[12px] font-medium cursor-pointer transition-colors tabular-nums ${
+                selectedCategory === cat
+                  ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                  : 'glass-card text-[#5D6475] dark:text-[#B8C5D9]'
+              }`}
+            >
+              {cat} · {count}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {viewMode === 'crm' ? (
+        <div className="glass-card rounded-[24px] p-4 overflow-x-auto min-w-0">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/5 dark:border-white/10">
+                <th className="py-3 px-3 font-medium">Назва</th>
+                <th className="py-3 px-3 font-medium">Категорія</th>
+                <th className="py-3 px-3 font-medium">Фасування</th>
+                <th className="py-3 px-3 font-medium">Од.</th>
+                <th className="py-3 px-3 font-medium">Код 1С</th>
+                <th className="py-3 px-3 font-medium">Штрихкод</th>
+                <th className="py-3 px-3 font-medium text-right">Собівартість</th>
+                <th className="py-3 px-3 font-medium text-right">Прайс</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px] text-[#12141A] dark:text-white">
+              {filteredCrm.map((p) => (
+                <tr key={p.id} className="h-[56px]">
+                  <td className="px-3 font-semibold">{p.name}</td>
+                  <td className="px-3 text-[#5D6475] dark:text-[#B8C5D9]">{p.category}</td>
+                  <td className="px-3 text-[#8A91A3] dark:text-[#A8B7CE]">{p.packDescription}</td>
+                  <td className="px-3 font-medium">{p.unit}</td>
+                  <td className="px-3 tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">{p.code1C}</td>
+                  <td className="px-3 tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">{p.barcode}</td>
+                  <td className="px-3 text-right tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">
+                    {formatCurrencyUk(p.costPrice, 2)}
+                  </td>
+                  <td className="px-3 text-right font-bold tabular-nums whitespace-nowrap">
+                    {formatCurrencyUk(p.price, 2)} / {p.unit}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="glass-card rounded-[24px] p-4 overflow-x-auto min-w-0 space-y-3">
+          {loadingCatalog ? (
+            <div className="py-12 text-center text-[13.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
+              Завантаження каталогу (1 000 позицій)…
+            </div>
+          ) : (
+            <>
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/5 dark:border-white/10">
+                    <th className="py-3 px-3 font-medium">Код</th>
+                    <th className="py-3 px-3 font-medium">Назва</th>
+                    <th className="py-3 px-3 font-medium">Категорія</th>
+                    <th className="py-3 px-3 font-medium">Од.</th>
+                    <th className="py-3 px-3 font-medium">Штрихкод</th>
+                    <th className="py-3 px-3 font-medium text-right">Базова ціна</th>
+                    <th className="py-3 px-3 font-medium text-right">Актуальний прайс</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px] text-[#12141A] dark:text-white">
+                  {pagedFull.map((item) => (
+                    <tr key={item.code} className="h-[52px]">
+                      <td className="px-3 tabular-nums text-[#8A91A3] dark:text-[#A8B7CE] whitespace-nowrap">
+                        {item.code}
+                      </td>
+                      <td className="px-3 font-semibold">{item.name}</td>
+                      <td className="px-3 text-[#5D6475] dark:text-[#B8C5D9] whitespace-nowrap">
+                        {item.category}
+                      </td>
+                      <td className="px-3 font-medium whitespace-nowrap">{item.unit}</td>
+                      <td className="px-3 tabular-nums text-[#8A91A3] dark:text-[#A8B7CE] whitespace-nowrap">
+                        {item.barcode}
+                      </td>
+                      <td className="px-3 text-right tabular-nums text-[#8A91A3] dark:text-[#A8B7CE] whitespace-nowrap">
+                        {formatCurrencyUk(item.originalPrice, 2)} / {item.originalUnit}
+                      </td>
+                      <td className="px-3 text-right font-bold tabular-nums whitespace-nowrap">
+                        {formatCurrencyUk(item.price, 2)} / {item.unit}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="flex items-center justify-between pt-2 border-t border-black/5 dark:border-white/10 text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9]">
+                <span className="tabular-nums">
+                  Сторінка {safePage} з {totalPages} · Усього знайдено {filteredFull.length}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="h-8 w-8 rounded-full glass-card inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                    aria-label="Попередня сторінка"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="h-8 w-8 rounded-full glass-card inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                    aria-label="Наступна сторінка"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 };

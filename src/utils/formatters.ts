@@ -22,6 +22,10 @@ export function formatCurrencyUk(value: number, decimals = 0): string {
 }
 
 export function formatQtyUk(value: number, unit: string): string {
+  if (unit === '50 г') {
+    const grams = Math.round(value * 50);
+    return `${formatNumberUk(grams, 0)} г`;
+  }
   const hasFraction = Math.abs(value - Math.round(value)) > 0.001;
   const formatted = formatNumberUk(value, hasFraction ? 1 : 0);
   return `${formatted} ${unit}`;

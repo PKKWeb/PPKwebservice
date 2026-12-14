@@ -32,7 +32,7 @@ export type OrderStage =
 
 export type PaymentStatus = 'unpaid' | 'paid' | 'debt';
 
-export type ProductUnit = 'л' | 'кг' | 'шт';
+export type ProductUnit = 'л' | 'кг' | '50 г' | 'шт' | 'уп';
 
 export type ProductCategory =
   | 'Пиво розливне'
