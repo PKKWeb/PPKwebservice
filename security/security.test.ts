@@ -398,3 +398,66 @@ test('Live Express security pipeline: auth setup, scrypt login, brute-force lock
     { maxLoginAttempts: 3 }
   );
 });
+
+test('Demo mode allows empty-password login with HttpOnly cookie while strict mode requires passwords', async () => {
+  await withTestServer(async (baseUrl) => {
+    const originHeaders = {
+      Origin: baseUrl,
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+
+    const sessionRes = await fetch(`${baseUrl}/api/auth/session`);
+    assert.equal(sessionRes.status, 200);
+    const sessionData = (await sessionRes.json()) as { passwordRequired: boolean };
+    assert.equal(sessionData.passwordRequired, false);
+
+    // Demo login without password succeeds and issues HttpOnly cookie with server-derived role
+    const demoLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        selectedEmployeeId: 'emp-4',
+        password: '',
+        rememberSession: true,
+      }),
+    });
+    assert.equal(demoLogin.status, 200);
+    assert.ok(demoLogin.headers.get('set-cookie')?.includes('HttpOnly'));
+    const demoBody = (await demoLogin.json()) as {
+      user: { employeeId: string; classId: string };
+      canSwitchEmployees: boolean;
+      passwordRequired: boolean;
+    };
+    assert.equal(demoBody.user.employeeId, 'emp-4');
+    assert.equal(demoBody.user.classId, 'cashier');
+    assert.equal(demoBody.canSwitchEmployees, false);
+    assert.equal(demoBody.passwordRequired, false);
+
+    // Role spoofing is still blocked even in demo mode
+    const spoofDemo = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        selectedEmployeeId: 'emp-4',
+        password: '',
+        classId: 'owner',
+      }),
+    });
+    assert.equal(spoofDemo.status, 403);
+  });
+
+  // Strict mode (requirePasswords: true) rejects empty/unactivated passwords
+  const strictAuth = new EmployeeAuthService({ requirePasswords: true });
+  assert.equal(strictAuth.getPublicSessionInfo(null).passwordRequired, true);
+  await assert.rejects(
+    () =>
+      strictAuth.loginEmployee({
+        login: 'iryna.savchenko@pinta.ua',
+        password: '',
+        ip: '127.0.0.1',
+      }),
+    /не активовано/i
+  );
+});
+

@@ -47,6 +47,7 @@ interface SettingsScreenProps {
   onToggleClassScreen: (classId: EmployeeClassId, screen: NavScreenId) => void;
   onSwitchEmployee: (employeeId: string) => void;
   onOpenEmployeeChat: (threadId: string) => void;
+  passwordRequired?: boolean;
 }
 
 const SETTINGS_MENU = [
@@ -106,6 +107,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onToggleClassScreen,
   onSwitchEmployee,
   onOpenEmployeeChat,
+  passwordRequired = false,
 }) => {
   const [activeSection, setActiveSection] = useState('classes');
   const [mobilePanel, setMobilePanel] = useState<'list' | 'detail'>('list');
@@ -882,11 +884,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     Безпека входу та сесії
                   </h2>
                   <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
-                    Серверна авторизація співробітників (scrypt + унікальна сіль), захист сесій і контроль доступу.
+                    {passwordRequired
+                      ? 'Обов’язкова перевірка пароля (scrypt + сіль), HttpOnly сесії та контроль доступу.'
+                      : 'На час демонстрації вхід без пароля дозволено; scrypt-хешування та HttpOnly захист сесій залишаються підключеними (увімкнути суворий режим: REQUIRE_EMPLOYEE_PASSWORDS=true).'}
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] text-[12px] font-semibold shrink-0">
-                  Активно
+                  {passwordRequired ? 'Суворий режим' : 'Демо · без пароля'}
                 </span>
               </div>
 

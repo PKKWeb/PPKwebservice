@@ -29,6 +29,7 @@ interface LoginScreenProps {
   employees: UserProfile[];
   classesMap: Record<EmployeeClassId, EmployeeClassDefinition>;
   passwordStatus?: Record<string, boolean>;
+  passwordRequired?: boolean;
   onLogin: (payload: {
     mode: 'login' | 'setup';
     login: string;
@@ -51,6 +52,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   employees,
   classesMap,
   passwordStatus = {},
+  passwordRequired = false,
   onLogin,
 }) => {
   const [login, setLogin] = useState('');
@@ -83,11 +85,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   const effectiveMode: 'login' | 'setup' = useMemo(() => {
     if (manualMode !== 'auto') return manualMode;
-    if (matchedEmployee && passwordStatus[matchedEmployee.employeeId] === false) {
+    if (passwordRequired && matchedEmployee && passwordStatus[matchedEmployee.employeeId] === false) {
       return 'setup';
     }
     return 'login';
-  }, [manualMode, matchedEmployee, passwordStatus]);
+  }, [manualMode, matchedEmployee, passwordRequired, passwordStatus]);
 
   const handleSelectEmployeePreset = (emp: UserProfile) => {
     setSelectedEmployeeId(emp.employeeId);
@@ -108,7 +110,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     if (submitting) return;
     setErrorMessage(null);
 
-    if (!login.trim() && !selectedEmployeeId) {
+    const fallbackOwner = !passwordRequired && effectiveMode === 'login' ? employees[0] : undefined;
+    const resolvedLogin = login.trim() || (!selectedEmployeeId && fallbackOwner ? fallbackOwner.email : '');
+    const resolvedSelectedId =
+      selectedEmployeeId || (!login.trim() && fallbackOwner ? fallbackOwner.employeeId : undefined);
+
+    if (!resolvedLogin && !resolvedSelectedId) {
       setErrorMessage('Вкажіть логін або оберіть співробітника зі списку.');
       return;
     }
@@ -122,7 +129,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         setErrorMessage('Паролі не збігаються. Перевірте підтвердження.');
         return;
       }
-    } else if (password.length === 0) {
+    } else if (passwordRequired && password.length === 0) {
       setErrorMessage('Введіть пароль співробітника для входу.');
       return;
     }
@@ -131,11 +138,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     try {
       const result = await onLogin({
         mode: effectiveMode,
-        login: login.trim(),
+        login: resolvedLogin,
         password,
         rememberSession,
         initialScreen: workspace,
-        selectedEmployeeId: selectedEmployeeId || undefined,
+        selectedEmployeeId: resolvedSelectedId,
       });
       if (!result.ok) {
         setErrorMessage(result.errorMessage || 'Не вдалося виконати вхід.');
@@ -299,8 +306,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </h1>
               <p className="text-[13px] sm:text-[13.5px] text-[#5D6475] dark:text-[#96A7C2]">
                 {effectiveMode === 'setup'
-                  ? 'Перший вхід для цього співробітника: встановіть персональний пароль (від 6 символів).'
-                  : 'Оберіть співробітника або введіть логін та персональний пароль.'}
+                  ? 'Задайте персональний пароль співробітника (від 6 символів).'
+                  : passwordRequired
+                  ? 'Оберіть співробітника або введіть логін та персональний пароль.'
+                  : 'Оберіть співробітника або введіть логін — на час демонстрації пароль не обов’язковий.'}
               </p>
             </div>
 
@@ -445,7 +454,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   htmlFor="login-password"
                   className="block text-[12.5px] font-medium text-[#4B5568] dark:text-[#B5C4DA]"
                 >
-                  {effectiveMode === 'setup' ? 'Новий пароль (мін. 6 символів)' : 'Пароль'}
+                  {effectiveMode === 'setup'
+                    ? 'Новий пароль (мін. 6 символів)'
+                    : passwordRequired
+                    ? 'Пароль'
+                    : 'Пароль (необов’язково на час демо)'}
                 </label>
                 <div className="relative">
                   <Lock
@@ -463,7 +476,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     placeholder={
                       effectiveMode === 'setup'
                         ? 'Встановіть надійний пароль (від 6 символів)'
-                        : 'Введіть ваш пароль'
+                        : passwordRequired
+                        ? 'Введіть ваш пароль'
+                        : 'Можна залишити порожнім'
                     }
                     autoComplete={effectiveMode === 'setup' ? 'new-password' : 'current-password'}
                     className="w-full h-11 pl-11 pr-12 rounded-full bg-[#F7FAFD] dark:bg-[#131F32] border border-[#DCE4EF] dark:border-white/12 text-[14px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none focus:ring-2 focus:ring-[#1FA4DC]/55 focus:border-[#1FA4DC] transition"
@@ -547,7 +562,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   }}
                   className="text-[12px] font-medium text-[#004B9B] dark:text-[#7CD4F8] hover:underline cursor-pointer shrink-0"
                 >
-                  {effectiveMode === 'setup' ? 'Вже є пароль?' : 'Перший вхід?'}
+                  {effectiveMode === 'setup'
+                    ? passwordRequired
+                      ? 'Вже є пароль?'
+                      : 'Увійти без пароля'
+                    : passwordRequired
+                    ? 'Перший вхід?'
+                    : 'Задати пароль?'}
                 </button>
               </div>
 
@@ -568,7 +589,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </button>
 
               <p className="text-center text-[11.5px] text-[#6C788C] dark:text-[#9FB2CC] pt-0.5">
-                Паролі зберігаються у вигляді scrypt-хешу з унікальною сіллю, сесія захищена HttpOnly cookie.
+                {passwordRequired
+                  ? 'Паролі зберігаються у вигляді scrypt-хешу з унікальною сіллю, сесія захищена HttpOnly cookie.'
+                  : 'Демо-режим: пароль не обов’язковий · сесія захищена HttpOnly cookie та scrypt-модулем.'}
               </p>
             </form>
           </div>

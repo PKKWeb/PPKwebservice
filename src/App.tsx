@@ -103,6 +103,7 @@ export default function App() {
   const [authChecking, setAuthChecking] = useState(true);
   const [canSwitchEmployees, setCanSwitchEmployees] = useState(false);
   const [passwordStatus, setPasswordStatus] = useState<Record<string, boolean>>({});
+  const [passwordRequired, setPasswordRequired] = useState(false);
 
   const [activeScreen, setActiveScreen] = useState<NavScreenId>(() =>
     getDefaultScreenForUser(DEFAULT_USER_PROFILE, EMPLOYEE_CLASSES)
@@ -208,6 +209,7 @@ export default function App() {
         const session = await fetchAuthSession();
         if (cancelled) return;
         setPasswordStatus(session.passwordStatus);
+        setPasswordRequired(session.passwordRequired);
         if (session.authenticated && session.user) {
           setUserProfile(session.user);
           setAuthUser({
@@ -274,6 +276,7 @@ export default function App() {
 
     const nextProfile = result.session.user;
     setPasswordStatus(result.session.passwordStatus);
+    setPasswordRequired(result.session.passwordRequired);
     applyAuthenticatedProfile(nextProfile, result.session.canSwitchEmployees);
 
     const targetScreen =
@@ -297,6 +300,7 @@ export default function App() {
       await logoutSession();
       const latest = await fetchAuthSession();
       setPasswordStatus(latest.passwordStatus);
+      setPasswordRequired(latest.passwordRequired);
     } catch {
       // Clear local UI state regardless of network failure
     }
@@ -808,6 +812,7 @@ export default function App() {
         employees={employees}
         classesMap={classesMap}
         passwordStatus={passwordStatus}
+        passwordRequired={passwordRequired}
         onLogin={handleLogin}
       />
     );
@@ -1197,6 +1202,7 @@ export default function App() {
             onToggleClassScreen={handleToggleClassScreen}
             onSwitchEmployee={handleSwitchEmployee}
             onOpenEmployeeChat={handleOpenEmployeeChat}
+            passwordRequired={passwordRequired}
           />
         )}
 

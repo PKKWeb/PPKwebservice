@@ -13,18 +13,22 @@ export interface PublicAuthSessionInfo {
   actorClassId: EmployeeClassId | null;
   actorEmployeeId: string | null;
   passwordStatus: Record<string, boolean>;
+  passwordRequired: boolean;
 }
 
 export class EmployeeAuthService {
   private readonly passwordHashes = new Map<string, string>();
   public readonly rateLimiter: LoginRateLimiter;
+  public readonly requirePasswords: boolean;
 
-  constructor(options?: { rateLimiter?: LoginRateLimiter }) {
+  constructor(options?: { rateLimiter?: LoginRateLimiter; requirePasswords?: boolean }) {
     this.rateLimiter = options?.rateLimiter ?? new LoginRateLimiter({
       maxAttempts: 5,
       windowMs: 15 * 60 * 1000,
       lockoutMs: 15 * 60 * 1000,
     });
+    this.requirePasswords =
+      options?.requirePasswords ?? (process.env.REQUIRE_EMPLOYEE_PASSWORDS === 'true');
     this.loadHashesFromEnv();
   }
 
@@ -149,6 +153,7 @@ export class EmployeeAuthService {
         actorClassId: employee.classId,
         actorEmployeeId: employee.employeeId,
         passwordStatus: this.getPasswordStatusMap(),
+        passwordRequired: this.requirePasswords,
       },
     };
   }
@@ -179,8 +184,9 @@ export class EmployeeAuthService {
 
     const employee = this.findEmployee(input.login, input.selectedEmployeeId);
     const storedHash = employee ? this.passwordHashes.get(employee.employeeId) : undefined;
+    const hasPasswordInput = input.password.length > 0;
 
-    if (!employee || !storedHash) {
+    if (!employee) {
       const nextDecision = this.rateLimiter.recordFailure(input.ip, identifier);
       if (!nextDecision.allowed) {
         throw new AppSecurityError(
@@ -191,29 +197,57 @@ export class EmployeeAuthService {
           nextDecision.retryAfterSeconds
         );
       }
-      if (employee && !storedHash) {
+      throw new AppSecurityError(401, 'INVALID_CREDENTIALS', 'Невірний логін або пароль.');
+    }
+
+    if (this.requirePasswords) {
+      if (!storedHash) {
+        const nextDecision = this.rateLimiter.recordFailure(input.ip, identifier);
+        if (!nextDecision.allowed) {
+          throw new AppSecurityError(
+            429,
+            'TOO_MANY_ATTEMPTS',
+            `Забагато невдалих спроб входу. Спробуйте через ${nextDecision.retryAfterSeconds} сек.`,
+            undefined,
+            nextDecision.retryAfterSeconds
+          );
+        }
         throw new AppSecurityError(
           401,
           'ACCOUNT_NOT_ACTIVATED',
           'Профіль ще не активовано. Задайте початковий пароль для активації.'
         );
       }
-      throw new AppSecurityError(401, 'INVALID_CREDENTIALS', 'Невірний логін або пароль.');
-    }
 
-    const verified = await verifyPassword(input.password, storedHash);
-    if (!verified) {
-      const nextDecision = this.rateLimiter.recordFailure(input.ip, identifier);
-      if (!nextDecision.allowed) {
-        throw new AppSecurityError(
-          429,
-          'TOO_MANY_ATTEMPTS',
-          `Забагато невдалих спроб входу. Спробуйте через ${nextDecision.retryAfterSeconds} сек.`,
-          undefined,
-          nextDecision.retryAfterSeconds
-        );
+      const verified = await verifyPassword(input.password, storedHash);
+      if (!verified) {
+        const nextDecision = this.rateLimiter.recordFailure(input.ip, identifier);
+        if (!nextDecision.allowed) {
+          throw new AppSecurityError(
+            429,
+            'TOO_MANY_ATTEMPTS',
+            `Забагато невдалих спроб входу. Спробуйте через ${nextDecision.retryAfterSeconds} сек.`,
+            undefined,
+            nextDecision.retryAfterSeconds
+          );
+        }
+        throw new AppSecurityError(401, 'INVALID_CREDENTIALS', 'Невірний логін або пароль.');
       }
-      throw new AppSecurityError(401, 'INVALID_CREDENTIALS', 'Невірний логін або пароль.');
+    } else if (hasPasswordInput && storedHash) {
+      const verified = await verifyPassword(input.password, storedHash);
+      if (!verified) {
+        const nextDecision = this.rateLimiter.recordFailure(input.ip, identifier);
+        if (!nextDecision.allowed) {
+          throw new AppSecurityError(
+            429,
+            'TOO_MANY_ATTEMPTS',
+            `Забагато невдалих спроб входу. Спробуйте через ${nextDecision.retryAfterSeconds} сек.`,
+            undefined,
+            nextDecision.retryAfterSeconds
+          );
+        }
+        throw new AppSecurityError(401, 'INVALID_CREDENTIALS', 'Невірний логін або пароль.');
+      }
     }
 
     this.rateLimiter.recordSuccess(input.ip, identifier);
@@ -240,6 +274,7 @@ export class EmployeeAuthService {
         actorClassId: employee.classId,
         actorEmployeeId: employee.employeeId,
         passwordStatus: this.getPasswordStatusMap(),
+        passwordRequired: this.requirePasswords,
       },
     };
   }
@@ -289,6 +324,7 @@ export class EmployeeAuthService {
         actorClassId: currentSession.actorClassId,
         actorEmployeeId: currentSession.actorEmployeeId,
         passwordStatus: this.getPasswordStatusMap(),
+        passwordRequired: this.requirePasswords,
       },
     };
   }
@@ -336,6 +372,7 @@ export class EmployeeAuthService {
         actorClassId: null,
         actorEmployeeId: null,
         passwordStatus,
+        passwordRequired: this.requirePasswords,
       };
     }
 
@@ -348,6 +385,7 @@ export class EmployeeAuthService {
         actorClassId: null,
         actorEmployeeId: null,
         passwordStatus,
+        passwordRequired: this.requirePasswords,
       };
     }
 
@@ -358,6 +396,7 @@ export class EmployeeAuthService {
       actorClassId: session.actorClassId,
       actorEmployeeId: session.actorEmployeeId,
       passwordStatus,
+      passwordRequired: this.requirePasswords,
     };
   }
 }

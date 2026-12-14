@@ -10,6 +10,7 @@ export interface ClientAuthSessionInfo {
   actorClassId: EmployeeClassId | null;
   actorEmployeeId: string | null;
   passwordStatus: Record<string, boolean>;
+  passwordRequired: boolean;
 }
 
 export interface ApiErrorResponse {
@@ -50,6 +51,7 @@ export async function fetchAuthSession(): Promise<ClientAuthSessionInfo> {
       actorClassId: null,
       actorEmployeeId: null,
       passwordStatus: {},
+      passwordRequired: false,
     };
   }
 
@@ -60,6 +62,7 @@ export async function fetchAuthSession(): Promise<ClientAuthSessionInfo> {
     actorClassId: data.actorClassId ?? null,
     actorEmployeeId: data.actorEmployeeId ?? null,
     passwordStatus: data.passwordStatus ?? {},
+    passwordRequired: Boolean(data.passwordRequired),
   };
 }
 
@@ -107,6 +110,7 @@ export async function authenticateEmployee(payload: {
       actorClassId: data.actorClassId ?? null,
       actorEmployeeId: data.actorEmployeeId ?? null,
       passwordStatus: data.passwordStatus ?? {},
+      passwordRequired: Boolean(data.passwordRequired),
     },
   };
 }
@@ -148,6 +152,7 @@ export async function switchEmployeeOnServer(employeeId: string): Promise<
       actorClassId: data.actorClassId ?? null,
       actorEmployeeId: data.actorEmployeeId ?? null,
       passwordStatus: data.passwordStatus ?? {},
+      passwordRequired: Boolean(data.passwordRequired),
     },
   };
 }

@@ -83,15 +83,15 @@ export function createAuthRouter(authService: EmployeeAuthService): express.Rout
   const handleLogin = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
     try {
       const body = validateStrictObject<{
-        login: string;
-        password: string;
+        login?: string;
+        password?: string;
         rememberSession?: boolean;
         selectedEmployeeId?: string;
       }>(
         req.body,
         {
           login: { type: 'string', required: false, allowEmpty: true, maxLength: 160 },
-          password: { type: 'string', required: true, minLength: 1, maxLength: 128, trim: false },
+          password: { type: 'string', required: false, allowEmpty: true, maxLength: 128, trim: false },
           rememberSession: { type: 'boolean', required: false },
           selectedEmployeeId: { type: 'string', required: false, minLength: 2, maxLength: 40 },
         },
@@ -108,7 +108,7 @@ export function createAuthRouter(authService: EmployeeAuthService): express.Rout
 
       const result = await authService.loginEmployee({
         login: body.login ?? '',
-        password: body.password,
+        password: body.password ?? '',
         rememberSession: body.rememberSession,
         selectedEmployeeId: body.selectedEmployeeId,
         ip: extractClientIp(req),
