@@ -32,6 +32,7 @@ import {
   uploadCatalogToPostgres,
 } from '../db/uploadCatalog.ts';
 import { summarizeCatalogCategories } from '../db/catalogParser.ts';
+import { createSimSalesRouter } from './simsales.ts';
 
 dotenv.config();
 
@@ -125,6 +126,9 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
   // Authentication & session endpoints
   app.use(createAuthRouter(authService));
+
+  // Two-Agent Sales Simulation endpoints (used exclusively on /simsales route)
+  app.use(createSimSalesRouter(provideAiClient));
 
   // AI status endpoint
   app.get('/api/ai/status', statusHandler);
