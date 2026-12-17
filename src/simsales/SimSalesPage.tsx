@@ -30,6 +30,7 @@ import {
   type SimShiftState,
   type SimTurnMessage,
 } from './simSalesEngine.ts';
+import { runFiveMinutes, VISITS } from './fiveMinuteRun.ts';
 import { SIMSALES_PH_CSS } from './simSalesStyles.ts';
 import { PumbTestTab } from './PumbTestTab.tsx';
 import { ShiftReportTab } from './ShiftReportTab.tsx';
@@ -42,10 +43,10 @@ export const SimSalesPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SimTabId>('simulation');
 
   const [baseCatalog, setBaseCatalog] = useState<SimCatalogItem[] | undefined>(undefined);
-  const [catalogSource, setCatalogSource] = useState<'postgresql' | 'csv-fallback'>('csv-fallback');
+  const [catalogSource, setCatalogSource] = useState<'postgresql' | 'csv-fallback' | 'built-in'>('built-in');
   const [catalogStats, setCatalogStats] = useState<{ total: number; per50g: number }>({
-    total: 1000,
-    per50g: 259,
+    total: 0,
+    per50g: 0,
   });
 
   const [shiftState, setShiftState] = useState<SimShiftState>(() =>
@@ -69,6 +70,13 @@ export const SimSalesPage: React.FC = () => {
   speedRef.current = speedMultiplier;
   const busyRef = useRef(busyTurn);
   busyRef.current = busyTurn;
+  const testController = useRef<AbortController | null>(null);
+  const testing = shiftState.testRun?.status === 'running';
+  useEffect(() => () => {
+    testController.current?.abort();
+    testController.current = null;
+  }, []);
+
   const tickCounterRef = useRef(0);
   const transcriptContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -94,23 +102,24 @@ export const SimSalesPage: React.FC = () => {
         const res = await fetch('/api/simsales/catalog', {
           headers: { 'X-Requested-With': 'XMLHttpRequest' },
         });
-        if (!res.ok) return;
+        if (!res.ok) throw new Error();
         const json = await res.json();
-        if (!mounted || !json.ok || !Array.isArray(json.catalog)) return;
+        if (!mounted) return;
+        if (!json.ok || !Array.isArray(json.catalog) || !json.catalog.length) throw new Error();
 
         const loadedCatalog = json.catalog as SimCatalogItem[];
         setBaseCatalog(loadedCatalog);
-        setCatalogSource(json.source === 'postgresql' ? 'postgresql' : 'csv-fallback');
+        setCatalogSource(json.source);
         setCatalogStats({
-          total: Number(json.totalCatalogCount ?? 1000),
-          per50g: Number(json.per50gCount ?? 259),
+          total: Number(json.totalCatalogCount ?? loadedCatalog.length),
+          per50g: Number(json.per50gCount ?? 0),
         });
         setShiftState((prev) => ({
           ...prev,
           catalog: loadedCatalog.map((item) => ({ ...item })),
         }));
       } catch {
-        // Fallback default catalog remains active
+        if (mounted) setErrorMsg('Каталог недоступний. Для контрольного прогону оновіть сторінку.');
       }
     })();
     return () => {
@@ -257,6 +266,31 @@ export const SimSalesPage: React.FC = () => {
     };
   }, [autoRun, executeServerTurn]);
 
+  const handleTestRun = async () => {
+    if (!baseCatalog || testController.current || autoRunRef.current || busyRef.current) return;
+    const controller = new AbortController();
+    testController.current = controller;
+    setErrorMsg(null);
+    setStatusNotice(null);
+    setEngineBadge('deterministic');
+    setActiveTab('simulation');
+    const publish = (state: SimShiftState) => {
+      if (testController.current !== controller) return;
+      stateRef.current = state;
+      setShiftState(state);
+    };
+    try {
+      const result = await runFiveMinutes(baseCatalog, shiftState.shiftNumber ?? 1, controller.signal, publish);
+      if (testController.current !== controller) return;
+      publish(result);
+      setActiveTab('report');
+    } catch {
+      setErrorMsg('Не вдалося почати перевірку. Використовуйте HTTPS або localhost.');
+    } finally {
+      if (testController.current === controller) testController.current = null;
+    }
+  };
+
   const handleToggleAutoRun = () => {
     if (shiftState.shiftStatus === 'closed') {
       setActiveTab('report');
@@ -380,7 +414,7 @@ export const SimSalesPage: React.FC = () => {
               <div className="ph-heading-sm text-base leading-tight">Пінта POS Симулятор</div>
               <div className="ph-mono tabular-nums text-xs text-[var(--ph-subtle)]">
                 Зміна №{shiftNumber} · {shiftState.clock} ·{' '}
-                {isShiftClosed ? 'Закрита' : autoRun ? 'Автоматично' : 'Очікування'}
+                {isShiftClosed ? 'Закрита' : testing ? 'Перевірка' : autoRun ? 'Автоматично' : 'Очікування'}
               </div>
             </div>
           </div>
@@ -430,7 +464,12 @@ export const SimSalesPage: React.FC = () => {
               {theme === 'light' ? 'Темна' : 'Світла'}
             </button>
 
-            {isShiftClosed ? (
+            {testing ? (
+              <button type="button" onClick={() => testController.current?.abort()}
+                className="ph-btn-secondary px-4 py-2 text-sm whitespace-nowrap">
+                Зупинити перевірку
+              </button>
+            ) : isShiftClosed ? (
               <button
                 type="button"
                 onClick={handleStartNextShift}
@@ -454,6 +493,13 @@ export const SimSalesPage: React.FC = () => {
       </header>
 
       <main className="mx-auto max-w-[1280px] space-y-6 px-4 py-8 sm:px-6">
+        {testing && (
+          <div className="ph-card p-4 text-sm" role="status">
+            Тестові оплати · {shiftState.testRun?.storage === 'postgresql' ? 'Тестова PostgreSQL' :
+              shiftState.testRun?.storage === 'memory' ? 'У пам’яті браузера' : 'Підключення…'} ·
+            {' '}Залиште вкладку активною. Після 36 візитів відкриється Z-звіт.
+          </div>
+        )}
         {statusNotice && (
           <div className="ph-card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
             <span className="font-medium text-[var(--ph-ink)]">{statusNotice}</span>
@@ -489,14 +535,16 @@ export const SimSalesPage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ph-subtle)]">
-                    Автоматична симуляція торгового дня · 09:00 – 22:00 (~15 хв реального часу)
+                    {shiftState.testRun ? 'Контрольна зміна · 5 хв' : 'Автоматична симуляція торгового дня'} · 09:00 – 22:00
                   </p>
                   <div className="mt-1 flex flex-wrap items-baseline gap-3">
                     <h1 className="ph-heading-lg tabular-nums text-3xl">
                       {shiftState.clock}
                     </h1>
                     <span className="ph-mono tabular-nums text-sm text-[var(--ph-muted)]">
-                      {formatDurationClock(elapsedSeconds)} / 15:00 ({dayProgressPct}%)
+                      {shiftState.testRun
+                        ? `${formatDurationClock(shiftState.testRun.elapsedSeconds)} / 05:00 · ${shiftState.metrics.visitsCompleted}/${VISITS} візитів`
+                        : `${formatDurationClock(elapsedSeconds)} / 15:00`} ({dayProgressPct}%)
                     </span>
                     <span className="ph-mono text-xs text-[var(--ph-subtle)]">
                       Каталог: {catalogStats.total} SKU ({catalogSource}) · Вагові 50 г: {catalogStats.per50g} · Рушій:{' '}
@@ -506,7 +554,19 @@ export const SimSalesPage: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-raised)] p-0.5">
+                  {!isShiftClosed && !testing && (
+                    <button
+                      type="button"
+                      disabled={!baseCatalog || busyTurn || autoRun || elapsedSeconds > 0 ||
+                        shiftState.visitStatus !== 'ready' || shiftState.metrics.visitsCompleted > 0}
+                      onClick={() => void handleTestRun()}
+                      title="Лише для нової зміни. 36 візитів без Gemini та реальних оплат."
+                      className="ph-btn-primary px-3 py-2 text-xs whitespace-nowrap disabled:opacity-50"
+                    >
+                      Перевірити касу · 5 хв
+                    </button>
+                  )}
+                  {!testing && <div className="flex items-center rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-raised)] p-0.5">
                     {([1, 10, 30] as SpeedMultiplier[]).map((spd) => (
                       <button
                         key={spd}
@@ -521,11 +581,11 @@ export const SimSalesPage: React.FC = () => {
                         {spd === 1 ? '1x · 15 хв' : spd === 10 ? '10x · 90 с' : '30x · 30 с'}
                       </button>
                     ))}
-                  </div>
+                  </div>}
 
                   <button
                     type="button"
-                    disabled={busyTurn || isShiftClosed}
+                    disabled={testing || busyTurn || isShiftClosed}
                     onClick={() => void handleManualStep()}
                     className="ph-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs whitespace-nowrap"
                   >
@@ -536,6 +596,7 @@ export const SimSalesPage: React.FC = () => {
                   {!isShiftClosed ? (
                     <button
                       type="button"
+                      disabled={testing}
                       onClick={handleCloseCurrentShift}
                       className="ph-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs whitespace-nowrap"
                     >
@@ -673,7 +734,7 @@ export const SimSalesPage: React.FC = () => {
                         <button
                           key={p.id}
                           type="button"
-                          disabled={busyTurn || isShiftClosed}
+                          disabled={testing || busyTurn || isShiftClosed}
                           onClick={() => handleSelectPersona(idx)}
                           className={`w-full rounded-md border px-3 py-2 text-left text-xs transition-colors ${
                             active
@@ -778,14 +839,14 @@ export const SimSalesPage: React.FC = () => {
                   <input
                     type="text"
                     value={customInput}
-                    disabled={busyTurn || isShiftClosed}
+                    disabled={testing || busyTurn || isShiftClosed}
                     onChange={(e) => setCustomInput(e.target.value)}
                     placeholder="Своя репліка за покупця (наприклад: додай 100 г кальмарів і карткою)…"
                     className="flex-1 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-raised)] px-3 py-2 text-sm text-[var(--ph-ink)]"
                   />
                   <button
                     type="submit"
-                    disabled={busyTurn || isShiftClosed || !customInput.trim()}
+                    disabled={testing || busyTurn || isShiftClosed || !customInput.trim()}
                     className="ph-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-sm whitespace-nowrap"
                   >
                     <Send className="h-4 w-4" />

@@ -1,4 +1,5 @@
 import express from 'express';
+import { closeSimTestRun } from '../db/simTestRun.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   loadCatalogRowsFromCsv,
@@ -36,6 +37,15 @@ import {
   markGeminiAuthRejected,
   resolveApiKey,
 } from './geminiConfig.ts';
+
+function validateTestRun(runId: string) {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(runId)) {
+    throw new AppSecurityError(400, 'INVALID_TEST_RUN', 'Невірний ідентифікатор тестової зміни.');
+  }
+  if (!isPumbTestMode()) {
+    throw new AppSecurityError(409, 'TEST_MODE_REQUIRED', 'Для перевірки потрібен тестовий режим ПУМБ.');
+  }
+}
 
 function validateTranscriptArray(val: unknown): SimTurnMessage[] {
   if (!Array.isArray(val) || val.length > 24) {
@@ -136,8 +146,8 @@ export function createSimSalesRouter(
   const router = express.Router();
 
   router.get('/api/simsales/catalog', async (_req, res) => {
-    let source: 'postgresql' | 'csv-fallback' = 'csv-fallback';
-    let rows = loadCatalogRowsFromCsv();
+    let source: 'postgresql' | 'csv-fallback' | 'built-in' = 'built-in';
+    let rows: ReturnType<typeof loadCatalogRowsFromCsv> = [];
 
     if (resolveDatabaseUrl()) {
       try {
@@ -148,6 +158,18 @@ export function createSimSalesRouter(
         }
       } catch (err) {
         console.warn(formatRedactedServerLog('simsales-catalog-db', err));
+      }
+    }
+
+    // public/ не входить до Git. Встановлений каталог PostgreSQL працює і без CSV.
+    if (!rows.length) {
+      try {
+        rows = loadCatalogRowsFromCsv();
+        if (rows.length) source = 'csv-fallback';
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          console.warn(formatRedactedServerLog('simsales-catalog-csv', err));
+        }
       }
     }
 
@@ -168,8 +190,8 @@ export function createSimSalesRouter(
     res.json({
       ok: true,
       source,
-      totalCatalogCount: rows.length,
-      per50gCount: rows.filter((r) => r.unit === '50 г').length,
+      totalCatalogCount: rows.length || simulationSkus.length,
+      per50gCount: (rows.length ? rows : simulationSkus).filter((r) => r.unit === '50 г').length,
       catalog: simulationSkus,
     });
   });
@@ -403,12 +425,31 @@ export function createSimSalesRouter(
   // Двоагентна симуляція (/simsales)
   // ---------------------------------------------------------------------------
 
+  router.post('/api/simsales/test/close', async (req, res, next) => {
+    try {
+      const { testRunId } = validateStrictObject<{ testRunId: string }>(req.body, {
+        testRunId: { type: 'string', required: true, minLength: 36, maxLength: 36 },
+      });
+      validateTestRun(testRunId);
+      if (process.env.SIMSALES_TEST_DB !== '1' || !resolveDatabaseUrl()) {
+        throw new AppSecurityError(409, 'TEST_DB_DISABLED', 'Тестова база вимкнена.');
+      }
+      const ledger = await closeSimTestRun(testRunId);
+      res.json({ ok: true, ledger });
+    } catch (error) {
+      if (error instanceof AppSecurityError) return next(error);
+      console.warn(formatRedactedServerLog('simsales-test-close', error));
+      next(new AppSecurityError(503, 'TEST_CLOSE_FAILED', 'Не вдалося закрити тестову зміну в PostgreSQL.'));
+    }
+  });
+
   router.post('/api/simsales/visit/turn', async (req, res, next) => {
     try {
       const body = validateStrictObject<{
         state: SimShiftState;
         customCustomerPrompt?: string;
         allowFallback?: boolean;
+        testRunId?: string;
       }>(req.body, {
         state: {
           type: 'custom',
@@ -421,19 +462,27 @@ export function createSimSalesRouter(
           minLength: 1,
           maxLength: 400,
         },
+        testRunId: { type: 'string', minLength: 36, maxLength: 36 },
         allowFallback: {
           type: 'boolean',
           required: false,
         },
       });
 
+      const runId = body.testRunId;
+      if (runId) validateTestRun(runId);
+      // Запис контрольного прогону дозволяє тільки сервер з окремою тестовою БД.
+      const persist = runId ? process.env.SIMSALES_TEST_DB === '1' : Boolean(resolveDatabaseUrl());
+      if (runId && persist && !resolveDatabaseUrl()) {
+        throw new AppSecurityError(503, 'TEST_DB_MISSING', 'Не налаштовано тестову базу даних.');
+      }
       let currentState: SimShiftState = {
         ...body.state,
         visitStatus: 'in_progress',
       };
       const persona: SimPersonaCard = currentState.activePersona;
       const newTurns: SimTurnMessage[] = [];
-      const ai = provideAiClient();
+      const ai = runId ? null : provideAiClient();
       const allowFallback = body.allowFallback !== false;
 
       let customerText = '';
@@ -591,7 +640,8 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
       };
 
       try {
-        await tryGeminiTurn();
+        if (runId) engineMode = 'deterministic';
+        else await tryGeminiTurn();
       } catch (geminiErr) {
         if (!allowFallback) {
           if (geminiErr instanceof AppSecurityError) {
@@ -621,6 +671,8 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
         }
 
         engineMode = 'deterministic';
+      }
+      if (engineMode === 'deterministic') {
         const fallback = executeDeterministicSimTurn(currentState, body.customCustomerPrompt);
         customerText = fallback.customerText;
         cashierReply = fallback.cashierReply;
@@ -643,7 +695,7 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
 
       const prevReceiptsCount = currentState.receipts.length;
       const prevDeclinesCount = currentState.metrics.declinedAttempts;
-      const applied = applyCashierTools(currentState, rawToolCalls);
+      const applied = applyCashierTools(currentState, rawToolCalls, { runId });
       currentState = applied.nextState;
 
       // Якщо був виклик термінала ПУМБ (успіх або відмова) — фіксуємо реальний тестовий інвойс та підписаний callback у pumbGateway
@@ -690,6 +742,16 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
             declineCode: cbResult.intent?.declineCode,
             clock: currentState.clock,
           };
+          if (runId) {
+            const expected = cardReceiptCreated ? 'CAPTURED' : 'FAILED';
+            if (!cbResult.ok || !cbResult.verification.ok || cbResult.intent?.status !== expected) {
+              throw new AppSecurityError(502, 'TEST_CALLBACK_FAILED', 'ПУМБ не підтвердив результат оплати.');
+            }
+            if (cardReceiptCreated) {
+              currentState.receipts[0].authCode = pumbTrace.authCode;
+              currentState.terminal.authCode = pumbTrace.authCode ?? null;
+            }
+          }
           currentState = {
             ...currentState,
             pumbTraces: [pumbTrace, ...(currentState.pumbTraces ?? [])].slice(0, 120),
@@ -697,7 +759,8 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
         }
       }
 
-      if (resolveDatabaseUrl()) {
+      if (persist) {
+        const shiftId = runId ? `sim-5m-${runId}` : `shift-simsales-${currentState.shiftNumber ?? 1}`;
         try {
           if (currentState.receipts.length > prevReceiptsCount) {
             const newReceipt = currentState.receipts[0];
@@ -708,7 +771,7 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
             const recorded = await recordSaleAndTransaction({
               receiptId: dbId,
               receiptNumber: newReceipt.receiptNumber,
-              shiftId: `shift-simsales-${currentState.shiftNumber ?? 1}`,
+              shiftId,
               outlet: 'sim-cyberdeck',
               employeeId: 'sim-cashier-kestrel',
               source: 'simsales',
@@ -733,6 +796,7 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
                 pumbIntentId: pumbTrace?.intentId ?? null,
               },
             });
+            if (runId && !recorded) throw new Error('TEST_RECEIPT_NOT_SAVED');
             if (recorded) {
               currentState = {
                 ...currentState,
@@ -748,16 +812,17 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
               };
             }
           } else if (currentState.metrics.declinedAttempts > prevDeclinesCount) {
-            await recordTerminalDeclineTransaction({
+            const decline = await recordTerminalDeclineTransaction({
               outlet: 'sim-cyberdeck',
               employeeId: 'sim-cashier-kestrel',
-              shiftId: `shift-simsales-${currentState.shiftNumber ?? 1}`,
+              shiftId,
               invoiceId: currentState.terminal.invoiceId ?? `INV-DEC-${Date.now()}`,
               amount: currentState.terminal.amount,
               counterparty: `Симулятор · ${persona.name}`,
               reason: currentState.terminal.authCode ?? 'ERR_51_INSUFFICIENT_FUNDS',
               source: 'simsales',
             });
+            if (runId && !decline) throw new Error('TEST_DECLINE_NOT_SAVED');
           } else if (applied.logs.length > 0) {
             await recordActivityLog({
               actorType: 'agent_cashier',
@@ -766,12 +831,15 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
               summary: `Симулятор (${persona.name}): ${applied.logs.map((l) => l.tool).join(', ')}`,
               outlet: 'sim-cyberdeck',
               employeeId: 'sim-cashier-kestrel',
-              shiftId: `shift-simsales-${currentState.shiftNumber ?? 1}`,
+              shiftId,
               payload: { personaId: persona.id, logs: applied.logs },
             });
           }
         } catch (dbErr) {
           console.warn(formatRedactedServerLog('simsales-pg-persist', dbErr));
+          if (runId) {
+            throw new AppSecurityError(503, 'TEST_DB_WRITE_FAILED', 'Не вдалося зберегти крок тестової зміни в PostgreSQL.');
+          }
         }
       }
 
@@ -794,6 +862,7 @@ ${currentState.shiftMemory.slice(-6).join('\n')}
       return res.json({
         ok: true,
         engineMode,
+        testStorage: runId ? (persist ? 'postgresql' : 'memory') : undefined,
         fallbackReason,
         pumbTrace,
         newTurns,
