@@ -1,5 +1,17 @@
-import type { AssistantMessage, EmployeeClassId, UserProfile } from '../src/types/crm';
+import type {
+  AssistantEnvironmentContextSnapshot,
+  AssistantMessage,
+  EmployeeClassId,
+  ErpActivityLogEntry,
+  FinanceOperation,
+  PosReceipt,
+  UserProfile,
+} from '../src/types/crm';
 import { sanitizePlainText, sanitizeSafeUrl, escapeHtml } from './xss';
+import {
+  formatDateUkFromIso,
+  formatTimeUk,
+} from '../src/utils/dateUtils';
 
 export { sanitizePlainText, sanitizeSafeUrl, escapeHtml };
 
@@ -18,6 +30,24 @@ export interface ApiErrorResponse {
   error: string;
   message: string;
   retryAfterSeconds?: number;
+}
+
+export interface AssistantWorkspaceMetrics {
+  ordersCount: number;
+  leadsCount: number;
+  tasksOpenCount: number;
+  lowStockCount: number;
+  productsCount: number;
+  clientsCount: number;
+  localReceiptsCount: number;
+  localReceiptsTotalUah: number;
+}
+
+export interface ErpDbLedgerPayload {
+  posReceipts: PosReceipt[];
+  financeOperations: FinanceOperation[];
+  logs: ErpActivityLogEntry[];
+  databaseConfigured: boolean;
 }
 
 const DEFAULT_JSON_HEADERS: Record<string, string> = {
@@ -182,10 +212,26 @@ export async function changePasswordOnServer(
   };
 }
 
+export async function fetchAssistantContext(): Promise<AssistantEnvironmentContextSnapshot | null> {
+  try {
+    const res = await fetch('/api/assistant/context', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: AssistantEnvironmentContextSnapshot }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
 export async function sendAssistantChatRequest(payload: {
   prompt: string;
   mode: 'fast' | 'normal' | 'smart';
   conversationHistory: Array<{ role: 'user' | 'assistant'; text: string }>;
+  workspaceContext?: AssistantWorkspaceMetrics;
 }): Promise<
   | { ok: true; data: AssistantMessage }
   | { ok: false; message: string; status: number }
@@ -201,6 +247,7 @@ export async function sendAssistantChatRequest(payload: {
         role: m.role,
         text: m.text,
       })),
+      ...(payload.workspaceContext ? { workspaceContext: payload.workspaceContext } : {}),
     }),
   });
 
@@ -214,4 +261,196 @@ export async function sendAssistantChatRequest(payload: {
     status: res.status,
     message: json?.message || 'ШІ тимчасово недоступний',
   };
+}
+
+interface RawLedgerApiSnapshot {
+  receipts: Array<{
+    receiptId: string;
+    receiptNumber: string;
+    outletName: string;
+    source: 'pos' | 'simsales';
+    paymentMethod: 'Готівка' | 'Картка';
+    totalAmount: number;
+    exportedTo1C: boolean;
+    recordedAtIso: string;
+    transactionId: string | null;
+    items: Array<{
+      productCode: string | null;
+      crmProductId: string | null;
+      productName: string;
+      unit: string;
+      unitPrice: number;
+      quantity: number;
+    }>;
+  }>;
+  transactions: Array<{
+    transactionId: string;
+    receiptId: string | null;
+    invoiceId: string | null;
+    authCode: string | null;
+    terminalStatus: 'APPROVED' | 'DECLINED' | 'CASH' | 'MANUAL';
+    direction: 'INFLOW' | 'OUTFLOW' | 'DECLINED';
+    paymentMethod: 'Готівка' | 'Картка' | 'Рахунок';
+    amount: number;
+    documentRef: string;
+    counterparty: string;
+    outletName: string;
+    source?: 'pos' | 'simsales' | 'erp';
+    exportedTo1C: boolean;
+    occurredAtIso: string;
+  }>;
+  logs: ErpActivityLogEntry[];
+}
+
+export async function fetchErpLedgerState(): Promise<ErpDbLedgerPayload | null> {
+  try {
+    const res = await fetch('/api/erp/state', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      databaseConfigured?: boolean;
+      data?: RawLedgerApiSnapshot;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+
+    const posReceipts: PosReceipt[] = json.data.receipts.map((r, idx) => {
+      const dt = new Date(r.recordedAtIso);
+      const isoDate = Number.isNaN(dt.getTime()) ? r.recordedAtIso.slice(0, 10) : dt.toISOString().slice(0, 10);
+      const parsedNum = Number(r.receiptNumber.replace(/\D/g, '')) || json.data!.receipts.length - idx;
+      return {
+        id: r.receiptId,
+        receiptId: r.receiptId,
+        transactionId: r.transactionId ?? undefined,
+        source: r.source,
+        number: parsedNum,
+        outlet: r.outletName,
+        date: formatDateUkFromIso(isoDate),
+        isoDate,
+        time: Number.isNaN(dt.getTime()) ? '00:00' : formatTimeUk(dt),
+        items: r.items.map((i) => ({
+          productId: i.crmProductId || i.productCode || 'sku',
+          name: i.productName,
+          unit: (i.unit as PosReceipt['items'][number]['unit']) || 'шт',
+          price: i.unitPrice,
+          qty: i.quantity,
+        })),
+        total: r.totalAmount,
+        paymentMethod: r.paymentMethod,
+        exportedTo1C: r.exportedTo1C,
+        offlineSaved: true,
+      };
+    });
+
+    const financeOperations: FinanceOperation[] = json.data.transactions.map((t) => {
+      const isoDate = t.occurredAtIso.slice(0, 10);
+      return {
+        id: t.transactionId,
+        transactionId: t.transactionId,
+        receiptId: t.receiptId,
+        invoiceId: t.invoiceId ?? undefined,
+        authCode: t.authCode ?? undefined,
+        terminalStatus: t.terminalStatus,
+        source: t.receiptId?.startsWith('SIMREC-') ? 'simsales' : 'pos',
+        outlet: t.outletName,
+        date: formatDateUkFromIso(isoDate),
+        isoDate,
+        document: t.documentRef,
+        counterparty: t.counterparty,
+        type: t.direction === 'OUTFLOW' ? 'Витрата' : 'Дохід',
+        method: t.paymentMethod,
+        amount: t.amount,
+        exported1C: t.exportedTo1C,
+      };
+    });
+
+    return {
+      posReceipts,
+      financeOperations,
+      logs: json.data.logs,
+      databaseConfigured: Boolean(json.databaseConfigured),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function recordPosSaleOnServer(payload: {
+  receiptId: string;
+  receiptNumber: string;
+  outlet: string;
+  paymentMethod: 'Готівка' | 'Картка';
+  items: Array<{
+    productIdOrCode: string;
+    name: string;
+    unit: string;
+    unitPrice: number;
+    quantity: number;
+  }>;
+}): Promise<{ receiptId: string; transactionId: string } | null> {
+  try {
+    const res = await fetch('/api/erp/pos/sale', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: DEFAULT_JSON_HEADERS,
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: { receiptId: string; transactionId: string } | null;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function exportLedgerTo1COnServer(): Promise<void> {
+  try {
+    await fetch('/api/erp/1c/export', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: DEFAULT_JSON_HEADERS,
+      body: JSON.stringify({}),
+    });
+  } catch {
+    // Ігноруємо помилку мережі, локальне CSV уже зформовано
+  }
+}
+
+export async function logErpActivityOnServer(payload: {
+  eventType: string;
+  summary: string;
+  outlet?: string;
+  receiptId?: string;
+  transactionId?: string;
+}): Promise<void> {
+  try {
+    await fetch('/api/erp/log', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: DEFAULT_JSON_HEADERS,
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Не блокуємо інтерфейс при логуванні
+  }
+}
+
+export async function resetErpOperationalDataOnServer(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/erp/reset', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: DEFAULT_JSON_HEADERS,
+      body: JSON.stringify({}),
+    });
+    const json = await safeParseJson<{ ok?: boolean }>(res);
+    return Boolean(res.ok && json?.ok);
+  } catch {
+    return false;
+  }
 }

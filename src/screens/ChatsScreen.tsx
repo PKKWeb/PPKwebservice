@@ -165,7 +165,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
   const teamUnread = threads
     .filter((t) => t.isTeamThread)
     .reduce((s, t) => s + t.unreadCount, 0);
-  const totalUnread = threads.reduce((s, t) => s + t.unreadCount, 0) + 44;
+  const totalUnread = threads.reduce((s, t) => s + t.unreadCount, 0);
 
   const canCreateOrder = canAccessScreen(currentUser.classId, 'orders');
 
@@ -610,8 +610,8 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
             {[
               { id: 'Усі', label: 'Усі', count: totalUnread },
               { id: 'Команда', label: 'Команда', icon: Users, count: teamUnread, color: 'text-[#004B9B] dark:text-[#7CD4F8]' },
-              { id: 'Telegram', icon: Send, count: 47, color: 'text-[#1FA4DC]' },
-              { id: 'Instagram', icon: Instagram, count: 1, color: 'text-[#D93829] dark:text-[#FF8C82]' },
+              { id: 'Telegram', icon: Send, count: threads.filter((t) => t.channel === 'Telegram' && !t.isTeamThread).reduce((s, t) => s + t.unreadCount, 0), color: 'text-[#1FA4DC]' },
+              { id: 'Instagram', icon: Instagram, count: threads.filter((t) => t.channel === 'Instagram').reduce((s, t) => s + t.unreadCount, 0), color: 'text-[#D93829] dark:text-[#FF8C82]' },
               { id: 'WhatsApp', icon: MessageCircle, color: 'text-[#3F9B5B] dark:text-[#6EE091]' },
               { id: 'Viber', icon: Phone, color: 'text-[#004B9B] dark:text-[#7CD4F8]' },
               { id: 'Email', icon: Mail, color: 'text-[#5D6475] dark:text-[#B8C5D9]' },

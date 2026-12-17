@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Calendar, Sparkles } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Calendar, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import type {
   AssistantConversation,
   AssistantMessage,
@@ -12,6 +12,7 @@ import type {
   DashboardPeriod,
   EmployeeClassDefinition,
   EmployeeClassId,
+  ErpActivityLogEntry,
   FinanceOperation,
   Lead,
   NavScreenId,
@@ -58,10 +59,28 @@ import {
 } from './utils/businessLogic';
 import {
   authenticateEmployee,
+  exportLedgerTo1COnServer,
   fetchAuthSession,
+  fetchErpLedgerState,
+  logErpActivityOnServer,
   logoutSession,
+  recordPosSaleOnServer,
+  resetErpOperationalDataOnServer,
   switchEmployeeOnServer,
 } from '../security/clientAuth';
+import {
+  addDaysIso,
+  buildCalendarMonthGrid,
+  formatDateUkFromIso,
+  formatFullMonthYearUk,
+  formatShortUkFromIso,
+  formatTimeUk,
+  formatTodayShortUk,
+  formatTodayUk,
+  formatWeekdayShortDateUk,
+  getTodayIso,
+  parseFlexibleDateToIso,
+} from './utils/dateUtils';
 import { formatCurrencyUk } from './utils/formatters';
 import { Sidebar } from './components/Sidebar';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -85,7 +104,7 @@ import {
   TrashScreen,
 } from './screens/ClientsAndCatalogScreens';
 
-const POS_STORAGE_KEY = 'pinta_pos_receipts_v1';
+const POS_STORAGE_KEY = 'pinta_pos_receipts_v2';
 const THEME_STORAGE_KEY = 'pinta_dark_mode_v1';
 
 interface AuthSessionUser {
@@ -153,11 +172,20 @@ export default function App() {
     return SEED_POS_RECEIPTS;
   });
   const [financeOps, setFinanceOps] = useState<FinanceOperation[]>(SEED_FINANCE_OPS);
+  const [activityLogs, setActivityLogs] = useState<ErpActivityLogEntry[]>([]);
+  const [dbRefreshKey, setDbRefreshKey] = useState(0);
   const [tasks, setTasks] = useState<CrmTask[]>(SEED_TASKS);
   const [assistantsByEmployee, setAssistantsByEmployee] =
     useState<Record<string, AssistantConversation[]>>(SEED_EMPLOYEE_ASSISTANTS);
   const [automationRules, setAutomationRules] = useState<AutomationRule[]>(SEED_AUTOMATIONS);
   const [masterAutomationEnabled, setMasterAutomationEnabled] = useState(true);
+  const [clockNow, setClockNow] = useState<Date>(() => new Date());
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState<{ year: number; month: number }>(() => {
+    const d = new Date();
+    return { year: d.getFullYear(), month: d.getMonth() };
+  });
+  const [selectedCalendarIso, setSelectedCalendarIso] = useState<string>(() => getTodayIso());
 
   const activeClassDef = getEmployeeClassDef(userProfile.classId, classesMap);
   const allowedScreens = activeClassDef.allowedScreens;
@@ -201,6 +229,57 @@ export default function App() {
     }
   }, [posReceipts]);
 
+  // Live clock tick (every 30s)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setClockNow(new Date());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const refreshLedgerFromServer = useCallback(async () => {
+    const ledger = await fetchErpLedgerState();
+    if (!ledger) return;
+    if (ledger.databaseConfigured || ledger.posReceipts.length > 0) {
+      setPosReceipts(ledger.posReceipts);
+    }
+    setFinanceOps(ledger.financeOperations);
+    setActivityLogs(ledger.logs);
+    setDbRefreshKey((k) => k + 1);
+  }, []);
+
+  const appendLocalAndServerLog = useCallback(
+    (
+      eventType: string,
+      summary: string,
+      extra?: { outlet?: string; receiptId?: string; transactionId?: string }
+    ) => {
+      const entry: ErpActivityLogEntry = {
+        logId: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAtIso: new Date().toISOString(),
+        actorType: 'employee',
+        actorId: userProfile.employeeId,
+        employeeId: userProfile.employeeId,
+        shiftId: null,
+        eventType,
+        summary,
+        outletId: extra?.outlet ?? null,
+        receiptId: extra?.receiptId ?? null,
+        transactionId: extra?.transactionId ?? null,
+      };
+      setActivityLogs((prev) => [entry, ...prev]);
+      setDbRefreshKey((k) => k + 1);
+      void logErpActivityOnServer({
+        eventType,
+        summary,
+        outlet: extra?.outlet,
+        receiptId: extra?.receiptId,
+        transactionId: extra?.transactionId,
+      });
+    },
+    [userProfile.employeeId]
+  );
+
   // Hydrate server-verified HttpOnly session on initial load
   useEffect(() => {
     let cancelled = false;
@@ -229,6 +308,12 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  // Hydrate PostgreSQL receipts, transactions, and activity logs once authenticated
+  useEffect(() => {
+    if (!authUser) return;
+    void refreshLedgerFromServer();
+  }, [authUser, refreshLedgerFromServer]);
 
   // Ctrl+K / Cmd+K global search shortcut
   useEffect(() => {
@@ -454,6 +539,7 @@ export default function App() {
   };
 
   const handleAddOrderComment = (orderId: string, text: string) => {
+    const stamp = `${formatTodayShortUk()} · ${formatTimeUk()}`;
     setOrders((prev) =>
       prev.map((o) =>
         o.id === orderId
@@ -465,7 +551,7 @@ export default function App() {
                   id: `cm-${Date.now()}`,
                   author: `${userProfile.displayName} (${activeClassDef.shortName})`,
                   text,
-                  timestamp: 'Щойно',
+                  timestamp: stamp,
                 },
               ],
             }
@@ -489,7 +575,8 @@ export default function App() {
   };
 
   const handleConvertLeadToOrder = (lead: Lead) => {
-    const nextNum = 1965 + orders.length;
+    const nextNum =
+      orders.reduce((max, o) => Math.max(max, Number(o.number.replace(/\D/g, '')) || 0), 0) + 1;
     const newOrder = createOrderFromLeadData(lead, clients, nextNum);
     setOrders((prev) => [newOrder, ...prev]);
     setLeads((prev) =>
@@ -497,6 +584,10 @@ export default function App() {
     );
     setActiveScreen('orders');
     setSelectedOrderId(newOrder.id);
+    appendLocalAndServerLog(
+      'ORDER_CREATED',
+      `Створено замовлення ${newOrder.number} з ліда «${lead.clientName}» (${formatCurrencyUk(newOrder.amount)})`
+    );
     showToast(`Створено замовлення ${newOrder.number}`);
   };
 
@@ -505,13 +596,14 @@ export default function App() {
     const linkedLead = leads.find((l) => l.id === thread.linkedLeadId) ?? {
       id: `ld-${Date.now()}`,
       channel: thread.channel === 'Email' || thread.channel === 'Site' ? 'Сайт (форма)' : thread.channel,
-      date: '08.12',
+      date: formatTodayShortUk(),
+      isoDate: getTodayIso(),
       clientName: thread.clientName,
       phone: thread.phone,
       need: thread.lastMessage,
       stage: 'new' as const,
       tasksCount: 1,
-      estimatedAmount: 11280,
+      estimatedAmount: 0,
     };
     handleConvertLeadToOrder(linkedLead);
   };
@@ -548,7 +640,7 @@ export default function App() {
                     id: messageId,
                     sender: 'manager',
                     text,
-                    time: '16:02',
+                    time: formatTimeUk(),
                     dateGroup: 'Сьогодні',
                     read: false,
                     status: 'delivered',
@@ -658,12 +750,15 @@ export default function App() {
         p.id === productId ? { ...p, stockWarehouse: p.stockWarehouse + qty } : p
       )
     );
-    const nextNum = 119 + receipts.length;
+    const nextNum =
+      receipts.reduce((max, r) => Math.max(max, Number(r.number.replace(/\D/g, '')) || 0), 0) + 1;
+    const todayIso = getTodayIso();
     setReceipts((prev) => [
       {
         id: `rec-${Date.now()}`,
         number: `№П-${nextNum}`,
-        date: '09.12.2026',
+        date: formatTodayUk(),
+        isoDate: todayIso,
         supplier,
         itemsSummary: `${prod.name} ${qty} ${prod.unit}`,
         amount,
@@ -671,6 +766,10 @@ export default function App() {
       },
       ...prev,
     ]);
+    appendLocalAndServerLog(
+      'WAREHOUSE_RECEIPT',
+      `Прихід №П-${nextNum}: ${prod.name} (${qty} ${prod.unit}) від ${supplier}`
+    );
     showToast(`Прихід №П-${nextNum} проведено на склад`);
   };
 
@@ -679,6 +778,10 @@ export default function App() {
       prev.map((p) =>
         p.id === productId ? { ...p, stockWarehouse: Math.max(0, actualQty) } : p
       )
+    );
+    appendLocalAndServerLog(
+      'INVENTORY_ADJUSTED',
+      `Інвентаризація складу: оновлено залишок товару (${actualQty})`
     );
     showToast('Інвентаризаційний залишок оновлено');
   };
@@ -693,7 +796,8 @@ export default function App() {
       : outlet.includes('Привоз')
       ? 'Привоз'
       : 'Центр';
-    const nextNum = 206 + shipments.length;
+    const nextNum =
+      shipments.reduce((max, s) => Math.max(max, Number(s.number.replace(/\D/g, '')) || 0), 0) + 1;
     const created: WarehouseShipment = {
       id: `sh-${Date.now()}`,
       number: `№${nextNum}`,
@@ -728,6 +832,9 @@ export default function App() {
     setShipments((prev) => [created, ...prev]);
     setWarehouseInitialTab('shipments');
     setActiveScreen('warehouse');
+    appendLocalAndServerLog('SHIPMENT_CREATED', `Створено заявку ${created.number} для ${outlet}`, {
+      outlet,
+    });
     showToast(`Створено заявку ${created.number} для ${outlet}`);
   };
 
@@ -737,14 +844,23 @@ export default function App() {
     paymentMethod: 'Готівка' | 'Картка'
   ) => {
     const safeOutlet = resolvePosOutletForUser(userProfile, outlet);
-    const nextNum = Math.max(140, ...posReceipts.map((r) => r.number)) + 1;
+    const nextNum =
+      posReceipts.reduce((max, r) => Math.max(max, r.number), 0) + 1;
+    const now = new Date();
+    const todayIso = getTodayIso(now);
+    const receiptId = `POSREC-${Date.now()}`;
+    const transactionId = `POSTX-${Date.now()}`;
     const total = calculatePosCartTotal(items);
     const receipt: PosReceipt = {
-      id: `pos-${Date.now()}`,
+      id: receiptId,
+      receiptId,
+      transactionId,
+      source: 'pos',
       number: nextNum,
       outlet: safeOutlet,
-      date: '08.12.2026',
-      time: '16:05',
+      date: formatTodayUk(now),
+      isoDate: todayIso,
+      time: formatTimeUk(now),
       items,
       total,
       paymentMethod,
@@ -754,8 +870,14 @@ export default function App() {
     setPosReceipts((prev) => [receipt, ...prev]);
     setFinanceOps((prev) => [
       {
-        id: `op-${Date.now()}`,
-        date: '09.12',
+        id: transactionId,
+        transactionId,
+        receiptId,
+        terminalStatus: paymentMethod === 'Картка' ? 'APPROVED' : 'CASH',
+        source: 'pos',
+        outlet: safeOutlet,
+        date: formatTodayUk(now),
+        isoDate: todayIso,
         document: `Чек №${nextNum}`,
         counterparty: `Роздріб · ${safeOutlet}`,
         type: 'Дохід',
@@ -779,16 +901,109 @@ export default function App() {
       })
     );
     showToast(`Чек №${nextNum} · ${safeOutlet} (${formatCurrencyUk(total, 2)}) збережено`);
+
+    void recordPosSaleOnServer({
+      receiptId,
+      receiptNumber: `№${nextNum}`,
+      outlet: safeOutlet,
+      paymentMethod,
+      items: items.map((it) => ({
+        productIdOrCode: it.productId,
+        name: it.name,
+        unit: it.unit,
+        unitPrice: it.price,
+        quantity: it.qty,
+      })),
+    }).then((res) => {
+      if (res) {
+        void refreshLedgerFromServer();
+      } else {
+        appendLocalAndServerLog(
+          'POS_SALE_RECORDED',
+          `Чек №${nextNum} · ${safeOutlet} (${formatCurrencyUk(total, 2)})`,
+          { outlet: safeOutlet, receiptId, transactionId }
+        );
+      }
+    });
   };
 
   const handleExport1C = () => {
     setPosReceipts((prev) => prev.map((r) => ({ ...r, exportedTo1C: true })));
     setFinanceOps((prev) => prev.map((op) => ({ ...op, exported1C: true })));
+    void exportLedgerTo1COnServer().then(() => refreshLedgerFromServer());
+    appendLocalAndServerLog('EXPORT_1C', 'Дані чеків і транзакцій вивантажено в 1С (CSV UTF-8)');
     showToast('Дані вивантажено в 1С (CSV UTF-8)');
   };
 
+  const handleResetErpData = async () => {
+    await resetErpOperationalDataOnServer();
+    try {
+      localStorage.removeItem(POS_STORAGE_KEY);
+      localStorage.removeItem('pinta_pos_receipts_v1');
+    } catch {
+      // Ignore storage errors
+    }
+    setOrders([]);
+    setLeads([]);
+    setShipments([]);
+    setReceipts([]);
+    setPosReceipts([]);
+    setFinanceOps([]);
+    setTasks([]);
+    setAssistantsByEmployee(SEED_EMPLOYEE_ASSISTANTS);
+    setActivityLogs([]);
+    await refreshLedgerFromServer();
+    showToast('Усі операційні лічильники, чеки та БД обнулено до 0');
+  };
+
+  const handleEnsureAssistantConversation = (): string => {
+    const empId = userProfile.employeeId;
+    const existing = assistantsByEmployee[empId] ?? [];
+    if (existing.length > 0) return existing[0].id;
+    const newId = `as-${empId}-${Date.now()}`;
+    const created: AssistantConversation = {
+      id: newId,
+      title: `Діалог · ${activeClassDef.shortName}`,
+      preview: 'Асистент підключений до оперативної бази ERP і готовий до роботи',
+      time: formatTimeUk(),
+      status: 'open',
+      messages: [],
+    };
+    setAssistantsByEmployee((prev) => ({
+      ...prev,
+      [empId]: [created],
+    }));
+    return newId;
+  };
+
+  const calendarCells = useMemo(
+    () => buildCalendarMonthGrid(calendarMonth.year, calendarMonth.month, getTodayIso(clockNow)),
+    [calendarMonth.year, calendarMonth.month, clockNow]
+  );
+
+  const calendarEventsByIso = useMemo(() => {
+    const counts = new Map<string, { orders: number; receipts: number; tasks: number }>();
+    const bump = (iso: string | null | undefined, key: 'orders' | 'receipts' | 'tasks') => {
+      if (!iso) return;
+      const clean = iso.slice(0, 10);
+      const prev = counts.get(clean) ?? { orders: 0, receipts: 0, tasks: 0 };
+      prev[key] += 1;
+      counts.set(clean, prev);
+    };
+    for (const o of orders) bump(o.isoDate ?? parseFlexibleDateToIso(o.date, clockNow), 'orders');
+    for (const r of posReceipts) bump(r.isoDate ?? parseFlexibleDateToIso(r.date, clockNow), 'receipts');
+    for (const t of tasks) bump(t.dueDateIso ?? parseFlexibleDateToIso(t.dueLabel, clockNow), 'tasks');
+    return counts;
+  }, [orders, posReceipts, tasks, clockNow]);
+
+  const selectedDayEvents = calendarEventsByIso.get(selectedCalendarIso) ?? {
+    orders: 0,
+    receipts: 0,
+    tasks: 0,
+  };
+
   const leadsBadge = leads.filter((l) => l.stage === 'new').length;
-  const chatsBadge = threads.reduce((s, t) => s + t.unreadCount, 0) + 44;
+  const chatsBadge = threads.reduce((s, t) => s + t.unreadCount, 0);
 
   const activeOrder = selectedOrderId
     ? orders.find((o) => o.id === selectedOrderId) ?? orders[0]
@@ -886,21 +1101,20 @@ export default function App() {
           sidebarCollapsed ? 'min-[860px]:ml-[16px]' : 'min-[860px]:-ml-[28px]'
         }`}
       >
-        {/* Fixed top-left window header with 36px outlined calendar button + section title */}
-        <div className="shrink-0 flex items-center justify-between gap-3 px-4 pt-3.5 pb-2.5 min-[860px]:px-7 min-[860px]:pt-4 min-[860px]:pb-3 border-b border-[#E6EAE8] dark:border-white/10">
+        {/* Fixed top-left window header with interactive monthly calendar button + live clock */}
+        <div className="relative shrink-0 flex items-center justify-between gap-3 px-4 pt-3.5 pb-2.5 min-[860px]:px-7 min-[860px]:pt-4 min-[860px]:pb-3 border-b border-[#E6EAE8] dark:border-white/10">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => {
-                if (canAccessScreen(userProfile.classId, 'tasks', classesMap)) {
-                  handleSelectScreen('tasks');
-                } else {
-                  handleSelectScreen('home');
-                }
-              }}
-              aria-label="Календар та задачі на сьогодні"
-              title="Перейти до задач на сьогодні (08.12.2026)"
-              className="w-9 h-9 rounded-[10px] border border-[#DCE4EE] dark:border-white/15 bg-white dark:bg-white/5 hover:bg-[#F4F6F9] dark:hover:bg-white/10 text-[#12141A] dark:text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#004B9B] focus-visible:outline-offset-2"
+              onClick={() => setCalendarOpen((v) => !v)}
+              aria-expanded={calendarOpen}
+              aria-label="Відкрити календар"
+              title={`Календар подій (${formatTodayUk(clockNow)})`}
+              className={`w-9 h-9 rounded-[10px] border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#004B9B] focus-visible:outline-offset-2 ${
+                calendarOpen
+                  ? 'border-[#004B9B] bg-[#EAF2FF] text-[#004B9B] dark:bg-[#004B9B]/30 dark:text-[#66B2FF]'
+                  : 'border-[#DCE4EE] dark:border-white/15 bg-white dark:bg-white/5 hover:bg-[#F4F6F9] dark:hover:bg-white/10 text-[#12141A] dark:text-white'
+              }`}
             >
               <Calendar className="w-4 h-4" strokeWidth={1.75} />
             </button>
@@ -914,9 +1128,139 @@ export default function App() {
             </div>
           </div>
 
-          <span className="text-[12px] font-medium text-[#8A91A3] dark:text-[#B4C2D6] tabular-nums shrink-0">
-            вт, 08.12.2026
-          </span>
+          <button
+            type="button"
+            onClick={() => setCalendarOpen((v) => !v)}
+            className="text-[12px] font-medium text-[#6C788C] hover:text-[#12141A] dark:text-[#B4C2D6] dark:hover:text-white tabular-nums shrink-0 cursor-pointer transition-colors"
+            title="Натисніть, щоб відкрити календар"
+          >
+            {`${formatWeekdayShortDateUk(clockNow)}.${clockNow.getFullYear()} · ${formatTimeUk(clockNow)}`}
+          </button>
+
+          {calendarOpen && (
+            <div
+              role="dialog"
+              aria-label="Місячний календар ERP"
+              className="absolute left-4 min-[860px]:left-7 top-[58px] z-50 w-[312px] rounded-[20px] border border-[#DCE4EE] dark:border-white/15 bg-white dark:bg-[#14171D] shadow-2xl p-4"
+            >
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <button
+                  type="button"
+                  aria-label="Попередній місяць"
+                  onClick={() =>
+                    setCalendarMonth((prev) =>
+                      prev.month === 0
+                        ? { year: prev.year - 1, month: 11 }
+                        : { year: prev.year, month: prev.month - 1 }
+                    )
+                  }
+                  className="w-7 h-7 rounded-lg border border-[#E6EAE8] dark:border-white/15 flex items-center justify-center hover:bg-[#F4F6F9] dark:hover:bg-white/10 text-[#12141A] dark:text-white cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-[13.5px] font-bold text-[#12141A] dark:text-white">
+                  {formatFullMonthYearUk(calendarMonth.year, calendarMonth.month)}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Наступний місяць"
+                  onClick={() =>
+                    setCalendarMonth((prev) =>
+                      prev.month === 11
+                        ? { year: prev.year + 1, month: 0 }
+                        : { year: prev.year, month: prev.month + 1 }
+                    )
+                  }
+                  className="w-7 h-7 rounded-lg border border-[#E6EAE8] dark:border-white/15 flex items-center justify-center hover:bg-[#F4F6F9] dark:hover:bg-white/10 text-[#12141A] dark:text-white cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-7 gap-1 text-center mb-1.5">
+                {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].map((wd) => (
+                  <span key={wd} className="text-[10.5px] font-semibold text-[#8A91A3] py-0.5">
+                    {wd}
+                  </span>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-7 gap-1">
+                {calendarCells.map((cell) => {
+                  const ev = calendarEventsByIso.get(cell.iso);
+                  const hasEvents = Boolean(ev && ev.orders + ev.receipts + ev.tasks > 0);
+                  const isSelected = cell.iso === selectedCalendarIso;
+                  return (
+                    <button
+                      key={cell.iso}
+                      type="button"
+                      onClick={() => setSelectedCalendarIso(cell.iso)}
+                      className={`h-8 rounded-lg text-[12px] font-medium flex flex-col items-center justify-center relative transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#004B9B] text-white font-bold'
+                          : cell.isToday
+                          ? 'bg-[#EAF2FF] text-[#004B9B] dark:bg-[#004B9B]/30 dark:text-[#66B2FF] font-bold'
+                          : cell.inCurrentMonth
+                          ? 'text-[#12141A] dark:text-white hover:bg-[#F4F6F9] dark:hover:bg-white/10'
+                          : 'text-[#B5BBC8] dark:text-white/30 hover:bg-[#F4F6F9]/50'
+                      }`}
+                    >
+                      <span>{cell.day}</span>
+                      {hasEvents && (
+                        <span
+                          className={`w-1 h-1 rounded-full mt-0.5 ${
+                            isSelected ? 'bg-[#F4C44E]' : 'bg-[#0B875B]'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 pt-3 border-t border-[#E6EAE8] dark:border-white/10 text-[12px]">
+                <div className="flex items-center justify-between text-[#12141A] dark:text-white font-semibold mb-1.5">
+                  <span>{formatDateUkFromIso(selectedCalendarIso)}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = new Date();
+                      const today = getTodayIso(d);
+                      setCalendarMonth({ year: d.getFullYear(), month: d.getMonth() });
+                      setSelectedCalendarIso(today);
+                    }}
+                    className="text-[11px] text-[#004B9B] dark:text-[#66B2FF] hover:underline cursor-pointer"
+                  >
+                    Сьогодні
+                  </button>
+                </div>
+                <p className="text-[11.5px] text-[#6C788C] dark:text-[#B4C2D6]">
+                  Замовлень: {selectedDayEvents.orders} · Чеків: {selectedDayEvents.receipts} · Задач: {selectedDayEvents.tasks}
+                </p>
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  {canAccessScreen(userProfile.classId, 'tasks', classesMap) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCalendarOpen(false);
+                        handleSelectScreen('tasks');
+                      }}
+                      className="flex-1 h-8 rounded-lg bg-[#004B9B] hover:bg-[#063B7A] text-white text-[11.5px] font-semibold cursor-pointer transition-colors"
+                    >
+                      Перейти до задач
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setCalendarOpen(false)}
+                    className="h-8 px-3 rounded-lg border border-[#DCE4EE] dark:border-white/15 text-[11.5px] font-medium text-[#6C788C] dark:text-[#B4C2D6] hover:bg-[#F4F6F9] dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    Закрити
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Page body inside the fixed window frame */}
@@ -941,9 +1285,12 @@ export default function App() {
             posReceipts={posReceipts}
             shipments={shipments}
             leads={leads}
+            financeOps={financeOps}
+            warehouseReceipts={receipts}
             onNavigate={handleSelectScreen}
             onOpenMyTelegramChat={handleOpenMyTelegramChat}
             onOpenProfile={() => setProfileOpen(true)}
+            onOpenCalendar={() => setCalendarOpen(true)}
             onCreateShipmentFromLowStock={(outlet) => handleCreateShipment(outlet)}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
@@ -958,6 +1305,10 @@ export default function App() {
             onUpdateOrders={handleUpdateOrdersKanban}
             onAddOrder={(o) => {
               setOrders((prev) => [o, ...prev]);
+              appendLocalAndServerLog(
+                'ORDER_CREATED',
+                `Створено замовлення ${o.number} (${o.clientName} · ${formatCurrencyUk(o.amount)})`
+              );
               showToast(`Замовлення ${o.number} створено`);
             }}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -1033,12 +1384,15 @@ export default function App() {
             clients={clients}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onCreateOrderForClient={(client) => {
-              const nextNum = 1965 + orders.length;
+              const nextNum =
+                orders.reduce((max, o) => Math.max(max, Number(o.number.replace(/\D/g, '')) || 0), 0) + 1;
+              const todayIso = getTodayIso();
               const order: Order = {
                 id: `ord-${Date.now()}`,
                 number: `№${nextNum}`,
-                date: '08.12',
-                readinessDate: '11.12',
+                date: formatShortUkFromIso(todayIso),
+                isoDate: todayIso,
+                readinessDate: formatDateUkFromIso(addDaysIso(todayIso, 3)),
                 clientId: client.id,
                 clientName: client.name,
                 stage: 'new',
@@ -1061,6 +1415,10 @@ export default function App() {
               setOrders((prev) => [order, ...prev]);
               setActiveScreen('orders');
               setSelectedOrderId(order.id);
+              appendLocalAndServerLog(
+                'ORDER_CREATED',
+                `Створено замовлення ${order.number} для ${client.name}`
+              );
               showToast(`Створено замовлення ${order.number} для ${client.name}`);
             }}
           />
@@ -1107,7 +1465,12 @@ export default function App() {
 
         {effectiveScreen === 'finance' && (
           <FinanceScreen
+            orders={orders}
+            posReceipts={posReceipts}
             operations={financeOps}
+            leads={leads}
+            products={products}
+            activityLogs={activityLogs}
             onExport1C={handleExport1C}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
@@ -1126,6 +1489,7 @@ export default function App() {
             onUpdateTasks={handleUpdateTasksKanban}
             onAddTask={(task) => {
               setTasks((prev) => [task, ...prev]);
+              appendLocalAndServerLog('TASK_CREATED', `Додано задачу «${task.title}» (${task.location})`);
               showToast(`Задачу додано (${task.location})`);
             }}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -1139,25 +1503,56 @@ export default function App() {
             classDefinition={activeClassDef}
             conversations={currentEmployeeAssistantConvs}
             products={products}
+            orders={orders}
+            posReceipts={posReceipts}
+            leads={leads}
+            tasks={tasks}
+            clients={clients}
+            dbRefreshKey={dbRefreshKey}
+            onEnsureConversation={handleEnsureAssistantConversation}
             onSendPrompt={(convId, prompt, reply: AssistantMessage) => {
               const empId = userProfile.employeeId;
-              setAssistantsByEmployee((prev) => ({
-                ...prev,
-                [empId]: (prev[empId] ?? []).map((c) =>
-                  c.id === convId
-                    ? {
-                        ...c,
-                        preview: reply.text,
-                        time: 'щойно',
-                        messages: [
-                          ...c.messages,
-                          { id: `u-${Date.now()}`, role: 'user', text: prompt },
-                          reply,
-                        ],
-                      }
-                    : c
-                ),
-              }));
+              const nowTime = formatTimeUk();
+              setAssistantsByEmployee((prev) => {
+                const list = prev[empId] ?? [];
+                const exists = list.some((c) => c.id === convId);
+                if (exists) {
+                  return {
+                    ...prev,
+                    [empId]: list.map((c) =>
+                      c.id === convId
+                        ? {
+                            ...c,
+                            preview: reply.text,
+                            time: nowTime,
+                            messages: [
+                              ...c.messages,
+                              { id: `u-${Date.now()}`, role: 'user', text: prompt },
+                              reply,
+                            ],
+                          }
+                        : c
+                    ),
+                  };
+                }
+                return {
+                  ...prev,
+                  [empId]: [
+                    {
+                      id: convId,
+                      title: prompt.slice(0, 40) || `Діалог · ${activeClassDef.shortName}`,
+                      preview: reply.text,
+                      time: nowTime,
+                      status: 'open',
+                      messages: [
+                        { id: `u-${Date.now()}`, role: 'user', text: prompt },
+                        reply,
+                      ],
+                    },
+                    ...list,
+                  ],
+                };
+              });
             }}
             onNewConversation={() => {
               const empId = userProfile.employeeId;
@@ -1169,7 +1564,7 @@ export default function App() {
                     id,
                     title: `Новий запит · ${activeClassDef.shortName}`,
                     preview: 'Персональний асистент готовий до розрахунку…',
-                    time: 'щойно',
+                    time: formatTimeUk(),
                     status: 'open',
                     messages: [],
                   },
@@ -1204,6 +1599,9 @@ export default function App() {
             onSwitchEmployee={handleSwitchEmployee}
             onOpenEmployeeChat={handleOpenEmployeeChat}
             passwordRequired={passwordRequired}
+            productsCount={products.length}
+            canResetErpData={userProfile.classId === 'owner'}
+            onResetErpData={handleResetErpData}
           />
         )}
 

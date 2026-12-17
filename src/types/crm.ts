@@ -82,6 +82,7 @@ export interface Order {
   id: string;
   number: string;
   date: string;
+  isoDate?: string;
   readinessDate: string;
   clientId: string;
   clientName: string;
@@ -114,6 +115,7 @@ export interface Lead {
   id: string;
   channel: 'WhatsApp' | 'Сайт (форма)' | 'Instagram' | 'Telegram' | 'Viber';
   date: string;
+  isoDate?: string;
   clientName: string;
   phone: string;
   need: string;
@@ -222,6 +224,7 @@ export interface WarehouseReceipt {
   id: string;
   number: string;
   date: string;
+  isoDate?: string;
   supplier: string;
   itemsSummary: string;
   amount: number;
@@ -238,9 +241,15 @@ export interface PosCartItem {
 
 export interface PosReceipt {
   id: string;
+  receiptId?: string;
+  transactionId?: string;
+  invoiceId?: string;
+  authCode?: string;
+  source?: 'pos' | 'simsales';
   number: number;
   outlet: string;
   date: string;
+  isoDate?: string;
   time: string;
   items: PosCartItem[];
   total: number;
@@ -251,7 +260,15 @@ export interface PosReceipt {
 
 export interface FinanceOperation {
   id: string;
+  receiptId?: string | null;
+  transactionId?: string;
+  invoiceId?: string;
+  authCode?: string;
+  terminalStatus?: 'APPROVED' | 'DECLINED' | 'CASH' | 'MANUAL';
+  source?: 'pos' | 'simsales' | 'erp';
+  outlet?: string;
   date: string;
+  isoDate?: string;
   document: string;
   counterparty: string;
   type: 'Дохід' | 'Витрата';
@@ -276,6 +293,8 @@ export interface CrmTask {
   clientName: string;
   tag: string;
   dueLabel: string;
+  dueDateIso?: string;
+  dueTime?: string;
   isOverdue: boolean;
   isToday: boolean;
   isManual: boolean;
@@ -287,6 +306,46 @@ export interface CrmTask {
   assignedByRole: 'Керівник' | 'Самостійно' | 'Система';
   assigneeEmployeeId?: string;
   assigneeName?: string;
+}
+
+export interface ErpActivityLogEntry {
+  logId: string;
+  receiptId: string | null;
+  transactionId: string | null;
+  shiftId: string | null;
+  outletId: string | null;
+  employeeId: string | null;
+  actorType: string;
+  actorId: string;
+  eventType: string;
+  summary: string;
+  createdAtIso: string;
+}
+
+export interface AssistantEnvironmentContextSnapshot {
+  generatedAtIso: string;
+  databaseConnected: boolean;
+  catalogTotalSkus: number;
+  catalogWeighted50gCount: number;
+  receiptsCount: number;
+  receiptsTotalUah: number;
+  transactionsCount: number;
+  approvedTransactionsCount: number;
+  declinedTransactionsCount: number;
+  cashTotalUah: number;
+  cardTotalUah: number;
+  outlets: Array<{
+    outletId: string;
+    name: string;
+    receiptsCount: number;
+    totalUah: number;
+  }>;
+  recentLogs: Array<{
+    logId: string;
+    eventType: string;
+    summary: string;
+    createdAtIso: string;
+  }>;
 }
 
 export interface AssistantMessage {

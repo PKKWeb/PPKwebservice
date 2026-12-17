@@ -1,7 +1,4 @@
 import express from 'express';
-import path from 'path';
-import fs from 'fs';
-import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import {
@@ -31,76 +28,131 @@ import {
   resolveDatabaseUrl,
   uploadCatalogToPostgres,
 } from '../db/uploadCatalog.ts';
+import {
+  ensureErpSchema,
+  getAssistantEnvironmentContext,
+  getErpLedgerSnapshot,
+  markAllExportedTo1C,
+  recordActivityLog,
+  recordSaleAndTransaction,
+  resetErpOperationalData,
+} from '../db/erpDb.ts';
 import { summarizeCatalogCategories } from '../db/catalogParser.ts';
+import { resolvePosOutletForUser } from '../src/utils/businessLogic.ts';
 import { createSimSalesRouter } from './simsales.ts';
+import {
+  clearRejectedGeminiKeysForTest,
+  getAiClient,
+  isGeminiAuthFailure,
+  isGeminiAuthRejected,
+  isUsableGeminiApiKey,
+  markGeminiAuthRejected,
+  resolveApiKey,
+} from './geminiConfig.ts';
 
 dotenv.config();
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Helper to resolve a valid Gemini API key from environment or local env files
-export const resolveApiKey = (): string | null => {
-  const envKey = process.env.GEMINI_API_KEY?.trim();
-  if (envKey && !envKey.startsWith('__AISTUDIO_SECRET_')) {
-    return envKey;
-  }
-
-  const rootDir = path.resolve(__dirname, '..');
-  const candidateFiles = [
-    path.join(rootDir, '.env'),
-    path.join(rootDir, '.env.local'),
-    path.join(rootDir, '.env.example'),
-    path.join(__dirname, '.env'),
-    path.join(__dirname, '.env.local'),
-    path.join(__dirname, '.env.example'),
-  ];
-
-  for (const filePath of candidateFiles) {
-    try {
-      if (fs.existsSync(filePath)) {
-        const fileContent = fs.readFileSync(filePath, 'utf8');
-        const match = fileContent.match(/GEMINI_API_KEY=["']?([^"'\r\n]+)["']?/);
-        if (match && match[1]) {
-          const val = match[1].trim();
-          if (val && !val.startsWith('__AISTUDIO_SECRET_')) {
-            process.env.GEMINI_API_KEY = val;
-            return val;
-          }
-        }
-      }
-    } catch {
-      // Ignore read errors
-    }
-  }
-
-  return envKey && !envKey.startsWith('__AISTUDIO_SECRET_') ? envKey : null;
-};
-
-// Server-side Gemini AI client instance
-export const getAiClient = () => {
-  const apiKey = resolveApiKey();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+export {
+  clearRejectedGeminiKeysForTest,
+  getAiClient,
+  isGeminiAuthFailure,
+  isGeminiAuthRejected,
+  isUsableGeminiApiKey,
+  markGeminiAuthRejected,
+  resolveApiKey,
 };
 
 // Status handler (safe public health indicator, never exposes keys or internals)
 export const statusHandler = (_req: express.Request, res: express.Response) => {
   const apiKey = resolveApiKey();
-  const hasKey = Boolean(apiKey && !apiKey.startsWith('__AISTUDIO_SECRET_'));
+  const hasKey = Boolean(apiKey && isUsableGeminiApiKey(apiKey));
   res.json({
     ok: true,
     hasApiKey: hasKey,
     model: 'gemini-4-hydrogen',
   });
 };
+
+interface WorkspaceMetricsInput {
+  ordersCount: number;
+  leadsCount: number;
+  tasksOpenCount: number;
+  lowStockCount: number;
+  productsCount: number;
+  clientsCount: number;
+  localReceiptsCount: number;
+  localReceiptsTotalUah: number;
+}
+
+function validateWorkspaceContext(raw: unknown): WorkspaceMetricsInput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AppSecurityError(400, 'INVALID_WORKSPACE_CONTEXT', 'Контекст робочого простору має бути об’єктом.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const readNum = (k: keyof WorkspaceMetricsInput): number => {
+    const v = obj[k];
+    if (v === undefined) return 0;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1_000_000_000) {
+      throw new AppSecurityError(400, 'INVALID_WORKSPACE_METRIC', `Некоректне числове поле ${String(k)}.`);
+    }
+    return v;
+  };
+  return {
+    ordersCount: Math.trunc(readNum('ordersCount')),
+    leadsCount: Math.trunc(readNum('leadsCount')),
+    tasksOpenCount: Math.trunc(readNum('tasksOpenCount')),
+    lowStockCount: Math.trunc(readNum('lowStockCount')),
+    productsCount: Math.trunc(readNum('productsCount')),
+    clientsCount: Math.trunc(readNum('clientsCount')),
+    localReceiptsCount: Math.trunc(readNum('localReceiptsCount')),
+    localReceiptsTotalUah: Math.round(readNum('localReceiptsTotalUah') * 100) / 100,
+  };
+}
+
+interface ValidatedPosSaleItem {
+  productIdOrCode: string;
+  name: string;
+  unit: string;
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+}
+
+function validatePosSaleItems(raw: unknown): ValidatedPosSaleItem[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 60) {
+    throw new AppSecurityError(400, 'INVALID_POS_ITEMS', 'Чек має містити від 1 до 60 товарних позицій.');
+  }
+  return raw.map((entry, idx) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new AppSecurityError(400, 'INVALID_POS_ITEM', `Позиція #${idx + 1} має бути об’єктом.`);
+    }
+    const item = entry as Record<string, unknown>;
+    const productIdOrCode = typeof item.productIdOrCode === 'string' ? item.productIdOrCode.trim() : '';
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const unit = typeof item.unit === 'string' ? item.unit.trim() : 'шт';
+    const unitPrice = Number(item.unitPrice);
+    const quantity = Number(item.quantity);
+    if (
+      !productIdOrCode ||
+      !name ||
+      !Number.isFinite(unitPrice) ||
+      unitPrice < 0 ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0
+    ) {
+      throw new AppSecurityError(400, 'INVALID_POS_ITEM', `Некоректні дані товарної позиції #${idx + 1}.`);
+    }
+    const lineTotal = Math.round(unitPrice * quantity * 100) / 100;
+    return {
+      productIdOrCode: productIdOrCode.slice(0, 64),
+      name: name.slice(0, 200),
+      unit: unit.slice(0, 20),
+      unitPrice: Math.round(unitPrice * 100) / 100,
+      quantity: Math.round(quantity * 1000) / 1000,
+      lineTotal,
+    };
+  });
+}
 
 export interface CreateApiAppOptions {
   authService?: EmployeeAuthService;
@@ -120,21 +172,76 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   app.use(apiPrefixes, securityHeadersMiddleware);
   app.use(apiPrefixes, enforceMaxPayloadBytes(DEFAULT_MAX_BYTES));
   app.use(apiPrefixes, requireJsonContentType);
-  app.use(apiPrefixes, validateOriginAndCsrf);
-  app.use(apiPrefixes, express.json({ limit: DEFAULT_JSON_BODY_LIMIT, strict: true }));
+  app.use(apiPrefixes, (req, res, next) => {
+    const cleanPath = (req.originalUrl || req.url).split('?')[0].replace(/\/+$/, '');
+    if (
+      cleanPath === '/api/payments/pumb/callback' ||
+      cleanPath === '/api/payments/terminal/callback'
+    ) {
+      // Серверні webhook callback-и автентифікуються HMAC-SHA256 підписом (X-Terminal-Signature), не браузерним Origin/CSRF
+      next();
+      return;
+    }
+    validateOriginAndCsrf(req, res, next);
+  });
+  app.use(
+    apiPrefixes,
+    express.json({
+      limit: DEFAULT_JSON_BODY_LIMIT,
+      strict: true,
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    })
+  );
   app.use(apiPrefixes, prototypePollutionGuard);
 
-  // Authentication & session endpoints
+  // Маршрути автентифікації та сесії
   app.use(createAuthRouter(authService));
 
-  // Two-Agent Sales Simulation endpoints (used exclusively on /simsales route)
+  // Маршрути двоагентної симуляції продажів (/simsales) та тестового API термінала ПУМБ
   app.use(createSimSalesRouter(provideAiClient));
 
-  // AI status endpoint
+  // Публічний індикатор статусу ШІ
   app.get('/api/ai/status', statusHandler);
   app.get('/ai/status', statusHandler);
 
-  // Protected AI assistant endpoint: identity & role come exclusively from verified session cookie
+  // Живий контекст середовища ERP та PostgreSQL для ШІ-Асистента
+  app.get('/api/assistant/context', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const employee = authService.getEmployeeById(session.employeeId);
+      const classDef = authService.getClassDefinition(session.classId);
+      if (!employee || !classDef.allowedScreens.includes('assistant')) {
+        throw new AppSecurityError(
+          403,
+          'FORBIDDEN_MODULE',
+          'Контекст асистента недоступний для вашого класу доступу.'
+        );
+      }
+
+      const envContext = await getAssistantEnvironmentContext();
+      return res.json({ ok: true, data: envContext });
+    } catch (error) {
+      if (error instanceof AppSecurityError) {
+        next(error);
+        return;
+      }
+      console.error(formatRedactedServerLog('assistant-context', error));
+      next(
+        new AppSecurityError(
+          503,
+          'ASSISTANT_CONTEXT_UNAVAILABLE',
+          'Не вдалося прочитати живий контекст середовища PostgreSQL.'
+        )
+      );
+    }
+  });
+
+  // Захищений ендпоінт ШІ-асистента з ін’єкцією реальних даних PostgreSQL + робочого стану
   const chatHandler = async (
     req: AuthenticatedRequest,
     res: express.Response,
@@ -160,6 +267,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         prompt: string;
         mode?: 'fast' | 'normal' | 'smart';
         conversationHistory?: ChatHistoryEntry[];
+        workspaceContext?: WorkspaceMetricsInput;
       }>(
         req.body,
         {
@@ -169,6 +277,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
             type: 'custom',
             required: false,
             validate: validateConversationHistory,
+          },
+          workspaceContext: {
+            type: 'custom',
+            required: false,
+            validate: validateWorkspaceContext,
           },
         },
         {
@@ -195,7 +308,56 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
       const roleName = classDef.shortName;
       const userName = employee.displayName;
-      const outlet = employee.assignedOutlet || employee.primaryOutlet || 'Одеса · Усі точки';
+      const outlet = employee.assignedOutlet || employee.primaryOutlet || 'Офіс · Усі точки';
+
+      let envSnapshotText = 'База даних PostgreSQL наразі недоступна (нульові операційні дані).';
+      try {
+        const envCtx = await getAssistantEnvironmentContext();
+        const outletsLine = envCtx.outlets
+          .map((o) => `${o.name}: ${o.receiptsCount} чек., ${o.totalUah.toFixed(2)} грн`)
+          .join(' | ');
+        const receiptsLine =
+          envCtx.recentReceipts.length > 0
+            ? envCtx.recentReceipts
+                .map(
+                  (r) =>
+                    `${r.receiptId} (${r.receiptNumber}, ${r.source}, ${r.outletName}, ${r.paymentMethod}): ${r.totalAmount.toFixed(2)} грн`
+                )
+                .join('; ')
+            : 'немає зафіксованих чеків';
+        const txLine =
+          envCtx.recentTransactions.length > 0
+            ? envCtx.recentTransactions
+                .map(
+                  (t) =>
+                    `${t.transactionId} -> receiptId=${t.receiptId ?? 'NULL'} (${t.direction}/${t.terminalStatus}, ${t.paymentMethod}): ${t.amount.toFixed(2)} грн [${t.documentRef}]`
+                )
+                .join('; ')
+            : 'немає транзакцій';
+        const logsLine =
+          envCtx.recentLogs.length > 0
+            ? envCtx.recentLogs
+                .slice(0, 8)
+                .map((l) => `[${l.eventType}] ${l.summary}`)
+                .join(' || ')
+            : 'журнал подій порожній';
+
+        envSnapshotText = `СТАН POSTGRESQL (${envCtx.databaseConnected ? 'ПІДКЛЮЧЕНО' : 'ОФЛАЙН'}, згенеровано ${envCtx.generatedAtIso}):
+- Каталог catalog_products: усього ${envCtx.catalogTotalSkus} SKU, з них вагових за 50 г: ${envCtx.catalogWeighted50gCount}.
+- Чеки (erp_receipts): ${envCtx.receiptsCount} шт на суму ${envCtx.receiptsTotalUah.toFixed(2)} грн (Готівка: ${envCtx.cashTotalUah.toFixed(2)} грн, Картка: ${envCtx.cardTotalUah.toFixed(2)} грн).
+- Транзакції (erp_transactions): усього ${envCtx.transactionsCount} (успішних приходів: ${envCtx.approvedTransactionsCount}, відмов термінала DECLINED: ${envCtx.declinedTransactionsCount}).
+- Розріз по точках: ${outletsLine}
+- Останні чеки: ${receiptsLine}
+- Останні транзакції: ${txLine}
+- Останні логи: ${logsLine}`;
+      } catch (ctxErr) {
+        console.warn(formatRedactedServerLog('assistant-env-load', ctxErr));
+      }
+
+      const ws = body.workspaceContext;
+      const wsSnapshotText = ws
+        ? `\nПОТОЧНИЙ СТАН РОБОЧОГО ПРОСТОРУ ERP:\n- Замовлень: ${ws.ordersCount}, Лідів: ${ws.leadsCount}, Відкритих задач: ${ws.tasksOpenCount}, Товарів з низьким залишком: ${ws.lowStockCount}, Позицій у локальному прайсі: ${ws.productsCount}, Карток клієнтів: ${ws.clientsCount}, Локальних POS-чеків у сесії: ${ws.localReceiptsCount} (${ws.localReceiptsTotalUah.toFixed(2)} грн).`
+        : '';
 
       let thinkingConfig: { thinkingLevel?: ThinkingLevel } | undefined = undefined;
       if (body.mode === 'fast') {
@@ -209,14 +371,17 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
         .map((m) => `${m.role === 'user' ? 'Користувач' : 'Асистент'}: ${m.text}`)
         .join('\n');
 
-      const systemInstruction = `Ти — інтелектуальний бізнес-асистент та аналітик CRM-системи мережі розливного пива «Пивна Кают Компанія» (Одеса, Україна).
+      const systemInstruction = `Ти — інтелектуальний бізнес-асистент та аналітик ERP-системи мережі розливного пива й снеків «Пивна Кают Компанія» (Одеса, Україна).
 Поточний користувач: ${userName} (${roleName}), локація: ${outlet}.
-Компанія оперує трьома роздрібними точками (Точка «Центр», Точка «Привоз», Точка «Таїрова») та Центральним складом (Холодна зона А).
-Категорії товарів: розливне пиво (світле, темне, нефільтроване, крафт, сидр, квас) у ПЕТ-пляшках (1л, 1.5л, 2л) та кегах (30л, 50л), снеки (вобла, сухарики, арахіс, кальмари).
-Відповідай виключно українською мовою. Будь конкретним, діловим, доброзичливим та орієнтованим на користь для бізнесу.
-Якщо доречно навести порівняльні дані, залишки або фінансові розрахунки — обов'язково заповни об'єкт "table" з headers та rows (рядки масиву стрічок).
-Якщо є дієва порада або наступний практичний крок — вкажи "note".
-Якщо користувач запитує текст для клієнта (наприклад, SMS/Telegram-повідомлення) — вкажи "clientQuote".`;
+Компанія оперує трьома роздрібними точками (Точка «Центр», Точка «Привоз», Точка «Таїрова»), Головним складом і ізольованим симулятором /simsales.
+У системі запущено чистий операційний облік (без фіктивної історії): чеки (erp_receipts) та грошові транзакції (erp_transactions) зберігаються окремо та пов’язані зовнішнім ключем receipt_id.
+
+${envSnapshotText}${wsSnapshotText}
+
+СУВОРІ ПРАВИЛА ПРАВДИВОСТІ:
+1. Використовуй ЛИШЕ факти, цифри, ID чеків, транзакцій та SKU з контексту вище.
+2. КАТЕГОРИЧНО ЗАБОРОНЕНО вигадувати неіснуючий виторг, фіктивні замовлення, борги чи підсумки. Якщо чеків, транзакцій чи замовлень 0 — чесно вкажи «0» та поясни, що облік чекає на перші реальні операції або симуляції.
+3. Відповідай виключно українською мовою. Якщо доречно показати структуровані дані з середовища — заповни "table", практичну рекомендацію — в "note", а текст для клієнта — в "clientQuote".`;
 
       const contents = `${historyFormatted ? `Історія діалогу:\n${historyFormatted}\n\n` : ''}Запит від ${roleName} ${userName}: ${body.prompt}`;
 
@@ -239,7 +404,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
                 properties: {
                   text: {
                     type: Type.STRING,
-                    description: 'Основна відповідь на запит користувача українською мовою',
+                    description: 'Основна відповідь на запит користувача українською мовою на основі реальних даних',
                   },
                   table: {
                     type: Type.OBJECT,
@@ -255,7 +420,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
                           type: Type.ARRAY,
                           items: { type: Type.STRING },
                         },
-                        description: 'Рядки таблиці з даними',
+                        description: 'Рядки таблиці з реальними даними',
                       },
                     },
                   },
@@ -276,6 +441,10 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           break;
         } catch (err) {
           lastError = err;
+          if (isGeminiAuthFailure(err)) {
+            markGeminiAuthRejected(resolveApiKey());
+            break;
+          }
           console.warn(formatRedactedServerLog(`gemini-fallback:${modelCandidate}`, err));
         }
       }
@@ -319,7 +488,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           status = parsed.error.code;
         }
       } catch {
-        // Ignore non-JSON error strings
+        // Ігноруємо не-JSON помилки
       }
 
       if (status === 401 || rawMessage.includes('API key not valid')) {
@@ -366,7 +535,185 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   app.post('/api/assistant/chat', requireAuthSession, chatHandler);
   app.post('/assistant/chat', requireAuthSession, chatHandler);
 
-  // Catalog PostgreSQL status, read, and owner-only sync endpoints
+  // Окремий реєстр чеків, транзакцій та журналу подій ERP (PostgreSQL)
+  app.get('/api/erp/state', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const dbReachable = Boolean(await ensureErpSchema());
+      const snapshot = await getErpLedgerSnapshot({ limit: 200 });
+      return res.json({
+        ok: true,
+        databaseConfigured: dbReachable,
+        data: snapshot,
+      });
+    } catch (error) {
+      if (error instanceof AppSecurityError) {
+        next(error);
+        return;
+      }
+      console.error(formatRedactedServerLog('erp-state', error));
+      next(new AppSecurityError(503, 'ERP_DB_ERROR', 'Не вдалося прочитати журнал чеків та транзакцій.'));
+    }
+  });
+
+  app.post('/api/erp/pos/sale', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const employee = authService.getEmployeeById(session.employeeId);
+      const classDef = authService.getClassDefinition(session.classId);
+      if (!employee || !classDef.allowedScreens.includes('pos')) {
+        throw new AppSecurityError(
+          403,
+          'FORBIDDEN_MODULE',
+          'Проведення чеків на касі недоступне для вашого класу доступу.'
+        );
+      }
+
+      const body = validateStrictObject<{
+        receiptId: string;
+        receiptNumber: string;
+        outlet: 'Точка «Центр»' | 'Точка «Таїрова»' | 'Точка «Привоз»';
+        paymentMethod: 'Готівка' | 'Картка';
+        items: ValidatedPosSaleItem[];
+      }>(req.body, {
+        receiptId: { type: 'string', required: true, minLength: 3, maxLength: 80 },
+        receiptNumber: { type: 'string', required: true, minLength: 2, maxLength: 40 },
+        outlet: {
+          type: 'enum',
+          required: true,
+          values: ['Точка «Центр»', 'Точка «Таїрова»', 'Точка «Привоз»'],
+        },
+        paymentMethod: { type: 'enum', required: true, values: ['Готівка', 'Картка'] },
+        items: { type: 'custom', required: true, validate: validatePosSaleItems },
+      });
+
+      const resolvedOutlet = resolvePosOutletForUser(employee, body.outlet);
+      const totalAmount = Math.round(body.items.reduce((s, item) => s + item.lineTotal, 0) * 100) / 100;
+
+      const recorded = await recordSaleAndTransaction({
+        receiptId: body.receiptId,
+        receiptNumber: body.receiptNumber,
+        outlet: resolvedOutlet,
+        employeeId: employee.employeeId,
+        source: 'pos',
+        paymentMethod: body.paymentMethod,
+        totalAmount,
+        items: body.items,
+        counterparty: `Роздріб · ${resolvedOutlet}`,
+        exportedTo1C: false,
+      });
+
+      return res.json({
+        ok: true,
+        persistedToDb: Boolean(recorded),
+        data: recorded,
+      });
+    } catch (error) {
+      if (error instanceof AppSecurityError) {
+        next(error);
+        return;
+      }
+      console.error(formatRedactedServerLog('erp-pos-sale', error));
+      next(new AppSecurityError(503, 'ERP_POS_SAVE_ERROR', 'Не вдалося зберегти чек і транзакцію в БД.'));
+    }
+  });
+
+  app.post('/api/erp/1c/export', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      validateStrictObject<Record<string, never>>(req.body ?? {}, {});
+      const result = await markAllExportedTo1C(session.employeeId);
+      return res.json({ ok: true, data: result });
+    } catch (error) {
+      if (error instanceof AppSecurityError) {
+        next(error);
+        return;
+      }
+      console.error(formatRedactedServerLog('erp-1c-export', error));
+      next(new AppSecurityError(503, 'ERP_EXPORT_ERROR', 'Не вдалося оновити статус експорту в БД.'));
+    }
+  });
+
+  app.post('/api/erp/log', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const employee = authService.getEmployeeById(session.employeeId);
+      const body = validateStrictObject<{
+        eventType: string;
+        summary: string;
+        outlet?: string;
+        receiptId?: string;
+        transactionId?: string;
+      }>(req.body, {
+        eventType: { type: 'string', required: true, minLength: 2, maxLength: 60 },
+        summary: { type: 'string', required: true, minLength: 2, maxLength: 500 },
+        outlet: { type: 'string', required: false, minLength: 2, maxLength: 80 },
+        receiptId: { type: 'string', required: false, minLength: 2, maxLength: 80 },
+        transactionId: { type: 'string', required: false, minLength: 2, maxLength: 80 },
+      });
+
+      await recordActivityLog({
+        actorType: 'employee',
+        actorId: session.employeeId,
+        employeeId: session.employeeId,
+        outlet: body.outlet ?? employee?.assignedOutlet ?? employee?.primaryOutlet ?? 'office-all',
+        eventType: body.eventType,
+        summary: body.summary,
+        receiptId: body.receiptId ?? null,
+        transactionId: body.transactionId ?? null,
+      });
+
+      return res.json({ ok: true });
+    } catch (error) {
+      if (error instanceof AppSecurityError) {
+        next(error);
+        return;
+      }
+      console.error(formatRedactedServerLog('erp-log', error));
+      return res.json({ ok: false });
+    }
+  });
+
+  app.post('/api/erp/reset', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      if (session.classId !== 'owner') {
+        throw new AppSecurityError(
+          403,
+          'FORBIDDEN_ROLE',
+          'Обнулення операційних даних і журналу БД доступне лише керівнику.'
+        );
+      }
+      validateStrictObject<Record<string, never>>(req.body ?? {}, {});
+      await resetErpOperationalData(session.employeeId);
+      const snapshot = await getErpLedgerSnapshot({ limit: 50 });
+      return res.json({ ok: true, data: snapshot });
+    } catch (error) {
+      if (error instanceof AppSecurityError) {
+        next(error);
+        return;
+      }
+      console.error(formatRedactedServerLog('erp-reset', error));
+      next(new AppSecurityError(503, 'ERP_RESET_ERROR', 'Не вдалося обнулити операційні таблиці БД.'));
+    }
+  });
+
+  // Статус каталогу PostgreSQL, читання та синхронізація (керівник)
   app.get('/api/catalog/status', async (_req, res) => {
     const dbUrl = resolveDatabaseUrl();
     const csvRows = loadCatalogRowsFromCsv();

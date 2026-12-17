@@ -17,16 +17,17 @@ createRoot(document.getElementById('root')!).render(
         <div
           style={{
             minHeight: '100vh',
-            backgroundColor: '#050607',
-            color: '#33ff66',
-            fontFamily: "'Courier New', Courier, monospace",
+            backgroundColor: '#EEEFE9',
+            color: '#111111',
+            fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            letterSpacing: '0.12em',
+            fontSize: '15px',
+            fontWeight: 600,
           }}
         >
-          BOOTING CYBERDECK // SIMSALES...
+          Завантаження симулятора змін /simsales…
         </div>
       }
     >

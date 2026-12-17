@@ -29,6 +29,12 @@ import {
   filterTasksForUserLocation,
   WORK_LOCATIONS,
 } from '../utils/businessLogic';
+import {
+  addDaysIso,
+  formatShortUkFromIso,
+  getCurrentWeekDays,
+  getTodayIso,
+} from '../utils/dateUtils';
 import { MobileHeaderButton } from '../components/Sidebar';
 import { useKanbanDragScroll } from '../hooks/useKanbanDragScroll';
 import {
@@ -123,7 +129,8 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   );
   const [newAssigneeId, setNewAssigneeId] = useState<string>(currentUser.employeeId);
   const [newPriority, setNewPriority] = useState<'high' | 'medium' | 'low'>('high');
-  const [newDueLabel, setNewDueLabel] = useState('сьогодні, 17:00');
+  const [newDueDateIso, setNewDueDateIso] = useState<string>(() => getTodayIso());
+  const [newDueTime, setNewDueTime] = useState<string>('17:00');
 
   const effectiveLocationFilter = isCashier ? 'Усі локації' : locationFilter;
 
@@ -236,6 +243,17 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
     const isSelfAssigned =
       isCashier || assignee.employeeId === currentUser.employeeId;
 
+    const todayIso = getTodayIso();
+    const tomorrowIso = addDaysIso(todayIso, 1);
+    const dueDateIso = newDueDateIso || todayIso;
+    const dueTime = newDueTime || '17:00';
+    const duePrefix =
+      dueDateIso === todayIso
+        ? 'сьогодні'
+        : dueDateIso === tomorrowIso
+        ? 'завтра'
+        : formatShortUkFromIso(dueDateIso);
+
     onAddTask({
       id: `tsk-${Date.now()}`,
       title: newTitle.trim(),
@@ -245,9 +263,11 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
         : targetLocation === 'Головний склад'
         ? 'Склад'
         : 'Чат',
-      dueLabel: newDueLabel,
-      isOverdue: false,
-      isToday: newDueLabel.startsWith('сьогодні'),
+      dueLabel: `${duePrefix}, ${dueTime}`,
+      dueDateIso,
+      dueTime,
+      isOverdue: dueDateIso < todayIso,
+      isToday: dueDateIso === todayIso,
       isManual: true,
       priority: newPriority,
       completed: false,
@@ -258,19 +278,18 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
       assigneeName: assignee.displayName,
     });
     setNewTitle('');
+    setNewDueDateIso(getTodayIso());
+    setNewDueTime('17:00');
     setShowNewModal(false);
   };
 
-  const weekSeed = Math.max(1, openCount + doneCount);
-  const weekBars = [
-    { day: 'ср', val: Math.max(1, Math.round(weekSeed * 0.45)) },
-    { day: 'чт', val: Math.max(1, Math.round(weekSeed * 0.35)) },
-    { day: 'пт', val: Math.max(1, Math.round(weekSeed * 0.55)) },
-    { day: 'сб', val: Math.max(2, Math.round(weekSeed * 0.9)) },
-    { day: 'нд', val: Math.max(1, Math.round(weekSeed * 0.7)) },
-    { day: 'пн', val: Math.max(1, Math.round(weekSeed * 0.65)) },
-    { day: 'вт', val: Math.max(1, todayCount) },
-  ];
+  const todayIso = getTodayIso();
+  const weekBars = getCurrentWeekDays().map((wd) => ({
+    day: wd.label.toLowerCase(),
+    val: locationScopedTasks.filter(
+      (t) => t.dueDateIso === wd.iso || (!t.dueDateIso && t.isToday && wd.iso === todayIso)
+    ).length,
+  }));
   const maxBar = Math.max(...weekBars.map((b) => b.val), 1);
 
   const upcomingTasks = openScopedTasks.slice(0, 3);
@@ -801,8 +820,12 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                 >
                   <span className="text-[10px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums mb-0.5">{b.val}</span>
                   <div
-                    style={{ height: `${Math.max(8, Math.round((b.val / maxBar) * 48))}px` }}
-                    className="w-full rounded-t-[6px] bg-[#1FA4DC]"
+                    style={{
+                      height: `${b.val === 0 ? 4 : Math.max(8, Math.round((b.val / maxBar) * 48))}px`,
+                    }}
+                    className={`w-full rounded-t-[6px] ${
+                      b.val === 0 ? 'bg-black/10 dark:bg-white/15' : 'bg-[#1FA4DC]'
+                    }`}
                   />
                 </div>
               ))}
@@ -953,29 +976,33 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
 
               <div className="space-y-1">
                 <label className="text-[11.5px] font-medium text-[#5D6475] dark:text-[#B8C5D9]" htmlFor="task-priority-select">
-                  Пріоритет і термін
+                  Пріоритет і дата
                 </label>
-                <div className="flex gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   <select
                     id="task-priority-select"
                     value={newPriority}
                     onChange={(e) => setNewPriority(e.target.value as typeof newPriority)}
-                    className="flex-1 h-10 px-2.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] text-[#12141A] dark:text-white cursor-pointer focus:outline-none"
+                    className="h-10 px-2 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12px] text-[#12141A] dark:text-white cursor-pointer focus:outline-none"
                   >
                     <option value="high" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Високий</option>
                     <option value="medium" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Середній</option>
                     <option value="low" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Низький</option>
                   </select>
-                  <select
-                    aria-label="Термін виконання"
-                    value={newDueLabel}
-                    onChange={(e) => setNewDueLabel(e.target.value)}
-                    className="flex-1 h-10 px-2.5 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] text-[#12141A] dark:text-white cursor-pointer focus:outline-none"
-                  >
-                    <option value="сьогодні, 17:00" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Сьогодні 17:00</option>
-                    <option value="завтра, 10:00" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Завтра 10:00</option>
-                    <option value="завтра, 14:00" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">Завтра 14:00</option>
-                  </select>
+                  <input
+                    type="date"
+                    aria-label="Дата виконання"
+                    value={newDueDateIso}
+                    onChange={(e) => setNewDueDateIso(e.target.value)}
+                    className="h-10 px-2 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12px] text-[#12141A] dark:text-white tabular-nums focus:outline-none"
+                  />
+                  <input
+                    type="time"
+                    aria-label="Час виконання"
+                    value={newDueTime}
+                    onChange={(e) => setNewDueTime(e.target.value)}
+                    className="h-10 px-2 rounded-[12px] bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12px] text-[#12141A] dark:text-white tabular-nums focus:outline-none"
+                  />
                 </div>
               </div>
             </div>

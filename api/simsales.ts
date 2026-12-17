@@ -6,6 +6,11 @@ import {
   resolveDatabaseUrl,
 } from '../db/uploadCatalog.ts';
 import {
+  recordActivityLog,
+  recordSaleAndTransaction,
+  recordTerminalDeclineTransaction,
+} from '../db/erpDb.ts';
+import {
   AppSecurityError,
   formatRedactedServerLog,
   validateStrictObject,
@@ -13,16 +18,32 @@ import {
 import {
   applyCashierTools,
   DEFAULT_SIM_CATALOG,
+  executeDeterministicSimTurn,
   type CashierToolCall,
   type SimCatalogItem,
   type SimPersonaCard,
+  type SimPumbTrace,
   type SimShiftState,
   type SimTurnMessage,
 } from '../src/simsales/simSalesEngine.ts';
+import {
+  isPumbTestMode,
+  sharedPumbGateway,
+  type PumbCallbackOutcome,
+} from './pumbGateway.ts';
+import {
+  isGeminiAuthFailure,
+  markGeminiAuthRejected,
+  resolveApiKey,
+} from './geminiConfig.ts';
 
 function validateTranscriptArray(val: unknown): SimTurnMessage[] {
-  if (!Array.isArray(val) || val.length > 16) {
-    throw new AppSecurityError(400, 'INVALID_TRANSCRIPT', 'Visit transcript must be an array of at most 16 turns.');
+  if (!Array.isArray(val) || val.length > 24) {
+    throw new AppSecurityError(
+      400,
+      'INVALID_TRANSCRIPT',
+      'Історія діалогу візиту має містити не більше 24 реплік.'
+    );
   }
   for (const entry of val) {
     if (
@@ -31,9 +52,9 @@ function validateTranscriptArray(val: unknown): SimTurnMessage[] {
       Array.isArray(entry) ||
       (entry.speaker !== 'customer' && entry.speaker !== 'cashier' && entry.speaker !== 'system') ||
       typeof entry.text !== 'string' ||
-      entry.text.length > 1200
+      entry.text.length > 1500
     ) {
-      throw new AppSecurityError(400, 'INVALID_TRANSCRIPT_ENTRY', 'Invalid transcript turn entry.');
+      throw new AppSecurityError(400, 'INVALID_TRANSCRIPT_ENTRY', 'Некоректний запис у діалозі симуляції.');
     }
   }
   return val as SimTurnMessage[];
@@ -41,7 +62,7 @@ function validateTranscriptArray(val: unknown): SimTurnMessage[] {
 
 function validateShiftState(val: unknown): SimShiftState {
   if (!val || typeof val !== 'object' || Array.isArray(val)) {
-    throw new AppSecurityError(400, 'INVALID_SIM_STATE', 'Simulation state must be a plain object.');
+    throw new AppSecurityError(400, 'INVALID_SIM_STATE', 'Стан симуляції має бути об’єктом.');
   }
   const s = val as Partial<SimShiftState>;
   if (
@@ -49,19 +70,19 @@ function validateShiftState(val: unknown): SimShiftState {
     !s.activePersona ||
     typeof s.activePersona.name !== 'string' ||
     !Array.isArray(s.catalog) ||
-    s.catalog.length > 24 ||
+    s.catalog.length > 30 ||
     !Array.isArray(s.cart) ||
-    s.cart.length > 20 ||
+    s.cart.length > 25 ||
     !s.terminal ||
     typeof s.terminal.status !== 'string' ||
     !Array.isArray(s.shiftMemory) ||
-    s.shiftMemory.length > 20 ||
+    s.shiftMemory.length > 40 ||
     !Array.isArray(s.receipts) ||
-    s.receipts.length > 50 ||
+    s.receipts.length > 200 ||
     !s.metrics ||
     typeof s.metrics.totalRevenue !== 'number'
   ) {
-    throw new AppSecurityError(400, 'INVALID_SIM_STATE', 'Malformed simulation shift state.');
+    throw new AppSecurityError(400, 'INVALID_SIM_STATE', 'Некоректна структура стану зміни симуляції.');
   }
   validateTranscriptArray(s.transcript ?? []);
   return val as SimShiftState;
@@ -71,7 +92,8 @@ async function callGeminiJson<T>(
   ai: GoogleGenAI,
   systemInstruction: string,
   contents: string,
-  responseSchema: Record<string, unknown>
+  responseSchema: Record<string, unknown>,
+  options?: { quietOnFallback?: boolean }
 ): Promise<T> {
   const models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
   let lastErr: unknown = null;
@@ -92,7 +114,16 @@ async function callGeminiJson<T>(
       return JSON.parse(raw) as T;
     } catch (err) {
       lastErr = err;
-      console.warn(formatRedactedServerLog(`simsales-gemini:${model}`, err));
+      if (isGeminiAuthFailure(err)) {
+        markGeminiAuthRejected(resolveApiKey());
+        if (!options?.quietOnFallback) {
+          console.warn(formatRedactedServerLog(`simsales-gemini:${model}`, err));
+        }
+        throw err;
+      }
+      if (!options?.quietOnFallback) {
+        console.warn(formatRedactedServerLog(`simsales-gemini:${model}`, err));
+      }
     }
   }
 
@@ -126,6 +157,7 @@ export function createSimSalesRouter(
       if (!real) return { ...item };
       return {
         ...item,
+        name: real.name,
         sourceName: real.name,
         unit: real.unit,
         price: real.price,
@@ -142,11 +174,241 @@ export function createSimSalesRouter(
     });
   });
 
+  // ---------------------------------------------------------------------------
+  // ПУМБ Термінал API — Тестовий режим (інвойс + підписаний HMAC-SHA256 callback)
+  // ---------------------------------------------------------------------------
+
+  router.get('/api/payments/pumb/test/intents', (_req, res) => {
+    const summary = sharedPumbGateway.getSummary(30);
+    res.json({
+      ok: true,
+      testMode: isPumbTestMode(),
+      endpoints: {
+        createInvoice: 'POST /api/payments/pumb/test/invoice',
+        webhookCallback: 'POST /api/payments/pumb/callback',
+        simulateCallback: 'POST /api/payments/pumb/test/simulate-callback',
+        listIntents: 'GET /api/payments/pumb/test/intents',
+      },
+      hmacSpec: {
+        algorithm: 'HMAC-SHA256 (hex)',
+        signedStringFormat: '${X-Terminal-Timestamp}.${rawBody}',
+        headers: ['X-Terminal-Timestamp', 'X-Terminal-Signature'],
+        replayWindowSeconds: 300,
+      },
+      ...summary,
+    });
+  });
+
+  router.post('/api/payments/pumb/test/invoice', (req, res, next) => {
+    try {
+      const body = validateStrictObject<{
+        amountUah: number;
+        terminalId?: string;
+        outlet?: string;
+        receiptRef?: string;
+        expectedOutcome?: PumbCallbackOutcome;
+      }>(req.body, {
+        amountUah: { type: 'number', required: true, min: 0.01, max: 1_000_000 },
+        terminalId: { type: 'string', required: false, minLength: 2, maxLength: 48 },
+        outlet: { type: 'string', required: false, minLength: 2, maxLength: 80 },
+        receiptRef: { type: 'string', required: false, minLength: 1, maxLength: 64 },
+        expectedOutcome: {
+          type: 'enum',
+          required: false,
+          values: ['APPROVED', 'DECLINED', 'CANCELLED', 'EXPIRED'],
+        },
+      });
+
+      const intent = sharedPumbGateway.createTestInvoice({
+        amountUah: body.amountUah,
+        terminalId: body.terminalId,
+        outlet: body.outlet,
+        receiptRef: body.receiptRef,
+        expectedOutcome: body.expectedOutcome,
+      });
+
+      const signedSample = sharedPumbGateway.buildSignedCallback(intent.intentId, {
+        outcome: body.expectedOutcome ?? 'APPROVED',
+      });
+
+      return res.status(202).json({
+        ok: true,
+        testMode: isPumbTestMode(),
+        intent,
+        sampleCallbackRequest: {
+          url: '/api/payments/pumb/callback',
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Terminal-Timestamp': signedSample.timestampHeader,
+            'X-Terminal-Signature': signedSample.signatureHeader,
+          },
+          rawBody: signedSample.rawBody,
+          payload: signedSample.payload,
+        },
+      });
+    } catch (error) {
+      if (error instanceof AppSecurityError) {
+        next(error);
+        return;
+      }
+      next(
+        new AppSecurityError(
+          400,
+          'PUMB_TEST_INVOICE_ERROR',
+          error instanceof Error ? error.message : 'Не вдалося сформувати тестовий інвойс ПУМБ.'
+        )
+      );
+    }
+  });
+
+  const handlePumbCallbackRequest = async (
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    try {
+      const payload = (
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
+      ) as Record<string, unknown>;
+      const rawBody =
+        (req as express.Request & { rawBody?: string }).rawBody ?? JSON.stringify(payload);
+      const tsHeader =
+        typeof req.headers['x-terminal-timestamp'] === 'string'
+          ? req.headers['x-terminal-timestamp']
+          : undefined;
+      const sigHeader =
+        typeof req.headers['x-terminal-signature'] === 'string'
+          ? req.headers['x-terminal-signature']
+          : undefined;
+
+      const result = sharedPumbGateway.receiveCallback({
+        rawBody,
+        payload,
+        timestampHeader: tsHeader,
+        signatureHeader: sigHeader,
+      });
+
+      if (result.ok && result.intent && !result.idempotent && resolveDatabaseUrl()) {
+        try {
+          if (result.intent.status === 'CAPTURED') {
+            await recordActivityLog({
+              actorType: 'pumb_terminal_webhook',
+              actorId: result.intent.terminalId,
+              eventType: 'PUMB_TEST_CALLBACK_CAPTURED',
+              summary: `ПУМБ callback CAPTURED: ${result.intent.invoiceId} (${result.intent.amountUah.toFixed(2)} грн)`,
+              outlet: result.intent.outlet,
+              payload: {
+                intentId: result.intent.intentId,
+                rrn: result.intent.rrn,
+                authCode: result.intent.authCode,
+              },
+            });
+          } else {
+            await recordTerminalDeclineTransaction({
+              outlet: result.intent.outlet,
+              invoiceId: result.intent.invoiceId,
+              amount: result.intent.amountUah,
+              counterparty: `Термінал ПУМБ (${result.intent.terminalId})`,
+              reason: result.intent.declineCode ?? result.intent.status,
+              source: 'simsales',
+            });
+          }
+        } catch (dbErr) {
+          console.warn(formatRedactedServerLog('pumb-callback-pg', dbErr));
+        }
+      }
+
+      return res.status(result.httpStatus).json({
+        ok: result.ok,
+        received: result.ok,
+        idempotent: Boolean(result.idempotent),
+        errorCode: result.errorCode ?? null,
+        message: result.message,
+        verification: result.verification,
+        intent: result.intent ?? null,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  router.post('/api/payments/pumb/callback', handlePumbCallbackRequest);
+  router.post('/api/payments/terminal/callback', handlePumbCallbackRequest);
+
+  router.post('/api/payments/pumb/test/simulate-callback', async (req, res, next) => {
+    try {
+      const body = validateStrictObject<{
+        intentId: string;
+        outcome?: PumbCallbackOutcome;
+        tamperSignature?: boolean;
+        overrideAmountMinor?: number;
+      }>(req.body, {
+        intentId: { type: 'string', required: true, minLength: 3, maxLength: 80 },
+        outcome: {
+          type: 'enum',
+          required: false,
+          values: ['APPROVED', 'DECLINED', 'CANCELLED', 'EXPIRED'],
+        },
+        tamperSignature: { type: 'boolean', required: false },
+        overrideAmountMinor: { type: 'number', required: false, min: 1, max: 100_000_000 },
+      });
+
+      const existing = sharedPumbGateway.getIntent(body.intentId);
+      if (!existing) {
+        throw new AppSecurityError(
+          404,
+          'PUMB_INTENT_NOT_FOUND',
+          `Платіжний інвойс ${body.intentId} не знайдено в тестовому журналі.`
+        );
+      }
+
+      const signed = sharedPumbGateway.buildSignedCallback(existing.intentId, {
+        outcome: body.outcome ?? existing.expectedOutcome,
+        tamperSignature: body.tamperSignature,
+        amountMinor: body.overrideAmountMinor,
+      });
+
+      const result = sharedPumbGateway.receiveCallback({
+        rawBody: signed.rawBody,
+        payload: signed.payload,
+        timestampHeader: signed.timestampHeader,
+        signatureHeader: signed.signatureHeader,
+      });
+
+      return res.status(result.httpStatus).json({
+        ok: result.ok,
+        received: result.ok,
+        idempotent: Boolean(result.idempotent),
+        errorCode: result.errorCode ?? null,
+        message: result.message,
+        sentHeaders: {
+          'X-Terminal-Timestamp': signed.timestampHeader,
+          'X-Terminal-Signature': signed.signatureHeader,
+        },
+        sentPayload: signed.payload,
+        verification: result.verification,
+        intent: result.intent ?? null,
+      });
+    } catch (error) {
+      if (error instanceof AppSecurityError) {
+        next(error);
+        return;
+      }
+      next(error);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Двоагентна симуляція (/simsales)
+  // ---------------------------------------------------------------------------
+
   router.post('/api/simsales/visit/turn', async (req, res, next) => {
     try {
       const body = validateStrictObject<{
         state: SimShiftState;
         customCustomerPrompt?: string;
+        allowFallback?: boolean;
       }>(req.body, {
         state: {
           type: 'custom',
@@ -159,16 +421,11 @@ export function createSimSalesRouter(
           minLength: 1,
           maxLength: 400,
         },
+        allowFallback: {
+          type: 'boolean',
+          required: false,
+        },
       });
-
-      const ai = provideAiClient();
-      if (!ai) {
-        throw new AppSecurityError(
-          503,
-          'GEMINI_API_KEY_MISSING',
-          'Gemini API key is not configured on the server. Set GEMINI_API_KEY in Settings > Secrets.'
-        );
-      }
 
       let currentState: SimShiftState = {
         ...body.state,
@@ -176,50 +433,205 @@ export function createSimSalesRouter(
       };
       const persona: SimPersonaCard = currentState.activePersona;
       const newTurns: SimTurnMessage[] = [];
+      const ai = provideAiClient();
+      const allowFallback = body.allowFallback !== false;
 
-      // 1. EPHEMERAL CUSTOMER AGENT (strictly isolated: sees ONLY persona + current visit transcript)
-      let customerText = body.customCustomerPrompt?.trim() ?? '';
-      if (!customerText) {
-        if (currentState.transcript.length === 0) {
-          customerText = persona.openingLine;
-        } else {
-          const visitHistoryText = currentState.transcript
-            .map((t) => `${t.speaker.toUpperCase()}: ${t.text}`)
-            .join('\n');
+      let customerText = '';
+      let cashierReply = '';
+      let cashierThought = '';
+      let rawToolCalls: CashierToolCall[] = [];
+      let engineMode: 'gemini' | 'deterministic' = 'gemini';
+      let fallbackReason: 'auth_unavailable' | 'rate_limit' | 'unavailable' | null = null;
 
-          const customerInstruction = `You are roleplaying a single store visit as customer "${persona.name}" (${persona.archetype}, mood: ${persona.mood}) at a craft beer & snack shop in Night City.
-Your strict persona goal: ${persona.goalSummary}
-Budget: ${persona.budgetUah} UAH. Preferred payment: ${persona.paymentPreference}.
-Current payment terminal status: ${currentState.terminal.status} (${currentState.terminal.message}).
-Rules:
-- Reply ONLY in natural, concise English (1-2 sentences).
-- You have ZERO memory of any previous customers.
-- If the cashier already sent an invoice to the terminal and it was DECLINED, react realistically to your persona goal (e.g., trim weight to 50g or switch to CASH).
-- If the cashier answered your question or quoted total, confirm the purchase or ask to pay by CARD/CASH.`;
+      const tryGeminiTurn = async (): Promise<void> => {
+        if (!ai) {
+          throw new AppSecurityError(
+            503,
+            'GEMINI_API_KEY_MISSING',
+            'Ключ Gemini API не налаштовано на сервері.'
+          );
+        }
 
-          const customerReply = await callGeminiJson<{ message: string }>(
-            ai,
-            customerInstruction,
-            `Current visit dialogue:\n${visitHistoryText}\n\nGenerate your next natural customer reply:`,
-            {
-              type: Type.OBJECT,
-              properties: {
-                message: {
-                  type: Type.STRING,
-                  description: 'Customer reply in English (1-2 concise sentences)',
+        // 1. ЕФЕМЕРНИЙ АГЕНТ-ПОКУПЕЦЬ
+        let nextCustomerText = body.customCustomerPrompt?.trim() ?? '';
+        if (!nextCustomerText) {
+          if (currentState.transcript.length === 0) {
+            nextCustomerText = persona.openingLine;
+          } else {
+            const visitHistoryText = currentState.transcript
+              .map((t) => `${t.speaker === 'customer' ? 'ПОКУПЕЦЬ' : 'КАСИР'}: ${t.text}`)
+              .join('\n');
+
+            const customerInstruction = `Ти граєш роль покупця «${persona.name}» (${persona.archetype}, настрій: ${persona.mood}) під час одного візиту в крамниці крафтового пива та снеків.
+Твоя чітка мета візиту: ${persona.goalSummary}
+Бюджет: ${persona.budgetUah} грн. Бажаний спосіб оплати: ${persona.paymentPreference === 'CARD' ? 'Картка' : 'Готівка'}.
+Поточний статус платіжного термінала ПУМБ: ${currentState.terminal.status} (${currentState.terminal.message}).
+Правила:
+- Відповідай ВИКЛЮЧНО природною, лаконічною українською мовою (1-2 речення).
+- Ти не маєш жодної пам’яті про попередніх покупців.
+- Якщо касир вже відправив рахунок на термінал і отримав ВІДМОВУ (DECLINED), відреагуй згідно зі своєю метою (наприклад, зменш вагу до 50 г або перейди на готівку).
+- Якщо касир озвучив вартість чи відповів на запитання, підтвердь покупку або попроси оплату карткою/готівкою.`;
+
+            const customerReply = await callGeminiJson<{ message: string }>(
+              ai,
+              customerInstruction,
+              `Поточний діалог візиту:\n${visitHistoryText}\n\nЗгенеруй наступну репліку покупця українською мовою:`,
+              {
+                type: Type.OBJECT,
+                properties: {
+                  message: {
+                    type: Type.STRING,
+                    description: 'Репліка покупця українською мовою (1-2 стислі речення)',
+                  },
+                },
+                required: ['message'],
+              },
+              { quietOnFallback: allowFallback }
+            );
+            nextCustomerText = (customerReply.message || 'Добре, давайте оплачувати зараз.').trim();
+          }
+        }
+
+        const tempTranscript: SimTurnMessage[] = [
+          ...currentState.transcript,
+          {
+            id: 'preview-customer',
+            speaker: 'customer',
+            label: `Покупець · ${persona.name}`,
+            text: nextCustomerText,
+            timestamp: currentState.clock,
+          },
+        ];
+
+        const catalogBrief = currentState.catalog
+          .map(
+            (item) =>
+              `- ${item.code} | ${item.name} | категорія=${item.category} | одиниця=${item.unit} | ціна=${item.price.toFixed(2)} грн/${item.unit} | залишок=${item.stock} ${item.unit === '50 г' ? 'г' : 'шт'}`
+          )
+          .join('\n');
+
+        const cartBrief =
+          currentState.cart.length === 0
+            ? 'Порожній'
+            : currentState.cart
+                .map(
+                  (l) =>
+                    `${l.code} (${l.name}): ${l.quantity} ${l.unit === '50 г' ? 'г' : 'шт'} = ${l.lineTotal.toFixed(2)} грн`
+                )
+                .join('; ');
+
+        const transcriptBrief = tempTranscript
+          .map((t) => `${t.speaker === 'customer' ? 'ПОКУПЕЦЬ' : 'КАСИР'}: ${t.text}`)
+          .join('\n');
+
+        const cashierInstruction = `Ти — постійний POS Агент-Касир «${currentState.cashierName}», який веде торгову зміну (${currentState.clock}).
+Відповідай ВИКЛЮЧНО стислою, діловою українською мовою (максимум 2-3 речення).
+
+ЖИВИЙ КАТАЛОГ (вагові снеки ЗАВЖДИ рахуються за 50 г):
+${catalogBrief}
+
+ПОСТІЙНА ПАМ’ЯТЬ ЗМІНИ:
+${currentState.shiftMemory.slice(-6).join('\n')}
+
+ПОТОЧНИЙ КОШИК: ${cartBrief}
+ТЕРМІНАЛ ПУМБ: ${currentState.terminal.status} (${currentState.terminal.message})
+
+ПРАВИЛА ІНСТРУМЕНТІВ:
+1. НІКОЛИ не вигадуй SKU, ціни або ручні знижки.
+2. Коли покупець просить товар або вагу, виклич "add_item" з точним кодом SKU та "quantityOrGrams".
+3. Якщо товар має залишок 0 (наприклад PN-0021), виклич "check_stock", поясни відсутність і запропонуй альтернативу.
+4. Коли покупець підтверджує оплату карткою, виклич "trigger_terminal" (або "complete_cash" для готівки).
+5. Якщо покупець відмовляється від ціни каталогу й іде, виклич "walk_away".`;
+
+        const cashierResponse = await callGeminiJson<{
+          reply: string;
+          thoughtNote: string;
+          toolCalls: CashierToolCall[];
+        }>(
+          ai,
+          cashierInstruction,
+          `Стенограма візиту:\n${transcriptBrief}\n\nСформуй відповідь Касира українською та точні POS toolCalls:`,
+          {
+            type: Type.OBJECT,
+            properties: {
+              reply: { type: Type.STRING },
+              thoughtNote: { type: Type.STRING },
+              toolCalls: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    action: {
+                      type: Type.STRING,
+                      enum: [
+                        'check_stock',
+                        'add_item',
+                        'remove_item',
+                        'trigger_terminal',
+                        'complete_cash',
+                        'walk_away',
+                      ],
+                    },
+                    code: { type: Type.STRING },
+                    quantityOrGrams: { type: Type.NUMBER },
+                  },
+                  required: ['action'],
                 },
               },
-              required: ['message'],
-            }
-          );
-          customerText = (customerReply.message || 'Looks good, let me pay now.').trim();
+            },
+            required: ['reply', 'thoughtNote', 'toolCalls'],
+          },
+          { quietOnFallback: allowFallback }
+        );
+
+        customerText = nextCustomerText;
+        cashierReply = (cashierResponse.reply || 'Замовлення оновлено на POS-терміналі.').trim();
+        cashierThought = (cashierResponse.thoughtNote || '').trim();
+        rawToolCalls = Array.isArray(cashierResponse.toolCalls) ? cashierResponse.toolCalls : [];
+      };
+
+      try {
+        await tryGeminiTurn();
+      } catch (geminiErr) {
+        if (!allowFallback) {
+          if (geminiErr instanceof AppSecurityError) {
+            throw geminiErr;
+          }
+          if (isGeminiAuthFailure(geminiErr)) {
+            throw new AppSecurityError(
+              503,
+              'GEMINI_CONFIG_ERROR',
+              'Ключ доступу до Gemini AI недійсний або не налаштований на сервері.'
+            );
+          }
+          throw geminiErr;
         }
+
+        const errObj = geminiErr as { status?: number; code?: string } | null;
+        const isMissingKeyError =
+          (geminiErr instanceof AppSecurityError &&
+            geminiErr.publicCode === 'GEMINI_API_KEY_MISSING') ||
+          errObj?.code === 'GEMINI_API_KEY_MISSING';
+        if (isMissingKeyError || isGeminiAuthFailure(geminiErr)) {
+          fallbackReason = 'auth_unavailable';
+        } else if (errObj?.status === 429) {
+          fallbackReason = 'rate_limit';
+        } else {
+          fallbackReason = 'unavailable';
+        }
+
+        engineMode = 'deterministic';
+        const fallback = executeDeterministicSimTurn(currentState, body.customCustomerPrompt);
+        customerText = fallback.customerText;
+        cashierReply = fallback.cashierReply;
+        cashierThought = `${fallback.thoughtNote} (локальний детермінований POS-рушій)`;
+        rawToolCalls = fallback.toolCalls;
       }
 
       const customerTurn: SimTurnMessage = {
         id: `turn-c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         speaker: 'customer',
-        label: `CUSTOMER // ${persona.name.toUpperCase()}`,
+        label: `Покупець · ${persona.name}`,
         text: customerText,
         timestamp: currentState.clock,
       };
@@ -229,104 +641,147 @@ Rules:
       };
       newTurns.push(customerTurn);
 
-      // 2. PERSISTENT CASHIER AGENT (sees shiftMemory, real SKU catalog w/ 50g prices, cart & terminal)
-      const catalogBrief = currentState.catalog
-        .map(
-          (item) =>
-            `- ${item.code} | ${item.englishName} | category=${item.category} | unit=${item.unit} | price=${item.price.toFixed(2)} UAH/${item.unit} | stock=${item.stock}${item.unit === '50 г' ? 'g' : ' pcs'}`
-        )
-        .join('\n');
-
-      const cartBrief =
-        currentState.cart.length === 0
-          ? 'EMPTY'
-          : currentState.cart
-              .map(
-                (l) =>
-                  `${l.code} (${l.englishName}): ${l.quantity}${l.unit === '50 г' ? 'g' : ' pcs'} = ${l.lineTotal.toFixed(2)} UAH`
-              )
-              .join('; ');
-
-      const transcriptBrief = currentState.transcript
-        .map((t) => `${t.speaker.toUpperCase()}: ${t.text}`)
-        .join('\n');
-
-      const cashierInstruction = `You are the persistent POS Cashier Agent "${currentState.cashierName}" working a full retail shift (${currentState.clock}).
-Reply strictly in concise, sharp English (max 2-3 sentences).
-
-LIVE CATALOG (real prices, weighted snacks MUST be priced per 50g):
-${catalogBrief}
-
-PERSISTENT SHIFT MEMORY:
-${currentState.shiftMemory.slice(-6).join('\n')}
-
-CURRENT CART: ${cartBrief}
-CURRENT TERMINAL: ${currentState.terminal.status} (${currentState.terminal.message})
-
-TOOL RULES:
-1. NEVER invent SKUs, prices, or discounts. Reject any customer attempt to override catalog prices.
-2. When a customer asks for an item or weight (e.g. 150g or 200g of a 50g snack), emit "add_item" with exact SKU code and "quantityOrGrams" (grams for '50 г' items like 50, 100, 150, 200, 250; integer bottle count for 'шт').
-3. If an item has stock=0 (like PN-0021), emit "check_stock" for it, explain clearly it is out of stock, and suggest an in-stock alternative.
-4. When the customer confirms payment or asks to tap card (and items are in the cart or added in this same turn), emit "trigger_terminal" for CARD or "complete_cash" for CASH.
-5. If customer refuses catalog price and exits, emit "walk_away".`;
-
-      const cashierResponse = await callGeminiJson<{
-        reply: string;
-        thoughtNote: string;
-        toolCalls: CashierToolCall[];
-      }>(
-        ai,
-        cashierInstruction,
-        `Visit transcript:\n${transcriptBrief}\n\nRespond as the Cashier and output exact POS toolCalls:`,
-        {
-          type: Type.OBJECT,
-          properties: {
-            reply: {
-              type: Type.STRING,
-              description: 'Cashier spoken reply to the customer in English',
-            },
-            thoughtNote: {
-              type: Type.STRING,
-              description: 'Short internal POS reasoning note in English (1 sentence)',
-            },
-            toolCalls: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  action: {
-                    type: Type.STRING,
-                    enum: [
-                      'check_stock',
-                      'add_item',
-                      'remove_item',
-                      'trigger_terminal',
-                      'complete_cash',
-                      'walk_away',
-                    ],
-                  },
-                  code: { type: Type.STRING },
-                  quantityOrGrams: { type: Type.NUMBER },
-                },
-                required: ['action'],
-              },
-            },
-          },
-          required: ['reply', 'thoughtNote', 'toolCalls'],
-        }
-      );
-
-      const safeCalls = Array.isArray(cashierResponse.toolCalls) ? cashierResponse.toolCalls : [];
-      const applied = applyCashierTools(currentState, safeCalls);
+      const prevReceiptsCount = currentState.receipts.length;
+      const prevDeclinesCount = currentState.metrics.declinedAttempts;
+      const applied = applyCashierTools(currentState, rawToolCalls);
       currentState = applied.nextState;
+
+      // Якщо був виклик термінала ПУМБ (успіх або відмова) — фіксуємо реальний тестовий інвойс та підписаний callback у pumbGateway
+      let pumbTrace: SimPumbTrace | null = null;
+      const didTriggerTerminal = rawToolCalls.some((c) => c.action === 'trigger_terminal');
+      const cardReceiptCreated =
+        currentState.receipts.length > prevReceiptsCount &&
+        currentState.receipts[0]?.paymentMethod === 'CARD';
+      const cardDeclined = currentState.metrics.declinedAttempts > prevDeclinesCount;
+
+      if (didTriggerTerminal && (cardReceiptCreated || cardDeclined)) {
+        const amountUah = cardReceiptCreated
+          ? currentState.receipts[0].total
+          : currentState.terminal.amount;
+        const invoiceId = cardReceiptCreated
+          ? currentState.receipts[0].invoiceId ?? `PUMB-INV-${Date.now()}`
+          : currentState.terminal.invoiceId ?? `PUMB-DEC-${Date.now()}`;
+        const outcome: PumbCallbackOutcome = cardReceiptCreated ? 'APPROVED' : 'DECLINED';
+
+        if (amountUah > 0) {
+          const pumbIntent = sharedPumbGateway.createTestInvoice({
+            amountUah,
+            terminalId: 'PUMB-POS-01',
+            outlet: 'Симулятор /simsales',
+            receiptRef: cardReceiptCreated ? currentState.receipts[0].receiptNumber : undefined,
+            expectedOutcome: outcome,
+            invoiceId,
+          });
+          const signed = sharedPumbGateway.buildSignedCallback(pumbIntent.intentId, { outcome });
+          const cbResult = sharedPumbGateway.receiveCallback({
+            rawBody: signed.rawBody,
+            payload: signed.payload,
+            timestampHeader: signed.timestampHeader,
+            signatureHeader: signed.signatureHeader,
+          });
+          pumbTrace = {
+            intentId: pumbIntent.intentId,
+            invoiceId: pumbIntent.invoiceId,
+            terminalId: pumbIntent.terminalId,
+            amountUah: pumbIntent.amountUah,
+            status: cardReceiptCreated ? 'CAPTURED' : 'FAILED',
+            callbackVerified: cbResult.verification.ok,
+            authCode: cbResult.intent?.authCode,
+            declineCode: cbResult.intent?.declineCode,
+            clock: currentState.clock,
+          };
+          currentState = {
+            ...currentState,
+            pumbTraces: [pumbTrace, ...(currentState.pumbTraces ?? [])].slice(0, 120),
+          };
+        }
+      }
+
+      if (resolveDatabaseUrl()) {
+        try {
+          if (currentState.receipts.length > prevReceiptsCount) {
+            const newReceipt = currentState.receipts[0];
+            const dbId = `SIMREC-${Date.now().toString(36).toUpperCase()}-${Math.random()
+              .toString(36)
+              .slice(2, 6)
+              .toUpperCase()}`;
+            const recorded = await recordSaleAndTransaction({
+              receiptId: dbId,
+              receiptNumber: newReceipt.receiptNumber,
+              shiftId: `shift-simsales-${currentState.shiftNumber ?? 1}`,
+              outlet: 'sim-cyberdeck',
+              employeeId: 'sim-cashier-kestrel',
+              source: 'simsales',
+              paymentMethod: newReceipt.paymentMethod === 'CARD' ? 'Картка' : 'Готівка',
+              totalAmount: newReceipt.total,
+              invoiceId: newReceipt.invoiceId ?? null,
+              authCode: newReceipt.authCode ?? null,
+              counterparty: `Симулятор · ${persona.name} (${persona.archetype})`,
+              exportedTo1C: false,
+              items: (newReceipt.lines ?? []).map((l) => ({
+                productIdOrCode: l.code,
+                name: l.name,
+                unit: l.unit,
+                unitPrice: l.unitPrice,
+                quantity: l.quantity,
+                lineTotal: l.lineTotal,
+              })),
+              logSummary: `Симулятор: чек ${newReceipt.receiptNumber} (${newReceipt.paymentMethod === 'CARD' ? 'Картка' : 'Готівка'}) на ${newReceipt.total.toFixed(2)} грн — ${persona.name}`,
+              logPayload: {
+                archetype: persona.archetype,
+                snacks50gGrams: newReceipt.snacks50gGrams,
+                pumbIntentId: pumbTrace?.intentId ?? null,
+              },
+            });
+            if (recorded) {
+              currentState = {
+                ...currentState,
+                receipts: currentState.receipts.map((r, idx) =>
+                  idx === 0
+                    ? {
+                        ...r,
+                        dbReceiptId: recorded.receiptId,
+                        transactionId: recorded.transactionId,
+                      }
+                    : r
+                ),
+              };
+            }
+          } else if (currentState.metrics.declinedAttempts > prevDeclinesCount) {
+            await recordTerminalDeclineTransaction({
+              outlet: 'sim-cyberdeck',
+              employeeId: 'sim-cashier-kestrel',
+              shiftId: `shift-simsales-${currentState.shiftNumber ?? 1}`,
+              invoiceId: currentState.terminal.invoiceId ?? `INV-DEC-${Date.now()}`,
+              amount: currentState.terminal.amount,
+              counterparty: `Симулятор · ${persona.name}`,
+              reason: currentState.terminal.authCode ?? 'ERR_51_INSUFFICIENT_FUNDS',
+              source: 'simsales',
+            });
+          } else if (applied.logs.length > 0) {
+            await recordActivityLog({
+              actorType: 'agent_cashier',
+              actorId: 'sim-cashier-kestrel',
+              eventType: 'SIM_TURN_STEP',
+              summary: `Симулятор (${persona.name}): ${applied.logs.map((l) => l.tool).join(', ')}`,
+              outlet: 'sim-cyberdeck',
+              employeeId: 'sim-cashier-kestrel',
+              shiftId: `shift-simsales-${currentState.shiftNumber ?? 1}`,
+              payload: { personaId: persona.id, logs: applied.logs },
+            });
+          }
+        } catch (dbErr) {
+          console.warn(formatRedactedServerLog('simsales-pg-persist', dbErr));
+        }
+      }
 
       const cashierTurn: SimTurnMessage = {
         id: `turn-k-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         speaker: 'cashier',
-        label: `CASHIER // ${currentState.cashierName}`,
-        text: (cashierResponse.reply || 'Updated your order on the POS terminal.').trim(),
+        label: currentState.cashierName,
+        text: cashierReply,
         timestamp: currentState.clock,
-        thoughtNote: cashierResponse.thoughtNote?.trim(),
+        thoughtNote: cashierThought || undefined,
         toolLogs: applied.logs,
       };
 
@@ -338,6 +793,9 @@ TOOL RULES:
 
       return res.json({
         ok: true,
+        engineMode,
+        fallbackReason,
+        pumbTrace,
         newTurns,
         nextState: currentState,
       });
@@ -348,61 +806,11 @@ TOOL RULES:
       }
 
       console.error(formatRedactedServerLog('simsales-turn', error));
-      const errObj = error as { status?: number; message?: string } | null;
-      let status = typeof errObj?.status === 'number' ? errObj.status : 502;
-      const rawMessage = typeof errObj?.message === 'string' ? errObj.message : '';
-
-      try {
-        const parsed = JSON.parse(rawMessage) as { error?: { code?: number } };
-        if (typeof parsed?.error?.code === 'number') {
-          status = parsed.error.code;
-        }
-      } catch {
-        // Ignore non-JSON error messages
-      }
-
-      if (
-        status === 401 ||
-        status === 403 ||
-        rawMessage.includes('API key not valid') ||
-        rawMessage.includes('API_KEY_INVALID') ||
-        rawMessage.includes('PERMISSION_DENIED')
-      ) {
-        next(
-          new AppSecurityError(
-            503,
-            'GEMINI_CONFIG_ERROR',
-            'Gemini API key is invalid or unauthorized. Please check GEMINI_API_KEY in Settings > Secrets.'
-          )
-        );
-        return;
-      }
-      if (status === 429 || rawMessage.includes('RESOURCE_EXHAUSTED')) {
-        next(
-          new AppSecurityError(
-            429,
-            'GEMINI_RATE_LIMIT',
-            'Gemini API rate limit reached. Wait a moment or update your key in Settings > Secrets.'
-          )
-        );
-        return;
-      }
-      if (status === 503) {
-        next(
-          new AppSecurityError(
-            503,
-            'GEMINI_SERVICE_UNAVAILABLE',
-            'Gemini service is temporarily unavailable. Retry in a moment.'
-          )
-        );
-        return;
-      }
-
       next(
         new AppSecurityError(
           502,
           'SIMULATION_AGENT_ERROR',
-          'Failed to execute Gemini agent turn. Check server Gemini configuration and retry.'
+          'Не вдалося виконати крок агентів симуляції. Повторіть спробу.'
         )
       );
     }

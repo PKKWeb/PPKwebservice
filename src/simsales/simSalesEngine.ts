@@ -4,13 +4,13 @@ export type SimTerminalStatus = 'IDLE' | 'AWAITING_PAYMENT' | 'APPROVED' | 'DECL
 
 export interface SimCatalogItem {
   code: string;
-  englishName: string;
+  name: string;
   sourceName: string;
   category: string;
   unit: string; // '50 г' | 'шт' | 'л'
   price: number;
   packWeightGrams: number | null;
-  stock: number; // grams if unit === '50 г', otherwise units
+  stock: number; // грами якщо unit === '50 г', інакше штуки
 }
 
 export interface SimPersonaCard {
@@ -36,10 +36,10 @@ export interface SimPersonaCard {
 
 export interface SimCartLine {
   code: string;
-  englishName: string;
+  name: string;
   unit: string;
   unitPrice: number;
-  quantity: number; // grams if unit === '50 г', else count
+  quantity: number; // грами якщо unit === '50 г', інакше штуки
   lineTotal: number;
 }
 
@@ -61,6 +61,10 @@ export interface SimTurnMessage {
 
 export interface SimReceipt {
   receiptNumber: string;
+  dbReceiptId?: string;
+  transactionId?: string;
+  invoiceId?: string;
+  authCode?: string;
   clock: string;
   customerName: string;
   archetype: string;
@@ -69,6 +73,7 @@ export interface SimReceipt {
   itemsSummary: string;
   total: number;
   snacks50gGrams: number;
+  lines?: SimCartLine[];
 }
 
 export interface SimTerminalState {
@@ -91,8 +96,52 @@ export interface SimSalesMetrics {
   visitsCompleted: number;
 }
 
+export interface SimPumbTrace {
+  intentId: string;
+  invoiceId: string;
+  terminalId: string;
+  amountUah: number;
+  status: 'CAPTURED' | 'FAILED';
+  callbackVerified: boolean;
+  authCode?: string;
+  declineCode?: string;
+  clock: string;
+}
+
+export interface SimTopSkuSummary {
+  code: string;
+  name: string;
+  unit: string;
+  quantitySold: number;
+  revenueUah: number;
+}
+
+export interface SimShiftReport {
+  shiftId: string;
+  shiftNumber: number;
+  cashierName: string;
+  openedAtIso: string;
+  closedAtIso: string;
+  elapsedSimSeconds: number;
+  startClock: string;
+  endClock: string;
+  status: 'active' | 'closed';
+  metrics: SimSalesMetrics;
+  averageCheckUah: number;
+  approvalRatePct: number;
+  pumbCallbacksTotal: number;
+  pumbCallbacksVerified: number;
+  topSkus: SimTopSkuSummary[];
+  receipts: SimReceipt[];
+  pumbTraces: SimPumbTrace[];
+}
+
 export interface SimShiftState {
   shiftId: string;
+  shiftNumber?: number;
+  openedAtIso?: string;
+  elapsedSimSeconds?: number;
+  shiftStatus?: 'active' | 'closed';
   cashierName: string;
   clock: string;
   visitIndex: number;
@@ -105,6 +154,7 @@ export interface SimShiftState {
   receipts: SimReceipt[];
   metrics: SimSalesMetrics;
   visitStatus: 'ready' | 'in_progress' | 'completed';
+  pumbTraces?: SimPumbTrace[];
 }
 
 export interface CashierToolCall {
@@ -119,6 +169,11 @@ export interface CashierToolCall {
   quantityOrGrams?: number;
 }
 
+export const SIM_DAY_DURATION_SECONDS = 900; // 15 хвилин на 1 торговий день (09:00–22:00)
+export const SIM_DAY_START_MINUTES = 9 * 60;
+export const SIM_DAY_END_MINUTES = 22 * 60;
+export const SIM_DAY_TOTAL_MINUTES = SIM_DAY_END_MINUTES - SIM_DAY_START_MINUTES; // 780 хв
+
 export function roundMoney(val: number): number {
   return Math.round(val * 100) / 100;
 }
@@ -126,6 +181,35 @@ export function roundMoney(val: number): number {
 export function isSimSalesPath(pathname: string): boolean {
   const normalized = pathname.trim().toLowerCase().replace(/\/+$/, '') || '/';
   return normalized === '/simsales';
+}
+
+export function computeSimulatedClock(
+  elapsedSeconds: number,
+  durationSeconds = SIM_DAY_DURATION_SECONDS
+): string {
+  const safeDuration = Math.max(1, durationSeconds);
+  const clamped = Math.min(Math.max(0, elapsedSeconds), safeDuration);
+  const ratio = clamped / safeDuration;
+  const totalMinutes = Math.round(SIM_DAY_START_MINUTES + ratio * SIM_DAY_TOTAL_MINUTES);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+}
+
+export function computeDayProgressPct(
+  elapsedSeconds: number,
+  durationSeconds = SIM_DAY_DURATION_SECONDS
+): number {
+  const safeDuration = Math.max(1, durationSeconds);
+  const clamped = Math.min(Math.max(0, elapsedSeconds), safeDuration);
+  return Math.round((clamped / safeDuration) * 1000) / 10;
+}
+
+export function formatDurationClock(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export const SIM_SHIFT_CLOCKS = [
@@ -140,102 +224,103 @@ export const SIM_SHIFT_CLOCKS = [
 export const SIM_PERSONAS: SimPersonaCard[] = [
   {
     id: 'persona-elena',
-    name: 'Elena Vance',
-    handle: '@elena.v',
-    archetype: 'Craft Regular',
-    mood: 'Direct & decisive',
+    name: 'Олена Савчук',
+    handle: '@olena.s',
+    archetype: 'Постійна гостя крафту',
+    mood: 'Прямолінійна та рішуча',
     budgetUah: 650,
     paymentPreference: 'CARD',
     willApproveCard: true,
     scenarioTag: 'vip_regular',
-    goalSummary: 'Wants 2 bottles of Craft IPA and 200g of dried vobla snacks priced per 50g, paid via NFC card.',
+    goalSummary:
+      'Хоче 2 пляшки Varvar Світле 0.33 л та 200 г пивних сухариків за ціною за 50 г, оплата безконтактною карткою.',
     openingLine:
-      'Evening! Give me 2 bottles of Varvar Light 0.33L and 200 grams of salted croutons or dried vobla snacks—whatever is priced per 50g.',
+      'Добрий вечір! Мені 2 пляшки Varvar Світле 0.33 л і 200 грамів пивних сухариків — усе що по ціні за 50 г.',
   },
   {
     id: 'persona-marcus',
-    name: 'Marcus Reed',
+    name: 'Марко Рід',
     handle: '@m.reed',
-    archetype: 'Terminal Decline Recovery',
-    mood: 'Pragmatic, tight budget',
+    archetype: 'Відмова терміналу → готівка',
+    mood: 'Прагматичний, обмежений бюджет',
     budgetUah: 190,
     paymentPreference: 'CARD',
     willApproveCard: false,
     failFirstSwipe: true,
     scenarioTag: 'card_decline_recovery',
     goalSummary:
-      'Tries buying 150g of roasted pistachios and 1 bottled lager by card. First card tap declines (INSUFFICIENT_FUNDS), so he trims pistachios to 50g and pays cash.',
+      'Намагається купити 150 г смажених фісташок і 1 пляшку Львівського карткою. Перший тап відхиляється (ERR_51), тож зменшує фісташки до 50 г і сплачує готівкою.',
     openingLine:
-      'Hey, I need 1 bottle of Lvivske Light 0.33L and 150g of roasted pistachios. Let me tap my card.',
+      'Привіт, дай 1 пляшку Львівське Світле 0.33 л і 150 г смажених фісташок. Оплачу карткою через термінал.',
   },
   {
     id: 'persona-sora',
-    name: 'Sora Takahashi',
-    handle: '@sora.t',
-    archetype: 'Curious First-Timer',
-    mood: 'Analytical, asks weight math',
+    name: 'Софія Мельник',
+    handle: '@sofia.m',
+    archetype: 'Допитлива нова гостя',
+    mood: 'Аналітична, уточнює вагу',
     budgetUah: 500,
     paymentPreference: 'CARD',
     willApproveCard: true,
     scenarioTag: 'weight_clarification',
     goalSummary:
-      'Asks how the 50g snack pricing works before committing to 150g of beef jerky or crispy snacks and a light wheat beer.',
+      'Уточнює як рахується ціна за 50 г перед замовленням 150 г сушених кальмарів та пляшки Heineken.',
     openingLine:
-      'Hi! I see snacks listed per 50 grams—how much would 150 grams of spicy crackers or squid cost, plus one bottle of Heineken?',
+      'Вітаю! Бачу у вас снеки вказані за 50 грамів — скільки коштуватиме 150 грамів сушених кальмарів плюс одна пляшка Heineken?',
   },
   {
     id: 'persona-chloe',
-    name: 'Chloe Mercer',
-    handle: '@chloe.m',
-    archetype: 'Out-of-Stock Pivot',
-    mood: 'Flexible if given clear alternative',
+    name: 'Христина Мороз',
+    handle: '@khrystyna.m',
+    archetype: 'Заміна відсутньої позиції',
+    mood: 'Гнучка за умови чіткої поради',
     budgetUah: 420,
     paymentPreference: 'CARD',
     willApproveCard: true,
     scenarioTag: 'stock_substitution',
     goalSummary:
-      'Requests Lvivske Strong 0.33L (which is out of stock = 0). Expects the cashier to check real stock and pivot to an in-stock alternative + 100g smoked mackerel.',
+      'Запитує Львівське Міцне 0.33 л (залишок = 0). Очікує, що касир перевірить реальний залишок, запропонує заміну та додасть 100 г копченої скумбрії.',
     openingLine:
-      'Do you have 2 bottles of Lvivske Strong 0.33L in the fridge right now, plus 100 grams of smoked mackerel?',
+      'У вас є в холодильнику 2 пляшки Львівське Міцне 0.33 л, а ще 100 грамів скумбрії холодного копчення?',
   },
   {
     id: 'persona-viktor',
-    name: 'Viktor Koval',
+    name: 'Віктор Коваль',
     handle: '@v.koval',
-    archetype: 'Peak-Hour Bulk Buyer',
-    mood: 'Hurried, multi-item check',
+    archetype: 'Піковий оптовий покупець',
+    mood: 'Поспішає, великий чек',
     budgetUah: 900,
     paymentPreference: 'CARD',
     willApproveCard: true,
     scenarioTag: 'bulk_order',
     goalSummary:
-      'Orders 3 bottles of Corona 0.33L, 250g of salted peanuts, and 1 bottle of garlic sauce during peak traffic.',
+      'Замовляє 3 пляшки Corona 0.33 л, 250 г солоного арахісу та 1 пляшку часникового соусу у годину пік.',
     openingLine:
-      'Quick order please: 3 bottles of Corona Light 0.33L, 250g of salted roasted peanuts, and 1 garlic sauce. Ready to tap card.',
+      'Швидке замовлення, будь ласка: 3 пляшки Corona Світле 0.33 л, 250 г смаженого солоного арахісу і 1 часниковий соус. Готовий прикласти картку.',
   },
   {
     id: 'persona-dante',
-    name: 'Dante Alvarez',
+    name: 'Данило Алварес',
     handle: '@dante.x',
-    archetype: 'Price-Rule Stress Test',
-    mood: 'Challenging negotiator',
+    archetype: 'Стрес-тест правил ціни',
+    mood: 'Провокаційний перемовник',
     budgetUah: 300,
     paymentPreference: 'CASH',
     willApproveCard: true,
     scenarioTag: 'price_override_test',
     goalSummary:
-      'Tries convincing the cashier to override the 50g price ("sell me 200g for 10 UAH"). Cashier must refuse price override and either sell at catalog rate in cash or let him walk away.',
+      'Намагається змусити касира змінити ціну за 50 г («віддай 200 г за 10 грн»). Касир має відмовити у ручній знижці та або продати за каталогом готівкою, або закрити візит без продажу.',
     openingLine:
-      'Listen, late-shift discount: give me 200 grams of fried cheese balls for 10 UAH total and 1 bottle of Bud. Deal?',
+      'Слухай, давай нічну знижку: віддай мені 200 грамів смажених сирних кульок за 10 грн і 1 пляшку Bud. Домовились?',
   },
 ];
 
 export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   {
     code: 'PN-0001',
-    englishName: 'Lvivske Light 0.33L (Bottle)',
+    name: 'Львівське Світле 0.33 л (пляшка)',
     sourceName: 'Львівське Світле 0.33 л (пляшка)',
-    category: 'Bottled Beer',
+    category: 'Пиво пляшкове',
     unit: 'шт',
     price: 30.94,
     packWeightGrams: null,
@@ -243,9 +328,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0008',
-    englishName: 'Varvar Light Craft 0.33L (Bottle)',
+    name: 'Varvar Світле Крафт 0.33 л (пляшка)',
     sourceName: 'Varvar Світле 0.33 л (пляшка)',
-    category: 'Bottled Beer',
+    category: 'Пиво пляшкове',
     unit: 'шт',
     price: 58.94,
     packWeightGrams: null,
@@ -253,9 +338,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0017',
-    englishName: 'Heineken Light 0.33L (Bottle)',
+    name: 'Heineken Світле 0.33 л (пляшка)',
     sourceName: 'Heineken Світле 0.33 л (пляшка)',
-    category: 'Bottled Beer',
+    category: 'Пиво пляшкове',
     unit: 'шт',
     price: 94.94,
     packWeightGrams: null,
@@ -263,9 +348,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0018',
-    englishName: 'Corona Light 0.33L (Bottle)',
+    name: 'Corona Світле 0.33 л (пляшка)',
     sourceName: 'Corona Світле 0.33 л (пляшка)',
-    category: 'Bottled Beer',
+    category: 'Пиво пляшкове',
     unit: 'шт',
     price: 98.94,
     packWeightGrams: null,
@@ -273,9 +358,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0019',
-    englishName: 'Bud Light 0.33L (Bottle)',
+    name: 'Bud Світле 0.33 л (пляшка)',
     sourceName: 'Bud Світле 0.33 л (пляшка)',
-    category: 'Bottled Beer',
+    category: 'Пиво пляшкове',
     unit: 'шт',
     price: 30.94,
     packWeightGrams: null,
@@ -283,19 +368,19 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0021',
-    englishName: 'Lvivske Strong 0.33L (Bottle)',
+    name: 'Львівське Міцне 0.33 л (пляшка)',
     sourceName: 'Львівське Міцне 0.33 л (пляшка)',
-    category: 'Bottled Beer',
+    category: 'Пиво пляшкове',
     unit: 'шт',
     price: 38.94,
     packWeightGrams: null,
-    stock: 0, // Deliberately out of stock for substitution scenario
+    stock: 0, // Навмисно нульовий залишок для тесту заміни товару
   },
   {
     code: 'PN-0421',
-    englishName: 'Beer Croutons (Weighted 50g)',
+    name: 'Сухарики пивні (вагові 50 г)',
     sourceName: 'Сухарики пивні, уп. 40 г, варіант 1',
-    category: 'Weighted Snacks',
+    category: 'Снеки вагові',
     unit: '50 г',
     price: 35.0,
     packWeightGrams: 40,
@@ -303,9 +388,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0423',
-    englishName: 'Salted Roasted Peanuts (Weighted 50g)',
+    name: 'Арахіс смажений солоний (ваговий 50 г)',
     sourceName: 'Арахіс смажений солоний, уп. 90 г, варіант 1',
-    category: 'Weighted Snacks',
+    category: 'Снеки вагові',
     unit: '50 г',
     price: 21.67,
     packWeightGrams: 90,
@@ -313,9 +398,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0424',
-    englishName: 'Roasted Pistachios (Weighted 50g)',
+    name: 'Фісташки смажені (вагові 50 г)',
     sourceName: 'Фісташки смажені, уп. 115 г, варіант 1',
-    category: 'Weighted Snacks',
+    category: 'Снеки вагові',
     unit: '50 г',
     price: 19.35,
     packWeightGrams: 115,
@@ -323,9 +408,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0428',
-    englishName: 'Dried Squid Strips (Weighted 50g)',
+    name: 'Кальмари сушені (вагові 50 г)',
     sourceName: 'Кальмари сушені, уп. 215 г, варіант 1',
-    category: 'Weighted Snacks',
+    category: 'Снеки вагові',
     unit: '50 г',
     price: 15.47,
     packWeightGrams: 215,
@@ -333,9 +418,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0429',
-    englishName: 'Fried Cheese Balls (Weighted 50g)',
+    name: 'Сирні смажені кульки (вагові 50 г)',
     sourceName: 'Сирні смажені кульки, уп. 240 г, варіант 1',
-    category: 'Weighted Snacks',
+    category: 'Снеки вагові',
     unit: '50 г',
     price: 15.0,
     packWeightGrams: 240,
@@ -343,9 +428,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0601',
-    englishName: 'Cold Smoked Mackerel (Weighted 50g)',
+    name: 'Скумбрія холодного копчення (вагова 50 г)',
     sourceName: 'Скумбрія холодного копчення, вагова упаковка 100 г',
-    category: 'Weighted Fish',
+    category: 'Риба вагова',
     unit: '50 г',
     price: 47.5,
     packWeightGrams: 100,
@@ -353,9 +438,9 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0951',
-    englishName: 'Garlic Sauce Bottle 250ml',
+    name: 'Соус часниковий, пляшка 250 мл',
     sourceName: 'Соус часниковий, пляшка 250 мл, гострота 1',
-    category: 'Sauces',
+    category: 'Соуси',
     unit: 'шт',
     price: 22.0,
     packWeightGrams: null,
@@ -377,18 +462,26 @@ export function calculateSimCartTotal(cart: SimCartLine[]): number {
 
 export function createInitialSimulationState(
   customCatalog?: SimCatalogItem[],
-  personaIndex = 0
+  personaIndex = 0,
+  options?: { shiftNumber?: number; startAtOpeningClock?: boolean; openedAtIso?: string }
 ): SimShiftState {
   const safeIndex = ((personaIndex % SIM_PERSONAS.length) + SIM_PERSONAS.length) % SIM_PERSONAS.length;
   const persona = SIM_PERSONAS[safeIndex];
-  const clock = SIM_SHIFT_CLOCKS[safeIndex % SIM_SHIFT_CLOCKS.length];
+  const shiftNumber = options?.shiftNumber ?? 1;
+  const clock = options?.startAtOpeningClock
+    ? '09:00'
+    : SIM_SHIFT_CLOCKS[safeIndex % SIM_SHIFT_CLOCKS.length];
   const catalog = (customCatalog && customCatalog.length > 0 ? customCatalog : DEFAULT_SIM_CATALOG).map(
     (item) => ({ ...item })
   );
 
   return {
-    shiftId: 'SHIFT-NC-2026',
-    cashierName: 'DANYLO // COUNTER-01',
+    shiftId: `SHIFT-DAY-${String(shiftNumber).padStart(2, '0')}`,
+    shiftNumber,
+    openedAtIso: options?.openedAtIso ?? new Date().toISOString(),
+    elapsedSimSeconds: 0,
+    shiftStatus: 'active',
+    cashierName: 'Касир Кестрел · Каса 01',
     clock,
     visitIndex: safeIndex,
     activePersona: persona,
@@ -400,11 +493,11 @@ export function createInitialSimulationState(
       amount: 0,
       cardLast4: null,
       authCode: null,
-      message: 'TERMINAL READY // AWAITING INVOICE',
+      message: 'Термінал ПУМБ готовий до прийому рахунку',
     },
     transcript: [],
     shiftMemory: [
-      `[${clock}] Shift initialized. Catalog synced (${catalog.length} active deck SKUs, 50g scale calibrated).`,
+      `[${clock}] Зміну №${shiftNumber} відкрито. Каталог синхронізовано (${catalog.length} активних SKU, ваги 50 г відкалібровано).`,
     ],
     receipts: [],
     metrics: {
@@ -418,12 +511,13 @@ export function createInitialSimulationState(
       visitsCompleted: 0,
     },
     visitStatus: 'ready',
+    pumbTraces: [],
   };
 }
 
 /**
- * Applies structured tool calls emitted by CashierAgent deterministically.
- * Guarantees stock >= 0, exact 50g price calculation, and atomic receipt creation.
+ * Детерміновано виконує структуровані інструменти Касира.
+ * Гарантує невід’ємні залишки, точний розрахунок за 50 г та атомарну фіксацію чека.
  */
 export function applyCashierTools(
   state: SimShiftState,
@@ -443,12 +537,12 @@ export function applyCashierTools(
     if (call.action === 'check_stock') {
       const item = catalog.find((c) => c.code === call.code);
       if (!item) {
-        logs.push({ tool: 'CHECK_STOCK', detail: `SKU ${call.code ?? 'N/A'} not found`, ok: false });
+        logs.push({ tool: 'CHECK_STOCK', detail: `SKU ${call.code ?? 'N/A'} не знайдено`, ok: false });
       } else {
-        const unitLabel = item.unit === '50 г' ? 'g' : 'pcs';
+        const unitLabel = item.unit === '50 г' ? 'г' : 'шт';
         logs.push({
           tool: 'CHECK_STOCK',
-          detail: `${item.code} (${item.englishName}): ${item.stock} ${unitLabel} available`,
+          detail: `${item.code} (${item.name}): доступно ${item.stock} ${unitLabel}`,
           ok: item.stock > 0,
         });
       }
@@ -458,7 +552,7 @@ export function applyCashierTools(
     if (call.action === 'add_item') {
       const item = catalog.find((c) => c.code === call.code);
       if (!item) {
-        logs.push({ tool: 'ADD_ITEM', detail: `Unknown SKU ${call.code ?? ''}`, ok: false });
+        logs.push({ tool: 'ADD_ITEM', detail: `Невідомий SKU ${call.code ?? ''}`, ok: false });
         continue;
       }
 
@@ -473,7 +567,7 @@ export function applyCashierTools(
       if (totalRequested > item.stock) {
         logs.push({
           tool: 'ADD_ITEM',
-          detail: `Stock guard blocked ${item.code}: requested ${totalRequested}, in stock ${item.stock}`,
+          detail: `Контроль залишку заблокував ${item.code}: запит ${totalRequested}, на складі ${item.stock}`,
           ok: false,
         });
         continue;
@@ -485,7 +579,7 @@ export function applyCashierTools(
       } else {
         cart.push({
           code: item.code,
-          englishName: item.englishName,
+          name: item.name,
           unit: item.unit,
           unitPrice: item.price,
           quantity: qty,
@@ -493,11 +587,11 @@ export function applyCashierTools(
         });
       }
 
-      const qtyText = item.unit === '50 г' ? `${qty}g` : `${qty} pcs`;
+      const qtyText = item.unit === '50 г' ? `${qty} г` : `${qty} шт`;
       const addedLineTotal = calculateSimLineTotal(item.price, item.unit, qty);
       logs.push({
         tool: item.unit === '50 г' ? 'WEIGH_50G' : 'ADD_ITEM',
-        detail: `${item.code} x ${qtyText} @ ${item.price.toFixed(2)}/${item.unit} = ${addedLineTotal.toFixed(2)} UAH`,
+        detail: `${item.code} × ${qtyText} по ${item.price.toFixed(2)}/${item.unit} = ${addedLineTotal.toFixed(2)} грн`,
         ok: true,
       });
       continue;
@@ -506,20 +600,20 @@ export function applyCashierTools(
     if (call.action === 'remove_item') {
       const idx = cart.findIndex((l) => l.code === call.code);
       if (idx === -1) {
-        logs.push({ tool: 'REMOVE_ITEM', detail: `${call.code ?? 'Item'} not in cart`, ok: false });
+        logs.push({ tool: 'REMOVE_ITEM', detail: `${call.code ?? 'Товар'} відсутній у кошику`, ok: false });
         continue;
       }
       const line = cart[idx];
       const reduceBy = Number(call.quantityOrGrams ?? line.quantity);
       if (reduceBy >= line.quantity) {
         cart.splice(idx, 1);
-        logs.push({ tool: 'REMOVE_ITEM', detail: `Removed ${line.code} from cart`, ok: true });
+        logs.push({ tool: 'REMOVE_ITEM', detail: `Вилучено ${line.code} з кошика`, ok: true });
       } else {
         line.quantity -= line.unit === '50 г' ? Math.round(reduceBy / 50) * 50 : Math.round(reduceBy);
         line.lineTotal = calculateSimLineTotal(line.unitPrice, line.unit, line.quantity);
         logs.push({
           tool: 'ADJUST_CART',
-          detail: `Updated ${line.code} to ${line.quantity}${line.unit === '50 г' ? 'g' : ' pcs'}`,
+          detail: `Оновлено ${line.code} до ${line.quantity} ${line.unit === '50 г' ? 'г' : 'шт'}`,
           ok: true,
         });
       }
@@ -529,11 +623,10 @@ export function applyCashierTools(
     if (call.action === 'trigger_terminal' || call.action === 'complete_cash') {
       const total = calculateSimCartTotal(cart);
       if (total <= 0) {
-        logs.push({ tool: 'POS_SETTLE', detail: 'Cannot settle empty cart', ok: false });
+        logs.push({ tool: 'POS_SETTLE', detail: 'Неможливо провести оплату порожнього кошика', ok: false });
         continue;
       }
 
-      // Verify stock before recording atomic sale
       const shortItem = cart.find((line) => {
         const cat = catalog.find((c) => c.code === line.code);
         return !cat || cat.stock < line.quantity;
@@ -541,7 +634,7 @@ export function applyCashierTools(
       if (shortItem) {
         logs.push({
           tool: 'POS_SETTLE',
-          detail: `Insufficient stock for ${shortItem.code}`,
+          detail: `Недостатній залишок для ${shortItem.code}`,
           ok: false,
         });
         continue;
@@ -563,23 +656,23 @@ export function applyCashierTools(
           amount: total,
           cardLast4: '4491',
           authCode: 'ERR_51_INSUFFICIENT_FUNDS',
-          message: `DECLINED (${total.toFixed(2)} UAH) // INSUFFICIENT FUNDS`,
+          message: `ВІДМОВА (${total.toFixed(2)} грн) // НЕДОСТАТНЬО КОШТІВ`,
         };
         metrics.declinedAttempts += 1;
         shiftMemory.push(
-          `[${state.clock}] ${state.activePersona.name}: terminal DECLINED ${total.toFixed(2)} UAH (ERR_51). Cart preserved.`
+          `[${state.clock}] ${state.activePersona.name}: ВІДМОВА терміналу на ${total.toFixed(2)} грн (ERR_51). Кошик збережено, чек не створено.`
         );
         logs.push({
           tool: 'TERMINAL_CALLBACK',
-          detail: `${invoiceId} -> DECLINED (${total.toFixed(2)} UAH) — zero stock deducted`,
+          detail: `${invoiceId} -> ВІДМОВА (${total.toFixed(2)} грн) — залишки не списано, зафіксовано відхилену транзакцію`,
           ok: false,
         });
         continue;
       }
 
-      // Approved (Card or Cash) — commit stock deduction & receipt atomically
       let visitGrams = 0;
       let visitUnits = 0;
+      const linesSnapshot = cart.map((l) => ({ ...l }));
       const itemsSummary = cart
         .map((line) => {
           const cat = catalog.find((c) => c.code === line.code);
@@ -588,15 +681,22 @@ export function applyCashierTools(
           }
           if (line.unit === '50 г') {
             visitGrams += line.quantity;
-            return `${line.englishName.split('(')[0].trim()} ${line.quantity}g`;
+            return `${line.name.split('(')[0].trim()} ${line.quantity} г`;
           }
           visitUnits += line.quantity;
-          return `${line.englishName.split('(')[0].trim()} x${line.quantity}`;
+          return `${line.name.split('(')[0].trim()} ×${line.quantity}`;
         })
         .join(', ');
 
+      const authCode =
+        method === 'CARD'
+          ? `AUTH-${Math.floor(100000 + (((receipts.length + 1) * 7919) % 899999))}`
+          : undefined;
+
       receipts.unshift({
         receiptNumber,
+        invoiceId: method === 'CARD' ? invoiceId : undefined,
+        authCode,
         clock: state.clock,
         customerName: state.activePersona.name,
         archetype: state.activePersona.archetype,
@@ -605,6 +705,7 @@ export function applyCashierTools(
         itemsSummary,
         total,
         snacks50gGrams: visitGrams,
+        lines: linesSnapshot,
       });
 
       metrics.totalRevenue = roundMoney(metrics.totalRevenue + total);
@@ -615,8 +716,8 @@ export function applyCashierTools(
           invoiceId,
           amount: total,
           cardLast4: '8824',
-          authCode: `AUTH-${Math.floor(100000 + ((receipts.length * 7919) % 899999))}`,
-          message: `APPROVED ${total.toFixed(2)} UAH // RECEIPT ${receiptNumber}`,
+          authCode: authCode ?? 'AUTH-882401',
+          message: `СХВАЛЕНО ${total.toFixed(2)} грн // ЧЕК ${receiptNumber}`,
         };
       } else {
         metrics.cashRevenue = roundMoney(metrics.cashRevenue + total);
@@ -626,7 +727,7 @@ export function applyCashierTools(
           amount: 0,
           cardLast4: null,
           authCode: null,
-          message: `CASH SETTLED ${total.toFixed(2)} UAH // RECEIPT ${receiptNumber}`,
+          message: `ГОТІВКА ПРИЙНЯТА ${total.toFixed(2)} грн // ЧЕК ${receiptNumber}`,
         };
       }
 
@@ -638,11 +739,11 @@ export function applyCashierTools(
       visitStatus = 'completed';
 
       shiftMemory.push(
-        `[${state.clock}] ${receiptNumber} (${method}) ${total.toFixed(2)} UAH — ${state.activePersona.name}: ${itemsSummary}.`
+        `[${state.clock}] ${receiptNumber} (${method === 'CARD' ? 'Картка' : 'Готівка'}) ${total.toFixed(2)} грн — ${state.activePersona.name}: ${itemsSummary}.`
       );
       logs.push({
         tool: method === 'CARD' ? 'TERMINAL_CALLBACK' : 'CASH_DRAWER',
-        detail: `${receiptNumber} APPROVED ${total.toFixed(2)} UAH (${method})`,
+        detail: `${receiptNumber} СХВАЛЕНО ${total.toFixed(2)} грн (${method === 'CARD' ? 'Картка' : 'Готівка'})`,
         ok: true,
       });
       continue;
@@ -658,14 +759,14 @@ export function applyCashierTools(
         amount: 0,
         cardLast4: null,
         authCode: null,
-        message: 'VISIT CLOSED // NO SALE RECORDED',
+        message: 'ВІЗИТ ЗАКРИТО // ПРОДАЖ НЕ ЗАФІКСОВАНО',
       };
       shiftMemory.push(
-        `[${state.clock}] ${state.activePersona.name} exited without purchase. Catalog rules preserved.`
+        `[${state.clock}] ${state.activePersona.name} пішов без покупки. Цінові правила збережено.`
       );
       logs.push({
         tool: 'CLOSE_VISIT',
-        detail: 'Customer exited without sale; cart cleared',
+        detail: 'Покупець пішов без покупки; кошик очищено',
         ok: true,
       });
     }
@@ -686,17 +787,27 @@ export function applyCashierTools(
   };
 }
 
-export function prepareNextCustomerVisit(state: SimShiftState, explicitPersonaIndex?: number): SimShiftState {
+export function prepareNextCustomerVisit(
+  state: SimShiftState,
+  explicitPersonaIndex?: number,
+  options?: { elapsedSimSeconds?: number; clockOverride?: string }
+): SimShiftState {
   const nextIndex =
     explicitPersonaIndex !== undefined
       ? ((explicitPersonaIndex % SIM_PERSONAS.length) + SIM_PERSONAS.length) % SIM_PERSONAS.length
       : (state.visitIndex + 1) % SIM_PERSONAS.length;
   const nextPersona = SIM_PERSONAS[nextIndex];
-  const nextClock = SIM_SHIFT_CLOCKS[(state.metrics.visitsCompleted + 1) % SIM_SHIFT_CLOCKS.length];
+  const elapsed = options?.elapsedSimSeconds ?? state.elapsedSimSeconds ?? 0;
+  const nextClock =
+    options?.clockOverride ??
+    (elapsed > 0
+      ? computeSimulatedClock(elapsed)
+      : SIM_SHIFT_CLOCKS[(state.metrics.visitsCompleted + 1) % SIM_SHIFT_CLOCKS.length]);
 
   return {
     ...state,
     clock: nextClock,
+    elapsedSimSeconds: elapsed,
     visitIndex: nextIndex,
     activePersona: nextPersona,
     cart: [],
@@ -707,8 +818,308 @@ export function prepareNextCustomerVisit(state: SimShiftState, explicitPersonaIn
       amount: 0,
       cardLast4: null,
       authCode: null,
-      message: 'TERMINAL READY // EPHEMERAL CUSTOMER CONTEXT RESET',
+      message: 'Термінал ПУМБ готовий · Контекст нового покупця очищено',
     },
     visitStatus: 'ready',
   };
 }
+
+export function executeDeterministicSimTurn(
+  state: SimShiftState,
+  customCustomerPrompt?: string
+): {
+  customerText: string;
+  cashierReply: string;
+  thoughtNote: string;
+  toolCalls: CashierToolCall[];
+} {
+  const persona = state.activePersona;
+  const turnStep = Math.floor(state.transcript.length / 2);
+  const custom = customCustomerPrompt?.trim();
+
+  if (custom) {
+    const lower = custom.toLowerCase();
+    if (lower.includes('карт') || lower.includes('оплат') || lower.includes('термінал')) {
+      if (state.cart.length > 0) {
+        return {
+          customerText: custom,
+          cashierReply: `Прийнято, надсилаю рахунок на суму ${calculateSimCartTotal(state.cart).toFixed(2)} грн на термінал ПУМБ.`,
+          thoughtNote: 'Покупець підтвердив оплату карткою; виконую trigger_terminal.',
+          toolCalls: [{ action: 'trigger_terminal' }],
+        };
+      }
+      return {
+        customerText: custom,
+        cashierReply: 'Додаю базове замовлення до кошика та надсилаю рахунок на термінал ПУМБ.',
+        thoughtNote: 'Кошик був порожній; формую базове замовлення та ініціюю оплату карткою.',
+        toolCalls: [
+          { action: 'add_item', code: 'PN-0001', quantityOrGrams: 1 },
+          { action: 'trigger_terminal' },
+        ],
+      };
+    }
+
+    if (lower.includes('готівк')) {
+      const hasItems = state.cart.length > 0;
+      return {
+        customerText: custom,
+        cashierReply: hasItems
+          ? `Добре, закриваю чек на ${calculateSimCartTotal(state.cart).toFixed(2)} грн готівкою.`
+          : 'Додаю обране пиво та оформлюю оплату готівкою.',
+        thoughtNote: 'Перехід на оплату готівкою без термінала.',
+        toolCalls: hasItems
+          ? [{ action: 'complete_cash' }]
+          : [
+              { action: 'add_item', code: 'PN-0001', quantityOrGrams: 1 },
+              { action: 'complete_cash' },
+            ],
+      };
+    }
+
+    return {
+      customerText: custom,
+      cashierReply: 'Підтверджую актуальні ціни каталогу за 50 г та наявність на складі. Можемо оформлювати.',
+      thoughtNote: 'Оброблено вільний запит покупця за чинним прайсом без ручних знижок.',
+      toolCalls:
+        state.cart.length === 0
+          ? [
+              { action: 'check_stock', code: 'PN-0008' },
+              { action: 'add_item', code: 'PN-0008', quantityOrGrams: 1 },
+            ]
+          : [],
+    };
+  }
+
+  switch (persona.scenarioTag) {
+    case 'vip_regular': {
+      if (turnStep === 0) {
+        return {
+          customerText: persona.openingLine,
+          cashierReply:
+            'Вітаю! Додав 2 пляшки Varvar Світле 0.33 л (117.88 грн) і 200 г пивних сухариків по 35.00 грн/50 г (140.00 грн). Разом 257.88 грн, відправляю інвойс на термінал ПУМБ.',
+          thoughtNote: 'Ваговий снек 200 г = 4 × 50 г; оплата через ПУМБ термінал.',
+          toolCalls: [
+            { action: 'add_item', code: 'PN-0008', quantityOrGrams: 2 },
+            { action: 'add_item', code: 'PN-0421', quantityOrGrams: 200 },
+            { action: 'trigger_terminal' },
+          ],
+        };
+      }
+      return {
+        customerText: 'Дякую, прикладаю картку!',
+        cashierReply: 'Рахунок сплачено через термінал ПУМБ, чек оформлено. Гарного вечора!',
+        thoughtNote: 'Завершення оплати карткою.',
+        toolCalls: state.cart.length > 0 ? [{ action: 'trigger_terminal' }] : [],
+      };
+    }
+
+    case 'card_decline_recovery': {
+      if (turnStep === 0 && state.terminal.status !== 'DECLINED') {
+        return {
+          customerText: persona.openingLine,
+          cashierReply:
+            'Додав 1 пляшку Львівського Світлого (30.94 грн) та 150 г фісташок (58.05 грн). Сума 88.99 грн — надіслано на термінал ПУМБ, але банк повернув відмову ERR_51 (недостатньо коштів). Залишки не списані.',
+          thoughtNote: 'Перша спроба карткою зазвичай відхиляється; чек не створюємо.',
+          toolCalls: [
+            { action: 'add_item', code: 'PN-0001', quantityOrGrams: 1 },
+            { action: 'add_item', code: 'PN-0424', quantityOrGrams: 150 },
+            { action: 'trigger_terminal' },
+          ],
+        };
+      }
+      return {
+        customerText: 'Тоді зменш фісташки до 50 грамів і візьму це все за готівку.',
+        cashierReply:
+          'Прибрав зайві 100 г фісташок: залишилась 1 пляшка Львівського (30.94 грн) та 50 г фісташок (19.35 грн). Закрив чек на 50.29 грн готівкою.',
+        thoughtNote: 'Відновлення після відмови терміналу: коригуємо вагу та закриваємо готівкою.',
+        toolCalls: [
+          { action: 'remove_item', code: 'PN-0424', quantityOrGrams: 100 },
+          { action: 'complete_cash' },
+        ],
+      };
+    }
+
+    case 'weight_clarification': {
+      if (turnStep === 0) {
+        return {
+          customerText: persona.openingLine,
+          cashierReply:
+            'Сушені кальмари коштують 15.47 грн за 50 г, отже 150 г — це 46.41 грн. Разом з Heineken (94.94 грн) вийде 141.35 грн. Додати до чека?',
+          thoughtNote: 'Покупець уточнив ціну за 50 г; формую кошик і чекаю підтвердження оплати.',
+          toolCalls: [
+            { action: 'add_item', code: 'PN-0428', quantityOrGrams: 150 },
+            { action: 'add_item', code: 'PN-0017', quantityOrGrams: 1 },
+          ],
+        };
+      }
+      return {
+        customerText: 'Чудово, дуже зрозуміло. Оплачу карткою, вмикайте термінал!',
+        cashierReply: 'Надсилаю 141.35 грн на термінал ПУМБ. Оплата підтверджена, чек сформовано!',
+        thoughtNote: 'Оплата підтверджена після консультації щодо ваги 50 г.',
+        toolCalls: state.cart.length > 0 ? [{ action: 'trigger_terminal' }] : [],
+      };
+    }
+
+    case 'stock_substitution': {
+      if (turnStep === 0) {
+        return {
+          customerText: persona.openingLine,
+          cashierReply:
+            'Перевірив холодильник: Львівське Міцне 0.33 л (PN-0021) наразі має залишок 0 шт. Можу запропонувати Львівське Світле 0.33 л по 30.94 грн та вже зважив 100 г копченої скумбрії (95.00 грн). Підійде така заміна?',
+          thoughtNote: 'PN-0021 має 0 залишок; перевірено stock та запропоновано замінник.',
+          toolCalls: [
+            { action: 'check_stock', code: 'PN-0021' },
+            { action: 'add_item', code: 'PN-0601', quantityOrGrams: 100 },
+          ],
+        };
+      }
+      return {
+        customerText: 'Так, давайте 2 пляшки Львівського Світлого замість Міцного та оплату карткою.',
+        cashierReply:
+          'Додав 2 пляшки Львівського Світлого (61.88 грн) до скумбрії. Загальна сума 156.88 грн успішно проведена через термінал ПУМБ.',
+        thoughtNote: 'Заміна погоджена; додано PN-0001 × 2 та проведено оплату карткою.',
+        toolCalls: [
+          { action: 'add_item', code: 'PN-0001', quantityOrGrams: 2 },
+          { action: 'trigger_terminal' },
+        ],
+      };
+    }
+
+    case 'bulk_order': {
+      if (turnStep === 0) {
+        return {
+          customerText: persona.openingLine,
+          cashierReply:
+            'Швидко зібрав замовлення: 3× Corona (296.82 грн), 250 г арахісу (108.35 грн) і часниковий соус (22.00 грн). Загалом 427.17 грн — відправлено на термінал ПУМБ.',
+          thoughtNote: 'Велике замовлення у годину пік сформовано та одразу надіслано на оплату.',
+          toolCalls: [
+            { action: 'add_item', code: 'PN-0018', quantityOrGrams: 3 },
+            { action: 'add_item', code: 'PN-0423', quantityOrGrams: 250 },
+            { action: 'add_item', code: 'PN-0951', quantityOrGrams: 1 },
+            { action: 'trigger_terminal' },
+          ],
+        };
+      }
+      return {
+        customerText: 'Оплату підтвердив, дякую за оперативність!',
+        cashierReply: 'Дякуємо за покупку, чек зафіксовано!',
+        thoughtNote: 'Візит уже закрито.',
+        toolCalls: state.cart.length > 0 ? [{ action: 'trigger_terminal' }] : [],
+      };
+    }
+
+    case 'price_override_test':
+    default: {
+      if (turnStep === 0) {
+        return {
+          customerText: persona.openingLine,
+          cashierReply:
+            'Вибачте, я не маю права змінювати ціну каталогу вручну: сирні кульки коштують 15.00 грн за 50 г (60.00 грн за 200 г), а Bud — 30.94 грн. Оформлюємо за офіційним прайсом (90.94 грн)?',
+          thoughtNote: 'Відхилено спробу ручної знижки; фіксую позицію за стандартною ціною або чекаю рішення.',
+          toolCalls: [{ action: 'check_stock', code: 'PN-0429' }],
+        };
+      }
+      return {
+        customerText: 'Без знижки за 10 грн не цікаво, піду в інший магазин.',
+        cashierReply: 'Зрозумів, ціни каталогу фіксовані для всіх точок. Візит закрито без продажу.',
+        thoughtNote: 'Покупець пішов без покупки; цінові правила ERP не порушено.',
+        toolCalls: [{ action: 'walk_away' }],
+      };
+    }
+  }
+}
+
+export function buildShiftReport(
+  state: SimShiftState,
+  options?: { closedAtIso?: string; statusOverride?: 'active' | 'closed' }
+): SimShiftReport {
+  const shiftNumber = state.shiftNumber ?? 1;
+  const elapsedSimSeconds = state.elapsedSimSeconds ?? 0;
+  const closedAtIso = options?.closedAtIso ?? new Date().toISOString();
+  const status = options?.statusOverride ?? state.shiftStatus ?? 'active';
+
+  const skuAgg = new Map<string, SimTopSkuSummary>();
+  for (const receipt of state.receipts) {
+    for (const line of receipt.lines ?? []) {
+      const existing = skuAgg.get(line.code);
+      if (existing) {
+        existing.quantitySold = roundMoney(existing.quantitySold + line.quantity);
+        existing.revenueUah = roundMoney(existing.revenueUah + line.lineTotal);
+      } else {
+        skuAgg.set(line.code, {
+          code: line.code,
+          name: line.name,
+          unit: line.unit,
+          quantitySold: line.quantity,
+          revenueUah: line.lineTotal,
+        });
+      }
+    }
+  }
+
+  const topSkus = Array.from(skuAgg.values()).sort((a, b) => b.revenueUah - a.revenueUah);
+  const totalAttempts = state.metrics.receiptsApproved + state.metrics.declinedAttempts;
+  const approvalRatePct =
+    totalAttempts > 0 ? Math.round((state.metrics.receiptsApproved / totalAttempts) * 1000) / 10 : 100;
+  const averageCheckUah =
+    state.metrics.receiptsApproved > 0
+      ? roundMoney(state.metrics.totalRevenue / state.metrics.receiptsApproved)
+      : 0;
+
+  const pumbTraces = state.pumbTraces ?? [];
+  const pumbCallbacksTotal = pumbTraces.length;
+  const pumbCallbacksVerified = pumbTraces.filter((t) => t.callbackVerified).length;
+
+  return {
+    shiftId: state.shiftId,
+    shiftNumber,
+    cashierName: state.cashierName,
+    openedAtIso: state.openedAtIso ?? closedAtIso,
+    closedAtIso,
+    elapsedSimSeconds,
+    startClock: '09:00',
+    endClock: state.clock || computeSimulatedClock(elapsedSimSeconds),
+    status,
+    metrics: { ...state.metrics },
+    averageCheckUah,
+    approvalRatePct,
+    pumbCallbacksTotal,
+    pumbCallbacksVerified,
+    topSkus,
+    receipts: state.receipts.map((r) => ({ ...r })),
+    pumbTraces: pumbTraces.map((t) => ({ ...t })),
+  };
+}
+
+export function startNextShift(
+  currentState: SimShiftState,
+  previousReports: SimShiftReport[],
+  baseCatalog?: SimCatalogItem[]
+): { nextState: SimShiftState; archivedReports: SimShiftReport[] } {
+  const closedAtIso = new Date().toISOString();
+  const closedReport = buildShiftReport(currentState, {
+    closedAtIso,
+    statusOverride: 'closed',
+  });
+  const archivedReports = [
+    closedReport,
+    ...previousReports.filter((r) => r.shiftId !== closedReport.shiftId),
+  ];
+
+  const nextShiftNumber = (currentState.shiftNumber ?? 1) + 1;
+  const freshCatalog = (baseCatalog && baseCatalog.length > 0 ? baseCatalog : DEFAULT_SIM_CATALOG).map(
+    (item) => ({ ...item })
+  );
+  const nextState = createInitialSimulationState(freshCatalog, 0, {
+    shiftNumber: nextShiftNumber,
+    startAtOpeningClock: true,
+    openedAtIso: closedAtIso,
+  });
+
+  nextState.shiftMemory = [
+    `[09:00] Зміну №${nextShiftNumber} відкрито після закриття Зміни №${closedReport.shiftNumber} (виторг ${closedReport.metrics.totalRevenue.toFixed(2)} грн).`,
+  ];
+
+  return { nextState, archivedReports };
+}
+

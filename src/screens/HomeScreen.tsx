@@ -21,6 +21,7 @@ import type {
   DashboardPeriod,
   EmployeeClassDefinition,
   EmployeeClassId,
+  FinanceOperation,
   Lead,
   NavScreenId,
   Order,
@@ -28,10 +29,12 @@ import type {
   Product,
   RetailOutlet,
   UserProfile,
+  WarehouseReceipt,
   WarehouseShipment,
 } from '../types/crm';
 import {
   canAccessScreen,
+  computeFinanceAnalytics,
   filterTasksForUserLocation,
   getAllClassesSummaryStats,
   getClassHomeStats,
@@ -39,6 +42,11 @@ import {
   getProductStockForOutlet,
   RETAIL_OUTLETS,
 } from '../utils/businessLogic';
+import {
+  formatTimeUk,
+  formatWeekdayShortDateUk,
+  getPeriodBounds,
+} from '../utils/dateUtils';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import { Sparkline, WeeklyBarChart } from '../components/Charts';
 import { MobileHeaderButton } from '../components/Sidebar';
@@ -55,9 +63,12 @@ interface HomeScreenProps {
   posReceipts: PosReceipt[];
   shipments: WarehouseShipment[];
   leads: Lead[];
+  financeOps?: FinanceOperation[];
+  warehouseReceipts?: WarehouseReceipt[];
   onNavigate: (screen: NavScreenId) => void;
   onOpenMyTelegramChat: () => void;
   onOpenProfile: () => void;
+  onOpenCalendar?: () => void;
   onCreateShipmentFromLowStock: (outlet: WarehouseShipment['outlet']) => void;
   onOpenMobileMenu: () => void;
 }
@@ -93,15 +104,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   posReceipts,
   shipments,
   leads,
+  financeOps = [],
+  warehouseReceipts = [],
   onNavigate,
   onOpenMyTelegramChat,
   onOpenProfile,
+  onOpenCalendar,
   onCreateShipmentFromLowStock,
   onOpenMobileMenu,
 }) => {
   const [selectedLocation, setSelectedLocation] = React.useState<string>('Усі локації');
   const [hoveredPointByKpi, setHoveredPointByKpi] = React.useState<Record<string, number | null>>({});
   const [pinnedPointByKpi, setPinnedPointByKpi] = React.useState<Record<string, number | null>>({});
+  const [clockNow, setClockNow] = React.useState<Date>(() => new Date());
+
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(new Date()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   React.useEffect(() => {
     setHoveredPointByKpi({});
@@ -115,8 +135,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     posReceipts,
     shipments,
     leads,
+    financeOps,
+    receipts: warehouseReceipts,
     userOutlet: userProfile.assignedOutlet,
     selectedLocation: userProfile.classId === 'owner' ? selectedLocation : undefined,
+    now: clockNow,
   };
   const stats = getClassHomeStats(userProfile.classId, period, statsContext);
   const allClassSummaries = getAllClassesSummaryStats(period, statsContext, allClasses);
@@ -145,11 +168,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         .filter((p) => p.stockCenter <= p.minStock || p.stockWarehouse <= p.minStock || p.stockTairova <= 1)
         .slice(0, 5);
 
-  const categoriesSold = [
-    { name: 'Пиво розливне', amount: 1122594, pct: 62, color: '#E5A924' },
-    { name: 'Пиво пляшкове', amount: 452658, pct: 25, color: '#004B9B' },
-    { name: 'Пивні снеки (риба, м’ясо, чипси)', amount: 235383, pct: 13, color: '#D93829' },
-  ];
+  const periodBounds = getPeriodBounds(period, clockNow);
+  const periodFinance = computeFinanceAnalytics({
+    orders,
+    posReceipts,
+    operations: financeOps,
+    leads,
+    products,
+    fromIso: periodBounds.fromIso,
+    toIso: periodBounds.toIso,
+    now: clockNow,
+  });
+  const CATEGORY_COLORS = ['#E5A924', '#004B9B', '#D93829'];
+  const categoriesSold = periodFinance.categoriesBreakdown.map((c, idx) => ({
+    name: c.name,
+    amount: c.amount,
+    pct: c.pct,
+    color: CATEGORY_COLORS[idx % CATEGORY_COLORS.length],
+  }));
 
   const debtOrders = orders.filter((o) => o.debtAmount > 0).slice(0, 4);
   const openTasksList = filterTasksForUserLocation(
@@ -226,15 +262,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         {/* Top-right controls */}
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div className="glass-card rounded-full px-3.5 py-1.5 flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenCalendar}
+            className="glass-card rounded-full px-3.5 py-1.5 flex items-center gap-2.5 cursor-pointer hover:bg-white/90 dark:hover:bg-white/15 transition-colors"
+          >
             <Calendar className="w-4 h-4 text-[#12141A] dark:text-white shrink-0" strokeWidth={1.6} />
-            <div className="flex flex-col leading-tight">
+            <div className="flex flex-col leading-tight text-left">
               <span className="text-[10px] text-[#8A91A3] dark:text-[#A8B7CE]">Сьогодні</span>
               <span className="text-[12.5px] font-semibold text-[#12141A] dark:text-white tabular-nums">
-                вт, 08.12 · 15:56
+                {formatWeekdayShortDateUk(clockNow)} · {formatTimeUk(clockNow)}
               </span>
             </div>
-          </div>
+          </button>
 
           <div
             role="tablist"
@@ -663,22 +703,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </button>
             </div>
             <div className="divide-y divide-black/5 dark:divide-white/10">
-              {debtOrders.map((ord) => (
-                <div
-                  key={ord.id}
-                  className="py-3 flex items-center justify-between gap-3 text-[13px] min-w-0"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-[#12141A] dark:text-white truncate">
-                      {ord.number} · {ord.clientName}
-                    </div>
-                    <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">Дата: {ord.date}</div>
-                  </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[12px] font-semibold tabular-nums shrink-0">
-                    {formatCurrencyUk(ord.debtAmount, 2)}
-                  </span>
+              {debtOrders.length === 0 ? (
+                <div className="py-6 text-center text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                  Замовлень із післяплатою немає
                 </div>
-              ))}
+              ) : (
+                debtOrders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="py-3 flex items-center justify-between gap-3 text-[13px] min-w-0"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-[#12141A] dark:text-white truncate">
+                        {ord.number} · {ord.clientName}
+                      </div>
+                      <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">Дата: {ord.date}</div>
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[12px] font-semibold tabular-nums shrink-0">
+                      {formatCurrencyUk(ord.debtAmount, 2)}
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         ) : (
@@ -717,31 +763,37 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
 
             <div className="divide-y divide-black/5 dark:divide-white/10">
-              {lowStockProducts.map((item) => {
-                const outletQty = getProductStockForOutlet(item, activeRetailOutlet);
-                const outletShort = activeRetailOutlet.replace('Точка «', '').replace('»', '');
-                return (
-                  <div
-                    key={item.id}
-                    className="h-[48px] flex items-center justify-between gap-3 text-[13.5px]"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium text-[#12141A] dark:text-white truncate">
-                        {item.name}
+              {lowStockProducts.length === 0 ? (
+                <div className="py-6 text-center text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                  Позицій із критичним залишком немає
+                </div>
+              ) : (
+                lowStockProducts.map((item) => {
+                  const outletQty = getProductStockForOutlet(item, activeRetailOutlet);
+                  const outletShort = activeRetailOutlet.replace('Точка «', '').replace('»', '');
+                  return (
+                    <div
+                      key={item.id}
+                      className="h-[48px] flex items-center justify-between gap-3 text-[13.5px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-[#12141A] dark:text-white truncate">
+                          {item.name}
+                        </div>
+                        <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">{item.zone}</div>
                       </div>
-                      <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">{item.zone}</div>
+                      <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                        <span className="text-[#8A91A3] dark:text-[#A8B7CE] text-[12px]">
+                          Склад: {formatQtyUk(item.stockWarehouse, item.unit)}
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[11.5px] font-semibold">
+                          {outletShort}: {formatQtyUk(outletQty, item.unit)}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                      <span className="text-[#8A91A3] dark:text-[#A8B7CE] text-[12px]">
-                        Склад: {formatQtyUk(item.stockWarehouse, item.unit)}
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#FFE9A8] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[11.5px] font-semibold">
-                        {outletShort}: {formatQtyUk(outletQty, item.unit)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
         )}
@@ -840,10 +892,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       </span>
                     </div>
                     <div className="h-[6px] rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
-                      <div
-                        style={{ width: `${cat.pct}%`, backgroundColor: cat.color }}
-                        className="h-full rounded-full"
-                      />
+                      {cat.pct > 0 && (
+                        <div
+                          style={{ width: `${cat.pct}%`, backgroundColor: cat.color }}
+                          className="h-full rounded-full"
+                        />
+                      )}
                     </div>
                     <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
                       {formatCurrencyUk(cat.amount)}

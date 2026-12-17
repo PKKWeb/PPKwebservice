@@ -5,6 +5,7 @@ import type {
   DashboardPeriod,
   EmployeeClassDefinition,
   EmployeeClassId,
+  FinanceOperation,
   Lead,
   NavScreenId,
   Order,
@@ -15,15 +16,27 @@ import type {
   RetailOutlet,
   SparklineDataPoint,
   UserProfile,
+  WarehouseReceipt,
   WarehouseShipment,
   WorkLocation,
-} from '../types/crm';
+} from '../types/crm.ts';
 import {
   EMPLOYEE_CLASSES,
   EMPLOYEE_CLASS_ORDER,
   SEED_EMPLOYEES,
-} from '../data/employeesData';
-import { formatCurrencyUk, formatNumberUk, formatQtyUk } from './formatters';
+} from '../data/employeesData.ts';
+import {
+  addDaysIso,
+  formatDateUkFromIso,
+  formatShortUkFromIso,
+  formatTodayShortUk,
+  getPeriodBounds,
+  getPeriodBucketColumns,
+  getTodayIso,
+  isIsoInRange,
+  parseFlexibleDateToIso,
+} from './dateUtils.ts';
+import { formatCurrencyUk, formatNumberUk, formatQtyUk } from './formatters.ts';
 
 export const RETAIL_OUTLETS: RetailOutlet[] = [
   'Точка «Центр»',
@@ -158,210 +171,191 @@ export interface DashboardMetrics {
   bestWeekLabel: string;
 }
 
-const PERIOD_BASE_DATA: Record<DashboardPeriod, DashboardMetrics> = {
-  today: {
-    periodLabel: 'Період: 08.12 · порівнюємо з 07.12',
-    comparisonChip: 'до вчора',
-    revenue: 68420,
-    revenueDelta: '↑ 14% до вчора',
-    ordersCount: 4,
-    ordersDelta: '↑ 33% до вчора',
-    ordersPrevCount: 3,
-    netProfit: 23190,
-    profitDelta: '↑ 19% до вчора',
-    marginText: 'маржа 33,9% · була 31,4%',
-    avgCheck: 17105,
-    avgCheckDelta: '↓ 14% до вчора',
-    avgCheckPrev: 19980,
-    paymentsReceived: 84200,
-    paymentsDelta: '↑ 22% до вчора',
-    receivables: 205708,
-    debtOrdersCount: 37,
-    newClients: 1,
-    returningClients: 3,
-    clientsDelta: '↑ 33% до вчора',
-    totalActiveClients: 4,
-    leadConversionPct: 44,
-    leadsToOrdersText: '9 лідів → 4 замовлення',
-    leadsInWorkText: 'ще в роботі 4 · відмов 1',
-    weeklyBars: [
-      { label: '09:00', value: 12400 },
-      { label: '10:00', value: 18900 },
-      { label: '11:00', value: 9200 },
-      { label: '12:00', value: 24500 },
-      { label: '13:00', value: 14100 },
-      { label: '14:00', value: 21800 },
-      { label: '15:00', value: 34200, isCurrent: true },
-    ],
-    avgWeeklyRevenue: 19300,
-    bestWeekAmount: 34200,
-    bestWeekLabel: 'найкраща: 15:00 – 16:00',
-  },
-  week: {
-    periodLabel: 'Період: 02.12 – 08.12 · порівнюємо з 25.11 – 01.12',
-    comparisonChip: 'до мин. тижня',
-    revenue: 424338,
-    revenueDelta: '↑ 21% до мин. тижня',
-    ordersCount: 14,
-    ordersDelta: '↑ 17% до мин. тижня',
-    ordersPrevCount: 12,
-    netProfit: 143850,
-    profitDelta: '↑ 24% до мин. тижня',
-    marginText: 'маржа 33,9% · була 31,2%',
-    avgCheck: 30310,
-    avgCheckDelta: '↑ 4% до мин. тижня',
-    avgCheckPrev: 29140,
-    paymentsReceived: 389100,
-    paymentsDelta: '↑ 18% до мин. тижня',
-    receivables: 205708,
-    debtOrdersCount: 37,
-    newClients: 4,
-    returningClients: 8,
-    clientsDelta: '↑ 20% до мин. тижня',
-    totalActiveClients: 12,
-    leadConversionPct: 43,
-    leadsToOrdersText: '14 лідів → 6 замовлень',
-    leadsInWorkText: 'ще в роботі 7 · відмов 1',
-    weeklyBars: [
-      { label: 'Пн', value: 48200 },
-      { label: 'Вт', value: 62400 },
-      { label: 'Ср', value: 54900 },
-      { label: 'Чт', value: 78100 },
-      { label: 'Пт', value: 94200 },
-      { label: 'Сб', value: 51300 },
-      { label: 'Нд', value: 35238, isCurrent: true },
-    ],
-    avgWeeklyRevenue: 60620,
-    bestWeekAmount: 94200,
-    bestWeekLabel: 'найкращий: п’ятниця',
-  },
-  month: {
-    periodLabel: 'Період: 01.12 – 08.12 · порівнюємо з 01.11 – 08.11',
-    comparisonChip: 'до мин. місяця',
-    revenue: 456617,
-    revenueDelta: '↑ 89% до мин. місяця',
-    ordersCount: 12,
-    ordersDelta: '↑ 50% до мин. місяця',
-    ordersPrevCount: 8,
-    netProfit: 150318,
-    profitDelta: '↑ 96% до мин. місяця',
-    marginText: 'маржа 32,9% · була 31,8%',
-    avgCheck: 38051,
-    avgCheckDelta: '↑ 26% до мин. місяця',
-    avgCheckPrev: 30207,
-    paymentsReceived: 334606,
-    paymentsDelta: '↑ 38% до мин. місяця',
-    receivables: 172380,
-    debtOrdersCount: 4,
-    newClients: 5,
-    returningClients: 7,
-    clientsDelta: '↑ 33% до мин. місяця',
-    totalActiveClients: 12,
-    leadConversionPct: 41,
-    leadsToOrdersText: '9 лідів → 4 замовлення',
-    leadsInWorkText: 'ще в роботі 4 · відмов 1',
-    weeklyBars: [
-      { label: '1 груд', value: 42000 },
-      { label: '2 груд', value: 31000 },
-      { label: '3 груд', value: 58000 },
-      { label: '4 груд', value: 118000 },
-      { label: '5 груд', value: 39000 },
-      { label: '6 груд', value: 125003 },
-      { label: '7 груд', value: 102000 },
-      { label: '8 груд', value: 64000, isCurrent: true },
-    ],
-    avgWeeklyRevenue: 57077,
-    bestWeekAmount: 125003,
-    bestWeekLabel: 'найкращий: 6 груд',
-  },
-  quarter: {
-    periodLabel: 'Період: 01.10 – 08.12 · порівнюємо з 01.07 – 07.09',
-    comparisonChip: 'до мин. кварталу',
-    revenue: 1810635,
-    revenueDelta: '↑ 18% до мин. кварталу',
-    ordersCount: 65,
-    ordersDelta: '↑ 31% до мин. кварталу',
-    ordersPrevCount: 50,
-    netProfit: 614675,
-    profitDelta: '↑ 29% до мин. кварталу',
-    marginText: 'маржа 33,9% · була 22,2%',
-    avgCheck: 27856,
-    avgCheckDelta: '↑ 12% до мин. кварталу',
-    avgCheckPrev: 30558,
-    paymentsReceived: 2381301,
-    paymentsDelta: '↑ 45% до мин. кварталу',
-    receivables: 205708,
-    debtOrdersCount: 37,
-    newClients: 25,
-    returningClients: 10,
-    clientsDelta: '↑ 25% до мин. кварталу',
-    totalActiveClients: 35,
-    leadConversionPct: 41,
-    leadsToOrdersText: '17 лідів → 7 замовлень',
-    leadsInWorkText: 'ще в роботі 9 · відмов 1',
-    weeklyBars: [
-      { label: '29 вер', value: 85000 },
-      { label: '6 жов', value: 112000 },
-      { label: '13 жов', value: 148000 },
-      { label: '20 жов', value: 162000 },
-      { label: '27 жов', value: 124000 },
-      { label: '3 лис', value: 215000 },
-      { label: '10 лис', value: 195000 },
-      { label: '17 лис', value: 158000 },
-      { label: '24 лис', value: 187000 },
-      { label: '30 лис', value: 424338 },
-      { label: '7 гру', value: 205000, isCurrent: true },
-    ],
-    avgWeeklyRevenue: 164603,
-    bestWeekAmount: 424338,
-    bestWeekLabel: 'найкращий: 30 лист – 6 груд',
-  },
-  year: {
-    periodLabel: 'Період: 01.01 – 08.12 · порівнюємо з 2025 роком',
-    comparisonChip: 'до мин. року',
-    revenue: 6840920,
-    revenueDelta: '↑ 34% до мин. року',
-    ordersCount: 248,
-    ordersDelta: '↑ 28% до мин. року',
-    ordersPrevCount: 194,
-    netProfit: 2291708,
-    profitDelta: '↑ 41% до мин. року',
-    marginText: 'маржа 33,5% · була 27,8%',
-    avgCheck: 27584,
-    avgCheckDelta: '↑ 5% до мин. року',
-    avgCheckPrev: 26310,
-    paymentsReceived: 6512400,
-    paymentsDelta: '↑ 39% до мин. року',
-    receivables: 205708,
-    debtOrdersCount: 37,
-    newClients: 64,
-    returningClients: 42,
-    clientsDelta: '↑ 31% до мин. року',
-    totalActiveClients: 106,
-    leadConversionPct: 44,
-    leadsToOrdersText: '112 лідів → 49 замовлень',
-    leadsInWorkText: 'ще в роботі 17 · відмов 8',
-    weeklyBars: [
-      { label: 'Лют', value: 380000 },
-      { label: 'Бер', value: 440000 },
-      { label: 'Кві', value: 520000 },
-      { label: 'Тра', value: 640000 },
-      { label: 'Чер', value: 780000 },
-      { label: 'Лип', value: 890000 },
-      { label: 'Сер', value: 840000 },
-      { label: 'Вер', value: 690000 },
-      { label: 'Жов', value: 620000 },
-      { label: 'Лис', value: 710000 },
-      { label: 'Гру', value: 330920, isCurrent: true },
-    ],
-    avgWeeklyRevenue: 570076,
-    bestWeekAmount: 890000,
-    bestWeekLabel: 'найкращий: липень',
-  },
-};
+export interface DashboardMetricsContext {
+  orders?: Order[];
+  posReceipts?: PosReceipt[];
+  leads?: Lead[];
+  financeOps?: FinanceOperation[];
+  products?: Product[];
+  now?: Date;
+}
 
-export function getDashboardMetricsForPeriod(period: DashboardPeriod): DashboardMetrics {
-  return PERIOD_BASE_DATA[period];
+function getComparisonChipForPeriod(period: DashboardPeriod): string {
+  switch (period) {
+    case 'today':
+      return 'за сьогодні';
+    case 'week':
+      return 'за 7 днів';
+    case 'month':
+      return 'за місяць';
+    case 'quarter':
+      return 'за квартал';
+    case 'year':
+      return 'за рік';
+  }
+}
+
+function getPeriodDateRange(
+  period: DashboardPeriod,
+  now: Date
+): { fromIso: string; toIso: string; label: string } {
+  const b = getPeriodBounds(period, now);
+  return {
+    fromIso: b.fromIso,
+    toIso: b.toIso,
+    label: `Період: ${formatShortUkFromIso(b.fromIso)} – ${formatShortUkFromIso(b.toIso)} · реальні операції`,
+  };
+}
+
+function estimateOrderCogs(order: Order, products: Product[]): number {
+  if (!order.lines || order.lines.length === 0) return 0;
+  return order.lines.reduce((sum, line) => {
+    const prod = products.find((p) => p.id === line.productId || p.code1C === line.productId);
+    const unitCost = prod?.costPrice ?? 0;
+    return sum + unitCost * line.qty;
+  }, 0);
+}
+
+function estimateReceiptCogs(receipt: PosReceipt, products: Product[]): number {
+  return receipt.items.reduce((sum, item) => {
+    const prod = products.find(
+      (p) => p.id === item.productId || p.code1C === item.productId || p.name === item.name
+    );
+    const unitCost = prod?.costPrice ?? 0;
+    return sum + unitCost * item.qty;
+  }, 0);
+}
+
+export function getDashboardMetricsForPeriod(
+  period: DashboardPeriod,
+  ctx: DashboardMetricsContext = {}
+): DashboardMetrics {
+  const now = ctx.now ?? new Date();
+  const range = getPeriodDateRange(period, now);
+  const comparisonChip = getComparisonChipForPeriod(period);
+  const bucketColumns = getPeriodBucketColumns(
+    period === 'year' ? 'quarter' : period,
+    now
+  );
+
+  const orders = (ctx.orders ?? []).filter((o) => {
+    if (o.stage === 'cancelled' || o.stage === 'defect') return false;
+    const iso = o.isoDate ?? parseFlexibleDateToIso(o.date, now);
+    return isIsoInRange(iso, range.fromIso, range.toIso);
+  });
+
+  const posReceipts = (ctx.posReceipts ?? []).filter((r) => {
+    const iso = r.isoDate ?? parseFlexibleDateToIso(r.date, now);
+    return isIsoInRange(iso, range.fromIso, range.toIso);
+  });
+
+  const leads = (ctx.leads ?? []).filter((l) => {
+    const iso = l.isoDate ?? parseFlexibleDateToIso(l.date, now);
+    return isIsoInRange(iso, range.fromIso, range.toIso);
+  });
+
+  const financeOps = (ctx.financeOps ?? []).filter((op) => {
+    if (op.terminalStatus === 'DECLINED') return false;
+    const iso = op.isoDate ?? parseFlexibleDateToIso(op.date, now);
+    return isIsoInRange(iso, range.fromIso, range.toIso);
+  });
+
+  const products = ctx.products ?? [];
+
+  const ordersRev = orders.reduce((s, o) => s + o.amount, 0);
+  const receiptsRev = posReceipts.reduce((s, r) => s + r.total, 0);
+  const revenue = Math.round((ordersRev + receiptsRev) * 100) / 100;
+
+  const totalDocsCount = orders.length + posReceipts.length;
+  const cogs =
+    orders.reduce((s, o) => s + estimateOrderCogs(o, products), 0) +
+    posReceipts.reduce((s, r) => s + estimateReceiptCogs(r, products), 0);
+
+  const operatingOutflows = financeOps
+    .filter((op) => op.type === 'Витрата' || op.amount < 0)
+    .reduce((s, op) => s + Math.abs(op.amount), 0);
+
+  const netProfit = Math.round((revenue - cogs - operatingOutflows) * 100) / 100;
+  const marginPct = revenue > 0 ? Math.round((netProfit / revenue) * 1000) / 10 : 0;
+  const avgCheck = totalDocsCount > 0 ? Math.round((revenue / totalDocsCount) * 100) / 100 : 0;
+
+  const paidOrdersAmount = orders
+    .filter((o) => o.paymentStatus === 'paid')
+    .reduce((s, o) => s + o.amount, 0);
+  const paymentsReceived = Math.round((paidOrdersAmount + receiptsRev) * 100) / 100;
+
+  const debtOrders = orders.filter((o) => o.debtAmount > 0);
+  const receivables = Math.round(debtOrders.reduce((s, o) => s + o.debtAmount, 0) * 100) / 100;
+
+  const uniqueClientIds = new Set(orders.map((o) => o.clientId).filter(Boolean));
+  const newClients = uniqueClientIds.size;
+  const returningClients = Math.max(0, orders.length - newClients);
+
+  const wonLeads = leads.filter((l) => l.stage === 'won').length;
+  const lostLeads = leads.filter((l) => l.stage === 'lost').length;
+  const inWorkLeads = leads.filter((l) => l.stage !== 'won' && l.stage !== 'lost').length;
+  const leadConversionPct = leads.length > 0 ? Math.round((wonLeads / leads.length) * 100) : 0;
+
+  const weeklyBars = bucketColumns.map((col, idx) => {
+    const colOrdersRev = orders
+      .filter((o) => isIsoInRange(o.isoDate ?? parseFlexibleDateToIso(o.date, now), col.fromIso, col.toIso))
+      .reduce((s, o) => s + o.amount, 0);
+    const colReceiptsRev = posReceipts
+      .filter((r) => isIsoInRange(r.isoDate ?? parseFlexibleDateToIso(r.date, now), col.fromIso, col.toIso))
+      .reduce((s, r) => s + r.total, 0);
+    // When period === 'today', bucket columns share todayIso; place today's total in the active last column
+    const val =
+      period === 'today'
+        ? idx === bucketColumns.length - 1
+          ? revenue
+          : 0
+        : Math.round((colOrdersRev + colReceiptsRev) * 100) / 100;
+    return {
+      label: col.label,
+      value: val,
+      isCurrent: idx === bucketColumns.length - 1,
+    };
+  });
+
+  const avgWeeklyRevenue =
+    weeklyBars.length > 0
+      ? Math.round((weeklyBars.reduce((s, b) => s + b.value, 0) / weeklyBars.length) * 100) / 100
+      : 0;
+  const bestBar = weeklyBars.reduce(
+    (best, cur) => (cur.value > best.value ? cur : best),
+    weeklyBars[0] ?? { label: '—', value: 0 }
+  );
+
+  return {
+    periodLabel: range.label,
+    comparisonChip,
+    revenue,
+    revenueDelta: revenue > 0 ? `${totalDocsCount} опер. у періоді` : 'немає продажів',
+    ordersCount: totalDocsCount,
+    ordersDelta: `${orders.length} зам. · ${posReceipts.length} чек.`,
+    ordersPrevCount: 0,
+    netProfit,
+    profitDelta: revenue > 0 ? `маржа ${marginPct.toFixed(1).replace('.', ',')}%` : 'без операцій',
+    marginText: `маржа ${marginPct.toFixed(1).replace('.', ',')}%`,
+    avgCheck,
+    avgCheckDelta: totalDocsCount > 0 ? 'за реальними чеками' : 'немає чеків',
+    avgCheckPrev: 0,
+    paymentsReceived,
+    paymentsDelta: paymentsReceived > 0 ? 'підтверджено оплатами' : '0 надходжень',
+    receivables,
+    debtOrdersCount: debtOrders.length,
+    newClients,
+    returningClients,
+    clientsDelta: totalDocsCount > 0 ? `${uniqueClientIds.size} у замовленнях` : '0 клієнтів',
+    totalActiveClients: uniqueClientIds.size,
+    leadConversionPct,
+    leadsToOrdersText: `${leads.length} лідів → ${wonLeads} замовлень`,
+    leadsInWorkText: `у роботі ${inWorkLeads} · відмов ${lostLeads}`,
+    weeklyBars,
+    avgWeeklyRevenue,
+    bestWeekAmount: bestBar?.value ?? 0,
+    bestWeekLabel: bestBar && bestBar.value > 0 ? `пік: ${bestBar.label}` : 'пік: —',
+  };
 }
 
 export function getOrderProgressForStage(stage: OrderStage): number {
@@ -462,11 +456,13 @@ export function createOrderFromLeadData(
       lead.clientName.toLowerCase().includes(c.name.toLowerCase())
   );
 
+  const todayIso = getTodayIso();
   return {
     id: `ord-${Date.now()}`,
     number: `№${nextOrderNumber}`,
-    date: '08.12',
-    readinessDate: '11.12.2026',
+    date: formatTodayShortUk(),
+    isoDate: todayIso,
+    readinessDate: formatDateUkFromIso(addDaysIso(todayIso, 3)),
     clientId: matchedClient?.id ?? 'cl-new',
     clientName: matchedClient?.name ?? lead.clientName,
     stage: 'new',
@@ -692,65 +688,21 @@ export function canAccessScreen(
   return def.allowedScreens.includes(screen);
 }
 
-const PERIOD_SCALE: Record<DashboardPeriod, number> = {
-  today: 0.04,
-  week: 0.24,
-  month: 0.28,
-  quarter: 1,
-  year: 3.7,
-};
-
 interface OutletProfileConfig {
-  share: number;
-  seededSum: number;
-  seededCount: number;
-  cardPct: number;
-  cashPct: number;
-  deltaPct: string;
-  avgSec: number;
-  topBeer: string;
-  snacksPct: string;
   kasaTitle: string;
   color: string;
 }
 
 const OUTLET_STAT_CONFIG: Record<RetailOutlet, OutletProfileConfig> = {
   'Точка «Центр»': {
-    share: 0.44,
-    seededSum: 1618,
-    seededCount: 3,
-    cardPct: 58,
-    cashPct: 42,
-    deltaPct: '↑ 17%',
-    avgSec: 52,
-    topBeer: 'Львівське світле',
-    snacksPct: '64%',
     kasaTitle: 'Каса №1',
     color: '#1FA4DC',
   },
   'Точка «Таїрова»': {
-    share: 0.33,
-    seededSum: 1213,
-    seededCount: 2,
-    cardPct: 64,
-    cashPct: 36,
-    deltaPct: '↑ 14%',
-    avgSec: 48,
-    topBeer: 'Чернігівське Біле',
-    snacksPct: '69%',
     kasaTitle: 'Каса №2',
     color: '#12141A',
   },
   'Точка «Привоз»': {
-    share: 0.23,
-    seededSum: 795,
-    seededCount: 2,
-    cardPct: 49,
-    cashPct: 51,
-    deltaPct: '↑ 11%',
-    avgSec: 44,
-    topBeer: 'Одеський Пільзнер',
-    snacksPct: '57%',
     kasaTitle: 'Каса №3',
     color: '#3F9B5B',
   },
@@ -763,8 +715,11 @@ export interface ClassStatsContext {
   posReceipts: PosReceipt[];
   shipments?: WarehouseShipment[];
   leads?: Lead[];
+  financeOps?: FinanceOperation[];
+  receipts?: WarehouseReceipt[];
   userOutlet?: RetailOutlet;
   selectedLocation?: string;
+  now?: Date;
 }
 
 function distributeTotalAcrossBars(
@@ -773,11 +728,10 @@ function distributeTotalAcrossBars(
 ): number[] {
   if (bars.length === 0) return [];
   const safeTotal = Math.max(0, Math.round(total));
+  if (safeTotal === 0) return bars.map(() => 0);
   const sumWeights = bars.reduce((s, b) => s + Math.max(0, b.value), 0);
   if (sumWeights <= 0) {
-    const base = Math.floor(safeTotal / bars.length);
-    const rem = safeTotal - base * bars.length;
-    return bars.map((_, i) => base + (i === bars.length - 1 ? rem : 0));
+    return bars.map((_, i) => (i === bars.length - 1 ? safeTotal : 0));
   }
   const raw = bars.map((b) => (Math.max(0, b.value) / sumWeights) * safeTotal);
   const floored = raw.map((v) => Math.floor(v));
@@ -815,20 +769,31 @@ function buildRetailOutletStats(
   context: ClassStatsContext,
   classId: EmployeeClassId = 'cashier'
 ): ClassHomeStats {
-  const m = getDashboardMetricsForPeriod(period);
-  const scale = PERIOD_SCALE[period];
+  const now = context.now ?? new Date();
+  const range = getPeriodDateRange(period, now);
+  const bucketColumns = getPeriodBucketColumns(period === 'year' ? 'quarter' : period, now);
   const cfg = OUTLET_STAT_CONFIG[outlet];
 
-  const outletReceipts = context.posReceipts.filter((r) => r.outlet === outlet);
-  const outletReceiptsSum = outletReceipts.reduce((s, r) => s + r.total, 0);
-  const extraSum = Math.max(0, outletReceiptsSum - cfg.seededSum);
-  const extraCount = outletReceipts.length - cfg.seededCount;
+  const allInPeriodReceipts = context.posReceipts.filter((r) => {
+    const iso = r.isoDate ?? parseFlexibleDateToIso(r.date, now);
+    return isIsoInRange(iso, range.fromIso, range.toIso);
+  });
+  const outletReceipts = allInPeriodReceipts.filter((r) => r.outlet === outlet);
+  const outletRevenue = Math.round(outletReceipts.reduce((s, r) => s + r.total, 0) * 100) / 100;
+  const outletChecks = outletReceipts.length;
+  const outletAvgCheck = outletChecks > 0 ? Math.round((outletRevenue / outletChecks) * 100) / 100 : 0;
 
-  const totalNetworkBase = 562235;
-  const outletRevenue = Math.round(totalNetworkBase * cfg.share * scale) + extraSum;
-  const outletChecks = Math.max(2, Math.round(1482 * cfg.share * scale) + extraCount);
-  const outletAvgCheck = Math.round(outletRevenue / Math.max(1, outletChecks));
-  const outletLitres = Math.round(5420 * cfg.share * scale);
+  const outletLitres =
+    Math.round(
+      outletReceipts.reduce(
+        (s, r) => s + r.items.filter((i) => i.unit === 'л').reduce((q, i) => q + i.qty, 0),
+        0
+      ) * 10
+    ) / 10;
+
+  const cardCount = outletReceipts.filter((r) => r.paymentMethod === 'Картка').length;
+  const cardPct = outletChecks > 0 ? Math.round((cardCount / outletChecks) * 100) : 0;
+  const cashPct = outletChecks > 0 ? 100 - cardPct : 0;
 
   const outletOffline = outletReceipts.filter((r) => r.offlineSaved).length;
   const outletPending1C = outletReceipts.filter((r) => !r.exportedTo1C).length;
@@ -842,32 +807,48 @@ function buildRetailOutletStats(
     (t) => !t.completed && t.isOverdue && t.location === outlet
   ).length;
 
-  const outletBars = m.weeklyBars.map((b, idx) => {
-    const baseVal = Math.round(b.value * 0.31 * cfg.share);
-    const isLast = b.isCurrent || idx === m.weeklyBars.length - 1;
+  const outletBars = bucketColumns.map((col, idx) => {
+    const colRev =
+      period === 'today'
+        ? idx === bucketColumns.length - 1
+          ? outletRevenue
+          : 0
+        : outletReceipts
+            .filter((r) => isIsoInRange(r.isoDate ?? parseFlexibleDateToIso(r.date, now), col.fromIso, col.toIso))
+            .reduce((s, r) => s + r.total, 0);
     return {
-      ...b,
-      value: isLast ? baseVal + extraSum : baseVal,
+      label: col.label,
+      value: Math.round(colRev * 100) / 100,
+      isCurrent: idx === bucketColumns.length - 1,
     };
   });
+
   const outletRevSeries = buildSparklineFromValues(
     outletBars,
     outletBars.map((b) => b.value),
     (v) => formatCurrencyUk(v)
   );
-  const outletCheckCounts = distributeTotalAcrossBars(outletChecks, outletBars);
+  const outletCheckCounts = bucketColumns.map((col, idx) => {
+    if (period === 'today') return idx === bucketColumns.length - 1 ? outletChecks : 0;
+    return outletReceipts.filter((r) =>
+      isIsoInRange(r.isoDate ?? parseFlexibleDateToIso(r.date, now), col.fromIso, col.toIso)
+    ).length;
+  });
   const outletChecksSeries = buildSparklineFromValues(
     outletBars,
     outletCheckCounts,
     (v) => `${formatNumberUk(v)} чек.`
   );
 
+  const networkTotal = allInPeriodReceipts.reduce((s, r) => s + r.total, 0);
+  const outletNetworkPct = networkTotal > 0 ? Math.round((outletRevenue / networkTotal) * 100) : 0;
+
   return {
     classId,
     activeLocation: outlet,
     sectionTitle: `Каса POS · ${outlet}`,
     sectionSubtitle: `${cfg.kasaTitle} · продажі, чеки та задачі саме цієї локації`,
-    periodLabel: m.periodLabel,
+    periodLabel: range.label,
     chartTitle: `Виторг локації: ${outlet}`,
     chartTargetScreen: classId === 'cashier' ? 'pos' : 'finance',
     chartSummary: [
@@ -881,8 +862,8 @@ function buildRetailOutletStats(
         id: 'pos_rev',
         label: `Виторг (${outlet.replace('Точка ', '')})`,
         valueText: formatCurrencyUk(outletRevenue),
-        deltaText: `${cfg.deltaPct} ${m.comparisonChip}`,
-        subText: `${formatNumberUk(outletChecks)} чеків на локації`,
+        deltaText: `${outletChecks} чеків у періоді`,
+        subText: outletRevenue > 0 ? 'реальний виторг з бази та каси' : 'ще немає продажів на точці',
         isHero: true,
         ...outletRevSeries,
       },
@@ -890,21 +871,21 @@ function buildRetailOutletStats(
         id: 'pos_avg',
         label: 'Середній чек точки',
         valueText: formatCurrencyUk(outletAvgCheck),
-        deltaText: '↑ 8% до вчора',
+        deltaText: outletChecks > 0 ? `${outletChecks} чек.` : '0 чеків',
         subText: `${cfg.kasaTitle} · пиво + снеки`,
       },
       {
         id: 'pos_receipts',
         label: 'Чеки локації',
         valueText: formatNumberUk(outletChecks),
-        deltaText: `${cfg.deltaPct} ${m.comparisonChip}`,
-        subText: `середній час чеку ${cfg.avgSec} сек`,
+        deltaText: outletChecks > 0 ? 'підтверджено' : 'очікує продажів',
+        subText: `вивантажено в 1С: ${outletChecks - outletPending1C}`,
         ...outletChecksSeries,
       },
       {
         id: 'pay_split',
         label: 'Картка / Готівка',
-        valueText: `${cfg.cardPct}% / ${cfg.cashPct}%`,
+        valueText: `${cardPct}% / ${cashPct}%`,
         deltaText: `${outletReceipts.length} чеків у журналі`,
         subText: `оплата по ${outlet.replace('Точка ', '')}`,
       },
@@ -919,7 +900,7 @@ function buildRetailOutletStats(
         id: 'litres_sold',
         label: 'Налито на точці',
         valueText: formatQtyUk(outletLitres, 'л'),
-        subText: `лідер: ${cfg.topBeer}`,
+        subText: outletLitres > 0 ? 'за проведеними чеками' : 'продажів розливу ще не було',
       },
       {
         id: 'outlet_low',
@@ -934,32 +915,26 @@ function buildRetailOutletStats(
         valueText: `${outletOpenTasks} відкр.`,
         subText:
           outletOverdueTasks > 0
-            ? `${outletOverdueTasks} прострочена · снеки ${cfg.snacksPct}`
-            : `усі в графіку · снеки ${cfg.snacksPct}`,
+            ? `${outletOverdueTasks} прострочена`
+            : 'усі в графіку',
         tone: outletOverdueTasks > 0 ? 'warning' : 'success',
       },
     ],
     panelTitle: 'Частка локацій мережі',
     panelSubtitle: `активна: ${outlet}`,
     panelTargetScreen: classId === 'cashier' ? 'pos' : 'finance',
-    panelSummaryText: `${formatCurrencyUk(outletRevenue)} — ${Math.round(
-      cfg.share * 100
-    )}% роздробу мережі`,
+    panelSummaryText: `${formatCurrencyUk(outletRevenue)} — ${outletNetworkPct}% роздробу мережі`,
     breakdown: RETAIL_OUTLETS.map((ro) => {
       const roCfg = OUTLET_STAT_CONFIG[ro];
-      const roRev =
-        Math.round(totalNetworkBase * roCfg.share * scale) +
-        Math.max(
-          0,
-          context.posReceipts
-            .filter((r) => r.outlet === ro)
-            .reduce((s, r) => s + r.total, 0) - roCfg.seededSum
-        );
+      const roRev = allInPeriodReceipts
+        .filter((r) => r.outlet === ro)
+        .reduce((s, r) => s + r.total, 0);
+      const roPct = networkTotal > 0 ? Math.round((roRev / networkTotal) * 100) : 0;
       return {
         label: `${ro} (${roCfg.kasaTitle})${ro === outlet ? ' · ваша' : ''}`,
-        subLabel: `${Math.round(roCfg.share * 100)}% роздрібного потоку`,
+        subLabel: `${roPct}% роздрібного потоку`,
         amountText: formatCurrencyUk(roRev),
-        pct: Math.round(roCfg.share * 100),
+        pct: roPct,
         color: roCfg.color,
       };
     }),
@@ -971,13 +946,19 @@ export function getClassHomeStats(
   period: DashboardPeriod,
   context: ClassStatsContext
 ): ClassHomeStats {
-  const m = getDashboardMetricsForPeriod(period);
-  const scale = PERIOD_SCALE[period];
+  const m = getDashboardMetricsForPeriod(period, {
+    orders: context.orders,
+    posReceipts: context.posReceipts,
+    leads: context.leads,
+    financeOps: context.financeOps,
+    products: context.products,
+    now: context.now,
+  });
 
   const liveActiveOrders = context.orders.filter(
-    (o) => o.stage !== 'delivered' && o.stage !== 'cancelled'
+    (o) => o.stage !== 'delivered' && o.stage !== 'cancelled' && o.stage !== 'defect'
   );
-  const liveDebtOrders = context.orders.filter((o) => o.debtAmount > 0);
+  const liveDebtOrders = context.orders.filter((o) => o.debtAmount > 0 && o.stage !== 'cancelled');
   const liveReceivables = liveDebtOrders.reduce((s, o) => s + o.debtAmount, 0);
 
   const liveLowStock = context.products.filter(
@@ -986,14 +967,17 @@ export function getClassHomeStats(
   const totalWarehouseLitres = context.products
     .filter((p) => p.unit === 'л')
     .reduce((s, p) => s + p.stockWarehouse, 0);
-  const totalWarehouseKg = Math.round(
-    context.products
-      .filter((p) => p.unit === 'кг' || p.unit === '50 г')
-      .reduce((s, p) => s + (p.unit === '50 г' ? p.stockWarehouse * 0.05 : p.stockWarehouse), 0) * 10
-  ) / 10;
+  const totalWarehouseKg =
+    Math.round(
+      context.products
+        .filter((p) => p.unit === 'кг' || p.unit === '50 г')
+        .reduce((s, p) => s + (p.unit === '50 г' ? p.stockWarehouse * 0.05 : p.stockWarehouse), 0) * 10
+    ) / 10;
+  const totalBottledUnits = context.products
+    .filter((p) => p.unit === 'шт')
+    .reduce((s, p) => s + p.stockWarehouse, 0);
 
   const pending1CReceipts = context.posReceipts.filter((r) => !r.exportedTo1C).length;
-  const openTasks = context.tasks.filter((t) => !t.completed).length;
 
   if (classId === 'owner') {
     const selectedLoc = context.selectedLocation;
@@ -1021,8 +1005,22 @@ export function getClassHomeStats(
     const ownerOrdersSeries = buildSparklineFromValues(
       m.weeklyBars,
       ownerOrderCounts,
-      (v) => `${formatNumberUk(v)} зам.`
+      (v) => `${formatNumberUk(v)} опер.`
     );
+
+    const activeTotalAmount = liveActiveOrders.reduce((s, o) => s + o.amount, 0);
+    const newOrders = liveActiveOrders.filter((o) => o.stage === 'new');
+    const invoiceOrders = liveActiveOrders.filter(
+      (o) => o.stage === 'invoice' || o.stage === 'awaiting_payment'
+    );
+    const inWorkOrders = liveActiveOrders.filter(
+      (o) =>
+        o.stage !== 'new' &&
+        o.stage !== 'invoice' &&
+        o.stage !== 'awaiting_payment'
+    );
+    const sumAmt = (arr: Order[]) => arr.reduce((s, o) => s + o.amount, 0);
+    const pctAmt = (amt: number) => (activeTotalAmount > 0 ? Math.round((amt / activeTotalAmount) * 100) : 0);
 
     return {
       classId: 'owner',
@@ -1030,11 +1028,11 @@ export function getClassHomeStats(
       sectionTitle: 'Бізнес',
       sectionSubtitle: 'замовлення, гроші, клієнти · усі локації',
       periodLabel: m.periodLabel,
-      chartTitle: 'Виручка по тижнях',
+      chartTitle: 'Виручка по періодах',
       chartTargetScreen: 'finance',
       chartSummary: [
         { label: 'за період', valueText: formatCurrencyUk(m.revenue) },
-        { label: 'у середньому за тиждень', valueText: formatCurrencyUk(m.avgWeeklyRevenue) },
+        { label: 'у середньому за інтервал', valueText: formatCurrencyUk(m.avgWeeklyRevenue) },
         { label: m.bestWeekLabel, valueText: formatCurrencyUk(m.bestWeekAmount) },
       ],
       chartBars: m.weeklyBars,
@@ -1044,7 +1042,7 @@ export function getClassHomeStats(
           label: 'Виручка',
           valueText: formatCurrencyUk(m.revenue),
           deltaText: m.revenueDelta,
-          subText: `${m.ordersCount} замовлень періоду`,
+          subText: `${m.ordersCount} операцій періоду`,
           isHero: true,
           ...ownerRevSeries,
         },
@@ -1057,10 +1055,10 @@ export function getClassHomeStats(
         },
         {
           id: 'orders',
-          label: 'Замовлень',
+          label: 'Продажі / Чеки',
           valueText: String(m.ordersCount),
           deltaText: m.ordersDelta,
-          subText: `мин. період: ${m.ordersPrevCount}`,
+          subText: `за період`,
           ...ownerOrdersSeries,
         },
         {
@@ -1068,7 +1066,7 @@ export function getClassHomeStats(
           label: 'Середній чек',
           valueText: formatCurrencyUk(m.avgCheck),
           deltaText: m.avgCheckDelta,
-          subText: `мин. період: ${formatCurrencyUk(m.avgCheckPrev)}`,
+          subText: m.ordersCount > 0 ? 'на 1 оплачений документ' : 'немає проведених документів',
         },
         {
           id: 'payments',
@@ -1082,12 +1080,12 @@ export function getClassHomeStats(
           label: 'Післяплата',
           valueText: formatCurrencyUk(liveReceivables),
           subText: `${liveDebtOrders.length} замовлень при отриманні`,
-          tone: 'warning',
+          tone: liveReceivables > 0 ? 'warning' : 'success',
         },
         {
           id: 'clients',
           label: 'Клієнти',
-          valueText: `${m.newClients} нових / ${m.returningClients} повт.`,
+          valueText: `${m.newClients} актив. / ${m.returningClients} повт.`,
           deltaText: m.clientsDelta,
           subText: `усього ${m.totalActiveClients} клієнтів із замовленнями`,
         },
@@ -1101,28 +1099,27 @@ export function getClassHomeStats(
       panelTitle: 'Воронка',
       panelSubtitle: 'відкриті зараз',
       panelTargetScreen: 'orders',
-      panelSummaryText: `${liveActiveOrders.length} замовлень на ${formatCurrencyUk(
-        liveActiveOrders.reduce((s, o) => s + o.amount, 0)
-      )}`,
+      panelSummaryText: `${liveActiveOrders.length} замовлень на ${formatCurrencyUk(activeTotalAmount)}`,
       breakdown: [
         {
           label: 'Нові',
-          subLabel: 'післяплата 950 грн',
-          amountText: '1 490 грн',
-          pct: 12,
+          subLabel: `${newOrders.length} замовлень`,
+          amountText: formatCurrencyUk(sumAmt(newOrders)),
+          pct: pctAmt(sumAmt(newOrders)),
           color: '#1FA4DC',
         },
         {
           label: 'Чек / оплата',
-          amountText: '0 грн',
-          pct: 0,
+          subLabel: `${invoiceOrders.length} замовлень`,
+          amountText: formatCurrencyUk(sumAmt(invoiceOrders)),
+          pct: pctAmt(sumAmt(invoiceOrders)),
           color: '#D93829',
         },
         {
           label: 'У роботі',
-          subLabel: 'післяплата 3 020 грн',
-          amountText: '6 084 грн',
-          pct: 62,
+          subLabel: `${inWorkOrders.length} замовлень`,
+          amountText: formatCurrencyUk(sumAmt(inWorkOrders)),
+          pct: pctAmt(sumAmt(inWorkOrders)),
           color: '#E5A924',
         },
       ],
@@ -1130,31 +1127,39 @@ export function getClassHomeStats(
   }
 
   if (classId === 'warehouse_keeper') {
-    const shippedLitres = Math.round(4860 * scale);
-    const shippedKegs = Math.max(4, Math.round(shippedLitres / 30));
-    const snacksKg = Math.round(640 * scale);
-    const pendingShipments = (context.shipments ?? []).filter((s) => s.stage !== 'shipped').length;
+    const shipments = context.shipments ?? [];
+    const shippedShipments = shipments.filter((s) => s.stage === 'shipped' || s.stage === 'accepted');
+    const shippedLitres = shippedShipments.reduce(
+      (sum, sh) =>
+        sum + sh.items.filter((i) => i.unit === 'л').reduce((q, i) => q + i.qty, 0),
+      0
+    );
+    const shippedKegs = Math.round(shippedLitres / 30);
+    const snacksKg =
+      Math.round(
+        shippedShipments.reduce(
+          (sum, sh) =>
+            sum +
+            sh.items
+              .filter((i) => i.unit === 'кг' || i.unit === '50 г')
+              .reduce((q, i) => q + (i.unit === '50 г' ? i.qty * 0.05 : i.qty), 0),
+          0
+        ) * 10
+      ) / 10;
+    const pendingShipments = shipments.filter((s) => s.stage === 'new' || s.stage === 'picking').length;
+    const receiptsCount = (context.receipts ?? []).length;
 
-    const whBars = m.weeklyBars.map((b) => ({
+    const whBars = m.weeklyBars.map((b, idx) => ({
       ...b,
-      value: Math.round(b.value / 35),
+      value: idx === m.weeklyBars.length - 1 ? shippedLitres : 0,
     }));
     const whLitresSeries = buildSparklineFromValues(
       whBars,
       whBars.map((b) => b.value),
       (v) => formatQtyUk(v, 'л')
     );
-    const maxWhBar = Math.max(...whBars.map((b) => b.value), 1);
-    const whSlaValues = whBars.map((b, idx) =>
-      idx === whBars.length - 1
-        ? 98.4
-        : Number((95.4 + (b.value / maxWhBar) * 3.4).toFixed(1))
-    );
-    const whOnTimeSeries = buildSparklineFromValues(
-      whBars,
-      whSlaValues,
-      (v) => `${v.toFixed(1).replace('.', ',')}%`
-    );
+    const totalShipments = shipments.length;
+    const onTimePct = totalShipments > 0 ? Math.round((shippedShipments.length / totalShipments) * 100) : 0;
 
     return {
       classId: 'warehouse_keeper',
@@ -1167,7 +1172,7 @@ export function getClassHomeStats(
       chartSummary: [
         { label: 'відвантажено пива', valueText: formatQtyUk(shippedLitres, 'л') },
         { label: 'кег по 30 л', valueText: `${shippedKegs} шт` },
-        { label: 'заявок на збірці', valueText: `${Math.max(1, pendingShipments)} рейси` },
+        { label: 'заявок на збірці', valueText: `${pendingShipments}` },
       ],
       chartBars: whBars,
       kpis: [
@@ -1175,7 +1180,7 @@ export function getClassHomeStats(
           id: 'shipped_l',
           label: 'Відвантажено розливу',
           valueText: formatQtyUk(shippedLitres, 'л'),
-          deltaText: `↑ 14% ${m.comparisonChip}`,
+          deltaText: `${shippedShipments.length} рейсів`,
           subText: `${shippedKegs} кег по 30 л скомплектовано`,
           isHero: true,
           ...whLitresSeries,
@@ -1190,18 +1195,17 @@ export function getClassHomeStats(
         },
         {
           id: 'on_time',
-          label: 'Відправка вчасно',
-          valueText: '98,4%',
-          deltaText: '↑ 1,2% до норми',
+          label: 'Виконано рейсів',
+          valueText: `${onTimePct}%`,
+          deltaText: `${shippedShipments.length} з ${totalShipments}`,
           subText: 'доставка на власні роздрібні точки',
-          ...whOnTimeSeries,
         },
         {
           id: 'low_stock',
           label: 'Критичні позиції',
           valueText: `${liveLowStock.length} поз.`,
           subText: 'нижче мінімуму на складі / точках',
-          tone: 'warning',
+          tone: liveLowStock.length > 0 ? 'warning' : 'success',
         },
         {
           id: 'snacks_stock',
@@ -1212,22 +1216,22 @@ export function getClassHomeStats(
         {
           id: 'picking_queue',
           label: 'Черга комплектації',
-          valueText: `${Math.max(1, pendingShipments)} рейси`,
-          subText: 'Точка «Таїрова» та Точка «Привоз»',
+          valueText: `${pendingShipments}`,
+          subText: pendingShipments > 0 ? 'активні заявки на збірці' : 'черга порожня',
         },
         {
           id: 'pick_speed',
-          label: 'Час збірки рейсу',
-          valueText: '24 хв',
-          deltaText: '↓ 6 хв швидше',
-          subText: 'стандарт холодної зони ≤ 30 хв',
+          label: 'Пляшкове на складі',
+          valueText: `${totalBottledUnits} шт`,
+          deltaText: 'Стелаж B',
+          subText: 'актуальний складський залишок',
           tone: 'success',
         },
         {
           id: 'suppliers_in',
           label: 'Прихід від заводів',
-          valueText: `${Math.max(2, Math.round(18 * scale))} накл.`,
-          subText: 'основна поставка: Львів, Чернігів',
+          valueText: `${receiptsCount} накл.`,
+          subText: 'проведених накладних на склад',
         },
       ],
       panelTitle: 'Завантаження зон зберігання',
@@ -1242,21 +1246,21 @@ export function getClassHomeStats(
           label: 'Холодна зона A (Кеги 30 л)',
           subLabel: 'температура +4°C · норма',
           amountText: formatQtyUk(totalWarehouseLitres, 'л'),
-          pct: 76,
+          pct: totalWarehouseLitres > 0 ? 75 : 0,
           color: '#1FA4DC',
         },
         {
-          label: 'Стелаж B (Пляшкове 0,5 л)',
-          subLabel: 'у ящиках по 12 пляшок',
-          amountText: '768 шт',
-          pct: 58,
+          label: 'Стелаж B (Пляшкове)',
+          subLabel: 'у ящиках на головному складі',
+          amountText: `${totalBottledUnits} шт`,
+          pct: totalBottledUnits > 0 ? 60 : 0,
           color: '#004B9B',
         },
         {
           label: 'Стелаж C/D (Риба та снеки)',
-          subLabel: 'потребує фісташок (3 кг)',
+          subLabel: 'вагові позиції 50 г / кг',
           amountText: formatQtyUk(totalWarehouseKg, 'кг'),
-          pct: 34,
+          pct: totalWarehouseKg > 0 ? 45 : 0,
           color: '#E5A924',
         },
       ],
@@ -1269,12 +1273,19 @@ export function getClassHomeStats(
   }
 
   // accountant
-  const taxAmount = Math.round(m.revenue * 0.06);
-  const costOfGoods = Math.round(m.revenue * 0.618);
+  const taxAmount = Math.round(m.revenue * 0.06 * 100) / 100;
+  const costOfGoods = Math.round((m.revenue - m.netProfit) * 100) / 100;
   const exportedCount = context.posReceipts.filter((r) => r.exportedTo1C).length;
-  const exportPct = Math.round(
-    (exportedCount / Math.max(1, context.posReceipts.length)) * 100
-  );
+  const exportPct =
+    context.posReceipts.length > 0
+      ? Math.round((exportedCount / context.posReceipts.length) * 100)
+      : 0;
+  const marginPct = m.revenue > 0 ? Math.round((m.netProfit / m.revenue) * 1000) / 10 : 0;
+  const cogsPct = m.revenue > 0 ? Math.round((costOfGoods / m.revenue) * 1000) / 10 : 0;
+  const declinedCount = (context.financeOps ?? []).filter(
+    (op) => op.terminalStatus === 'DECLINED'
+  ).length;
+  const totalDocs = context.orders.length + context.posReceipts.length + (context.financeOps?.length ?? 0);
 
   const accPayValues = distributeTotalAcrossBars(m.paymentsReceived, m.weeklyBars);
   const accPaySeries = buildSparklineFromValues(
@@ -1309,7 +1320,7 @@ export function getClassHomeStats(
         label: 'Оплати на рахунок і касу',
         valueText: formatCurrencyUk(m.paymentsReceived),
         deltaText: m.paymentsDelta,
-        subText: 'усі підтверджені банківські та POS платежі',
+        subText: 'підтверджені банківські та POS платежі',
         isHero: true,
         ...accPaySeries,
       },
@@ -1318,23 +1329,23 @@ export function getClassHomeStats(
         label: 'Оплата при отриманні',
         valueText: formatCurrencyUk(liveReceivables),
         subText: `${liveDebtOrders.length} замовлень очікують звірки`,
-        tone: 'warning',
+        tone: liveReceivables > 0 ? 'warning' : 'success',
       },
       {
         id: 'acc_tax',
         label: 'Єдиний податок (6%)',
         valueText: formatCurrencyUk(taxAmount),
-        deltaText: 'офіційний розрахунок',
+        deltaText: 'від реальної бази',
         subText: `від оподатковуваної бази ${formatCurrencyUk(m.revenue)}`,
         ...accTaxSeries,
       },
       {
         id: 'acc_margin',
         label: 'Рентабельність (маржа)',
-        valueText: '33,9%',
-        deltaText: '↑ 1,1 в.п.',
+        valueText: `${marginPct.toFixed(1).replace('.', ',')}%`,
+        deltaText: m.revenue > 0 ? 'за фактом продажів' : '0 операцій',
         subText: `прибуток ${formatCurrencyUk(m.netProfit)}`,
-        tone: 'success',
+        tone: m.revenue > 0 ? 'success' : 'default',
       },
       {
         id: 'acc_1c',
@@ -1344,51 +1355,343 @@ export function getClassHomeStats(
       },
       {
         id: 'acc_cogs',
-        label: 'Собівартість закупки',
+        label: 'Витрати і собівартість',
         valueText: formatCurrencyUk(costOfGoods),
-        subText: '61,8% від обороту (пиво + снеки)',
+        subText: `${cogsPct.toFixed(1).replace('.', ',')}% від обороту`,
       },
       {
         id: 'acc_docs',
         label: 'Первинні документи',
-        valueText: `${Math.max(8, Math.round(64 * scale))} актів`,
-        subText: 'видаткові та податкові накладні звірено',
+        valueText: `${totalDocs} док.`,
+        subText: 'чеки, замовлення та фіноперації',
       },
       {
         id: 'acc_errors',
-        label: 'Помилки обміну 1С',
-        valueText: '2 події',
-        subText: 'перевірте журнал синхронізації',
-        tone: 'warning',
+        label: 'Відмови терміналу',
+        valueText: `${declinedCount} подій`,
+        subText: declinedCount > 0 ? 'перевірте транзакції карток' : 'відмов терміналу немає',
+        tone: declinedCount > 0 ? 'warning' : 'success',
       },
     ],
     panelTitle: 'Розподіл фінансового потоку',
     panelSubtitle: 'куди пішли кошти періоду',
     panelTargetScreen: 'finance',
-    panelSummaryText: `Обіг ${formatCurrencyUk(m.revenue)} · чистий залишок 33,9%`,
+    panelSummaryText: `Обіг ${formatCurrencyUk(m.revenue)} · чистий залишок ${marginPct.toFixed(1).replace('.', ',')}%`,
     breakdown: [
       {
         label: 'Закупівля пива та снеків',
-        subLabel: '61,8% від виручки',
+        subLabel: `${cogsPct.toFixed(1).replace('.', ',')}% від виручки`,
         amountText: formatCurrencyUk(costOfGoods),
-        pct: 62,
+        pct: Math.min(100, Math.round(cogsPct)),
         color: '#E5A924',
       },
       {
         label: 'Чистий прибуток компанії',
-        subLabel: '33,9% маржа після витрат',
+        subLabel: `${marginPct.toFixed(1).replace('.', ',')}% маржа після витрат`,
         amountText: formatCurrencyUk(m.netProfit),
-        pct: 34,
+        pct: Math.max(0, Math.min(100, Math.round(marginPct))),
         color: '#1FA4DC',
       },
       {
-        label: 'Податок ФОП 6% та логістика',
-        subLabel: 'податок + доставка кур’єром',
+        label: 'Податок ФОП 6%',
+        subLabel: 'єдиний податок від обороту',
         amountText: formatCurrencyUk(taxAmount),
-        pct: 12,
+        pct: m.revenue > 0 ? 6 : 0,
         color: '#D93829',
       },
     ],
+  };
+}
+
+export interface FinanceAnalyticsReport {
+  fromIso: string;
+  toIso: string;
+  daysCount: number;
+  revenue: number;
+  profit: number;
+  marginPct: number;
+  totalExpenses: number;
+  cogs: number;
+  taxAmount: number;
+  otherExpenses: number;
+  ordersCount: number;
+  receiptsCount: number;
+  avgCheck: number;
+  paidAmount: number;
+  paidPct: number;
+  paidCount: number;
+  partialCount: number;
+  unpaidCount: number;
+  receivables: number;
+  debtOrdersCount: number;
+  creditorsAmount: number;
+  cashInRegisters: number;
+  cardTotal: number;
+  unexported1CCount: number;
+  declinedCount: number;
+  newClientsCount: number;
+  returningClientsCount: number;
+  newClientsRevenue: number;
+  returningClientsRevenue: number;
+  leadsTotal: number;
+  leadsWon: number;
+  leadsConversionPct: number;
+  dailySeries: Array<{ day: string; revenue: number; profit: number; prevMonth: number }>;
+  categoriesBreakdown: Array<{ name: string; amount: number; pct: number }>;
+  channelsBreakdown: Array<{ name: string; amount: number; pct: number }>;
+  conclusions: string[];
+}
+
+export function computeFinanceAnalytics(input: {
+  orders: Order[];
+  posReceipts: PosReceipt[];
+  operations: FinanceOperation[];
+  leads: Lead[];
+  products?: Product[];
+  fromIso: string;
+  toIso: string;
+  now?: Date;
+}): FinanceAnalyticsReport {
+  const now = input.now ?? new Date();
+  const products = input.products ?? [];
+
+  const ordersInRange = input.orders.filter((o) => {
+    if (o.stage === 'cancelled' || o.stage === 'defect') return false;
+    const iso = o.isoDate ?? parseFlexibleDateToIso(o.date, now);
+    return isIsoInRange(iso, input.fromIso, input.toIso);
+  });
+
+  const receiptsInRange = input.posReceipts.filter((r) => {
+    const iso = r.isoDate ?? parseFlexibleDateToIso(r.date, now);
+    return isIsoInRange(iso, input.fromIso, input.toIso);
+  });
+
+  const opsInRange = input.operations.filter((op) => {
+    const iso = op.isoDate ?? parseFlexibleDateToIso(op.date, now);
+    return isIsoInRange(iso, input.fromIso, input.toIso);
+  });
+
+  const leadsInRange = input.leads.filter((l) => {
+    const iso = l.isoDate ?? parseFlexibleDateToIso(l.date, now);
+    return isIsoInRange(iso, input.fromIso, input.toIso);
+  });
+
+  const revenueFromOrders = ordersInRange.reduce((s, o) => s + o.amount, 0);
+  const revenueFromReceipts = receiptsInRange.reduce((s, r) => s + r.total, 0);
+  const revenue = Math.round((revenueFromOrders + revenueFromReceipts) * 100) / 100;
+
+  const cogs =
+    Math.round(
+      (ordersInRange.reduce((s, o) => s + estimateOrderCogs(o, products), 0) +
+        receiptsInRange.reduce((s, r) => s + estimateReceiptCogs(r, products), 0)) *
+        100
+    ) / 100;
+
+  const taxAmount = Math.round(revenue * 0.06 * 100) / 100;
+  const otherExpenses =
+    Math.round(
+      opsInRange
+        .filter((op) => (op.type === 'Витрата' || op.amount < 0) && op.terminalStatus !== 'DECLINED')
+        .reduce((s, op) => s + Math.abs(op.amount), 0) * 100
+    ) / 100;
+  const totalExpenses = Math.round((cogs + taxAmount + otherExpenses) * 100) / 100;
+  const profit = Math.round((revenue - totalExpenses) * 100) / 100;
+  const marginPct = revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : 0;
+
+  const docsCount = ordersInRange.length + receiptsInRange.length;
+  const avgCheck = docsCount > 0 ? Math.round((revenue / docsCount) * 100) / 100 : 0;
+
+  const paidOrders = ordersInRange.filter((o) => o.paymentStatus === 'paid');
+  const debtOrders = ordersInRange.filter((o) => o.paymentStatus === 'debt' || o.debtAmount > 0);
+  const unpaidOrders = ordersInRange.filter((o) => o.paymentStatus === 'unpaid' && o.debtAmount === 0);
+
+  const paidAmount =
+    Math.round(
+      (paidOrders.reduce((s, o) => s + o.amount, 0) + revenueFromReceipts) * 100
+    ) / 100;
+  const receivables = Math.round(debtOrders.reduce((s, o) => s + o.debtAmount, 0) * 100) / 100;
+  const paidPct = revenue > 0 ? Math.round((paidAmount / revenue) * 1000) / 10 : 0;
+
+  const cashInRegisters =
+    Math.round(
+      receiptsInRange
+        .filter((r) => r.paymentMethod === 'Готівка')
+        .reduce((s, r) => s + r.total, 0) * 100
+    ) / 100;
+  const cardTotal =
+    Math.round(
+      receiptsInRange
+        .filter((r) => r.paymentMethod === 'Картка')
+        .reduce((s, r) => s + r.total, 0) * 100
+    ) / 100;
+
+  const unexported1CCount = receiptsInRange.filter((r) => !r.exportedTo1C).length;
+  const declinedCount = opsInRange.filter((op) => op.terminalStatus === 'DECLINED').length;
+
+  const clientTotals = new Map<string, { count: number; total: number }>();
+  for (const ord of ordersInRange) {
+    const prev = clientTotals.get(ord.clientId) ?? { count: 0, total: 0 };
+    clientTotals.set(ord.clientId, { count: prev.count + 1, total: prev.total + ord.amount });
+  }
+  let newClientsCount = 0;
+  let returningClientsCount = 0;
+  let newClientsRevenue = 0;
+  let returningClientsRevenue = 0;
+  for (const val of clientTotals.values()) {
+    if (val.count === 1) {
+      newClientsCount += 1;
+      newClientsRevenue += val.total;
+    } else {
+      returningClientsCount += 1;
+      returningClientsRevenue += val.total;
+    }
+  }
+
+  // Daily series spanning [fromIso .. toIso] (max 14 last points if wider range)
+  const dayList: string[] = [];
+  let cursor = input.fromIso;
+  let guard = 0;
+  while (cursor <= input.toIso && guard < 366) {
+    dayList.push(cursor);
+    cursor = addDaysIso(cursor, 1);
+    guard += 1;
+  }
+  const visibleDays = dayList.length > 14 ? dayList.slice(-14) : dayList;
+  const dailySeries = visibleDays.map((dayIso) => {
+    const dayOrdRev = ordersInRange
+      .filter((o) => (o.isoDate ?? parseFlexibleDateToIso(o.date, now)) === dayIso)
+      .reduce((s, o) => s + o.amount, 0);
+    const dayRecRev = receiptsInRange
+      .filter((r) => (r.isoDate ?? parseFlexibleDateToIso(r.date, now)) === dayIso)
+      .reduce((s, r) => s + r.total, 0);
+    const dayRev = Math.round((dayOrdRev + dayRecRev) * 100) / 100;
+    const dayCogs =
+      ordersInRange
+        .filter((o) => (o.isoDate ?? parseFlexibleDateToIso(o.date, now)) === dayIso)
+        .reduce((s, o) => s + estimateOrderCogs(o, products), 0) +
+      receiptsInRange
+        .filter((r) => (r.isoDate ?? parseFlexibleDateToIso(r.date, now)) === dayIso)
+        .reduce((s, r) => s + estimateReceiptCogs(r, products), 0);
+    const dayProfit = Math.round((dayRev - dayCogs - dayRev * 0.06) * 100) / 100;
+    return {
+      day: formatShortUkFromIso(dayIso),
+      revenue: dayRev,
+      profit: Math.max(0, dayProfit),
+      prevMonth: 0,
+    };
+  });
+
+  // Categories breakdown
+  const catBuckets = { draft: 0, bottled: 0, snacks: 0 };
+  for (const r of receiptsInRange) {
+    for (const item of r.items) {
+      const lineTotal = item.price * item.qty;
+      if (item.unit === 'л') catBuckets.draft += lineTotal;
+      else if (item.unit === 'шт') catBuckets.bottled += lineTotal;
+      else catBuckets.snacks += lineTotal;
+    }
+  }
+  for (const o of ordersInRange) {
+    for (const line of o.lines) {
+      const lineTotal = line.price * line.qty;
+      if (line.unit === 'л') catBuckets.draft += lineTotal;
+      else if (line.unit === 'шт') catBuckets.bottled += lineTotal;
+      else catBuckets.snacks += lineTotal;
+    }
+  }
+  const catSum = catBuckets.draft + catBuckets.bottled + catBuckets.snacks;
+  const categoriesBreakdown = [
+    {
+      name: 'Пиво розливне',
+      amount: Math.round(catBuckets.draft * 100) / 100,
+      pct: catSum > 0 ? Math.round((catBuckets.draft / catSum) * 1000) / 10 : 0,
+    },
+    {
+      name: 'Пляшкове',
+      amount: Math.round(catBuckets.bottled * 100) / 100,
+      pct: catSum > 0 ? Math.round((catBuckets.bottled / catSum) * 1000) / 10 : 0,
+    },
+    {
+      name: 'Снеки',
+      amount: Math.round(catBuckets.snacks * 100) / 100,
+      pct: catSum > 0 ? Math.round((catBuckets.snacks / catSum) * 1000) / 10 : 0,
+    },
+  ];
+
+  // Channels breakdown
+  const channelMap = new Map<string, number>();
+  for (const r of receiptsInRange) {
+    const label = r.source === 'simsales' ? 'Симулятор /simsales' : `Каса (${r.outlet})`;
+    channelMap.set(label, (channelMap.get(label) ?? 0) + r.total);
+  }
+  for (const o of ordersInRange) {
+    channelMap.set(o.source, (channelMap.get(o.source) ?? 0) + o.amount);
+  }
+  const channelsBreakdown = Array.from(channelMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([name, amount]) => ({
+      name,
+      amount: Math.round(amount * 100) / 100,
+      pct: revenue > 0 ? Math.round((amount / revenue) * 1000) / 10 : 0,
+    }));
+
+  const leadsTotal = leadsInRange.length;
+  const leadsWon = leadsInRange.filter((l) => l.stage === 'won').length;
+  const leadsConversionPct = leadsTotal > 0 ? Math.round((leadsWon / leadsTotal) * 100) : 0;
+
+  const conclusions: string[] =
+    docsCount === 0 && opsInRange.length === 0
+      ? [
+          `За період ${formatDateUkFromIso(input.fromIso)} – ${formatDateUkFromIso(input.toIso)} проведених чеків та замовлень ще немає (0 грн).`,
+          'Створіть перший продаж у розділі «Каса» або запустіть симуляцію зміни на /simsales — дані автоматично запишуться у PostgreSQL.',
+          `Відхилених спроб терміналу: ${declinedCount}. Невивантажених чеків у 1С: ${unexported1CCount}.`,
+        ]
+      : [
+          `Виручка за обраний період: ${formatCurrencyUk(revenue, 2)} (${receiptsInRange.length} чеків, ${ordersInRange.length} замовлень).`,
+          `Розрахунковий прибуток: ${formatCurrencyUk(profit, 2)} (маржа ${marginPct.toFixed(1).replace('.', ',')}%).`,
+          `Готівка в касах: ${formatCurrencyUk(cashInRegisters, 2)} · Оплати карткою: ${formatCurrencyUk(cardTotal, 2)}.`,
+          `Єдиний податок (6%): ${formatCurrencyUk(taxAmount, 2)} · Післяплата: ${formatCurrencyUk(receivables, 2)}.`,
+          `Невивантажено в 1С: ${unexported1CCount} чеків · Відмов терміналу: ${declinedCount}.`,
+        ];
+
+  return {
+    fromIso: input.fromIso,
+    toIso: input.toIso,
+    daysCount: dayList.length,
+    revenue,
+    profit,
+    marginPct,
+    totalExpenses,
+    cogs,
+    taxAmount,
+    otherExpenses,
+    ordersCount: docsCount,
+    receiptsCount: receiptsInRange.length,
+    avgCheck,
+    paidAmount,
+    paidPct,
+    paidCount: paidOrders.length + receiptsInRange.length,
+    partialCount: 0,
+    unpaidCount: unpaidOrders.length + debtOrders.length,
+    receivables,
+    debtOrdersCount: debtOrders.length,
+    creditorsAmount: otherExpenses,
+    cashInRegisters,
+    cardTotal,
+    unexported1CCount,
+    declinedCount,
+    newClientsCount,
+    returningClientsCount,
+    newClientsRevenue: Math.round(newClientsRevenue * 100) / 100,
+    returningClientsRevenue: Math.round(returningClientsRevenue * 100) / 100,
+    leadsTotal,
+    leadsWon,
+    leadsConversionPct,
+    dailySeries,
+    categoriesBreakdown,
+    channelsBreakdown,
+    conclusions,
   };
 }
 

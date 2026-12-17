@@ -48,6 +48,9 @@ interface SettingsScreenProps {
   onSwitchEmployee: (employeeId: string) => void;
   onOpenEmployeeChat: (threadId: string) => void;
   passwordRequired?: boolean;
+  productsCount?: number;
+  canResetErpData?: boolean;
+  onResetErpData?: () => Promise<void>;
 }
 
 const SETTINGS_MENU = [
@@ -108,6 +111,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onSwitchEmployee,
   onOpenEmployeeChat,
   passwordRequired = false,
+  productsCount = 0,
+  canResetErpData = false,
+  onResetErpData,
 }) => {
   const [activeSection, setActiveSection] = useState('classes');
   const [mobilePanel, setMobilePanel] = useState<'list' | 'detail'>('list');
@@ -120,6 +126,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [newPwd, setNewPwd] = useState('');
   const [pwdStatus, setPwdStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [pwdSaving, setPwdSaving] = useState(false);
+  const [confirmResetStep, setConfirmResetStep] = useState(false);
+  const [resettingData, setResettingData] = useState(false);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
 
   const activeMenuItem = SETTINGS_MENU.find((m) => m.id === activeSection) ?? SETTINGS_MENU[0];
@@ -404,6 +412,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 {AUTO_CATEGORIES.map((cat) => {
                   const active = activeAutoCat === cat.label;
+                  const realCount = rules.filter((r) => r.category === cat.label).length;
                   return (
                     <button
                       key={cat.label}
@@ -415,7 +424,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     >
                       <span>{cat.label}</span>
                       <span className={`px-1.5 rounded-full text-[11px] tabular-nums leading-tight ${active ? 'bg-black/8' : 'bg-black/8 dark:bg-white/15'}`}>
-                        {cat.count}
+                        {realCount}
                       </span>
                     </button>
                   );
@@ -439,7 +448,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </div>
                   </div>
                   <span className="px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-white/10 text-[12px] font-semibold text-[#5D6475] dark:text-[#C5D2E6] shrink-0 leading-none">
-                    {rules.length + 4}
+                    {rules.length}
                   </span>
                 </div>
 
@@ -691,7 +700,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {[
-                  { title: 'Пиво та напої', count: '14 позицій', desc: 'Світле, темне, сидр, квас' },
+                  { title: 'Пиво та напої', count: `${productsCount} позицій`, desc: 'Світле, темне, сидр, квас' },
                   { title: 'Тара та об’єми', count: '6 видів', desc: 'Кеги 30л/50л, ПЕТ 1л/2л' },
                   { title: 'Роздрібні точки', count: '3 магазини', desc: 'Центр, Привоз, Таїрова' },
                 ].map((dir) => (
@@ -971,6 +980,52 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   {pwdSaving ? 'Збереження…' : 'Оновити пароль'}
                 </button>
               </form>
+
+              {canResetErpData && onResetErpData && (
+                <div className="rounded-[18px] bg-[#FDE8E6]/75 dark:bg-[#3A1B1E]/60 p-4 space-y-2.5 border border-[#D93829]/25">
+                  <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white">
+                    Скидання операційних лічильників та БД до нуля
+                  </div>
+                  <p className="text-[12px] text-[#5D6475] dark:text-[#E5B8B5]">
+                    Очищає чеки, транзакції, журнали подій, замовлення, ліди та задачі (довідник товарів і 1 000 SKU в PostgreSQL зберігаються).
+                  </p>
+                  {!confirmResetStep ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetStep(true)}
+                      className="h-9 px-4 rounded-full bg-[#D93829] text-white text-[12.5px] font-semibold cursor-pointer hover:opacity-90"
+                    >
+                      Обнулити операційні дані та БД
+                    </button>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={resettingData}
+                        onClick={async () => {
+                          setResettingData(true);
+                          try {
+                            await onResetErpData();
+                            setConfirmResetStep(false);
+                          } finally {
+                            setResettingData(false);
+                          }
+                        }}
+                        className="h-9 px-4 rounded-full bg-[#D93829] text-white text-[12.5px] font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        {resettingData ? 'Очищення…' : 'Підтвердити обнулення'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetStep(false)}
+                        className="h-9 px-4 rounded-full bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-medium text-[#12141A] dark:text-white cursor-pointer"
+                      >
+                        Скасувати
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="glass-card rounded-[24px] p-6 space-y-4 min-w-0 overflow-hidden">

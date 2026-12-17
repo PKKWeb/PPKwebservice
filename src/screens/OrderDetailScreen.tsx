@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { Client, Order, OrderStage } from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
+import { formatDateUkFromIso, formatTimeUk } from '../utils/dateUtils';
 import { getOrderStageLabel } from '../utils/businessLogic';
 
 interface OrderDetailScreenProps {
@@ -136,14 +137,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               <div className="h-9 px-3 rounded-[12px] bg-white/75 dark:bg-white/10 border border-black/8 dark:border-white/15 flex items-center gap-2 text-[12.5px]">
                 <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Дата</span>
                 <span className="font-semibold tabular-nums text-[#12141A] dark:text-white">
-                  {order.date}.2026
+                  {order.isoDate ? formatDateUkFromIso(order.isoDate) : order.date}
                 </span>
                 <Calendar className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE]" />
               </div>
               <div className="h-9 px-3 rounded-[12px] bg-white/75 dark:bg-white/10 border border-black/8 dark:border-white/15 flex items-center gap-2 text-[12.5px]">
                 <span className="text-[#8A91A3] dark:text-[#A8B7CE]">Готовність</span>
                 <span className="font-semibold tabular-nums text-[#12141A] dark:text-white">
-                  11.12.2026
+                  {order.readinessDate || '—'}
                 </span>
                 <Calendar className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE]" />
               </div>
@@ -251,7 +252,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
           <div className="flex items-center justify-between text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
             <span className="inline-flex items-center gap-1.5">
-              Оновлено 18:59 ·{' '}
+              Оновлено {formatTimeUk()} ·{' '}
               <button type="button" className="inline-flex items-center gap-1 hover:text-[#12141A] dark:hover:text-white cursor-pointer">
                 <RefreshCw className="w-3 h-3" /> Оновити
               </button>
@@ -336,53 +337,35 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
                 <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Замовлень</div>
                 <div className="text-[22px] font-bold text-[#12141A] dark:text-white tabular-nums">
-                  {client?.ordersCount ?? 32}
+                  {client?.ordersCount ?? 0}
                 </div>
               </div>
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
                 <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">На суму</div>
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums mt-1">
-                  {formatCurrencyUk(client?.totalRevenue ?? 28450, 2)}
+                  {formatCurrencyUk(client?.totalRevenue ?? 0, 2)}
                 </div>
               </div>
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
                 <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Прибуток</div>
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums mt-1">
-                  {formatCurrencyUk(client?.totalProfit ?? 10240, 2)}
+                  {formatCurrencyUk(client?.totalProfit ?? 0, 2)}
                 </div>
               </div>
               <div className="rounded-[14px] bg-white/75 dark:bg-white/10 p-3">
                 <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Середній чек</div>
                 <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums mt-1">
-                  {formatCurrencyUk(client?.avgCheck ?? 889.06, 2)}
+                  {formatCurrencyUk(client?.avgCheck ?? 0, 2)}
                 </div>
               </div>
             </div>
 
             <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
-              Перше {client?.firstOrderDate ?? '09.06'} · останнє {client?.lastOrderDate ?? '08.12'}
+              Перше {client?.firstOrderDate || '—'} · останнє {client?.lastOrderDate || '—'}
             </div>
 
-            <div className="space-y-2 pt-1">
-              {[
-                { num: '№1949', amount: 1490, date: '30.11' },
-                { num: '№1939', amount: 920, date: '24.11' },
-              ].map((past) => (
-                <div
-                  key={past.num}
-                  className="flex items-center justify-between py-2 border-t border-black/5 dark:border-white/10 text-[13px]"
-                >
-                  <div>
-                    <div className="font-semibold text-[#12141A] dark:text-white tabular-nums">
-                      {past.num} · {formatCurrencyUk(past.amount, 2)}
-                    </div>
-                    <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">{past.date}</div>
-                  </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#3F9B5B]/15 text-[#3F9B5B] dark:text-[#6EE091] text-[11.5px] font-semibold">
-                    ● Виконано
-                  </span>
-                </div>
-              ))}
+            <div className="pt-2 border-t border-black/5 dark:border-white/10 text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
+              Історія попередніх виконаних замовлень клієнта порожня
             </div>
           </div>
         </div>
@@ -428,7 +411,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
                 {order.clientName}
               </div>
               <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums truncate">
-                Картка лояльності {client?.loyaltyCard ?? 'ПК-1042'}
+                Картка лояльності {client?.loyaltyCard || '—'}
               </div>
             </div>
           </div>
@@ -465,14 +448,14 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
             <div className="flex items-center justify-between gap-2 min-w-0">
               <span className="text-[#8A91A3] dark:text-[#A8B7CE] shrink-0">Email</span>
               <span className="inline-flex items-center gap-2 font-medium text-[#12141A] dark:text-white min-w-0 truncate">
-                <span className="truncate">{client?.email ?? 'artem.koval@gmail.com'}</span>
+                <span className="truncate">{client?.email || '—'}</span>
                 <Mail className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 min-w-0">
               <span className="text-[#8A91A3] dark:text-[#A8B7CE] shrink-0">Telegram</span>
               <span className="inline-flex items-center gap-2 font-medium text-[#12141A] dark:text-white min-w-0 truncate">
-                <span className="truncate">{client?.telegram ?? '@artem_koval_od'}</span>
+                <span className="truncate">{client?.telegram || '—'}</span>
                 <Send className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
               </span>
             </div>

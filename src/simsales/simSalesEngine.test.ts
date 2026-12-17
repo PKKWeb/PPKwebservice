@@ -2,11 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyCashierTools,
+  buildShiftReport,
   calculateSimLineTotal,
+  computeDayProgressPct,
+  computeSimulatedClock,
   createInitialSimulationState,
+  executeDeterministicSimTurn,
+  formatDurationClock,
   isSimSalesPath,
   prepareNextCustomerVisit,
-} from './simSalesEngine';
+  SIM_DAY_DURATION_SECONDS,
+  startNextShift,
+} from './simSalesEngine.ts';
 
 test('isSimSalesPath matches only /simsales routes and never triggers on main CRM', () => {
   assert.equal(isSimSalesPath('/simsales'), true);
@@ -75,4 +82,52 @@ test('applyCashierTools enforces positive stock, atomic terminal decline vs cash
   assert.equal(nextVisit.cart.length, 0);
   assert.equal(nextVisit.metrics.receiptsApproved, 1);
   assert.ok(nextVisit.shiftMemory.some((m) => m.includes('NC-151')));
+});
+
+test('15-minute day clock maps 0..900s to 09:00..22:00 cleanly', () => {
+  assert.equal(SIM_DAY_DURATION_SECONDS, 900);
+  assert.equal(computeSimulatedClock(0), '09:00');
+  assert.equal(computeSimulatedClock(450), '15:30');
+  assert.equal(computeSimulatedClock(900), '22:00');
+  assert.equal(computeSimulatedClock(1200), '22:00');
+  assert.equal(computeDayProgressPct(450), 50);
+  assert.equal(formatDurationClock(125), '02:05');
+});
+
+test('deterministic fallback turn + buildShiftReport + startNextShift complete full shift lifecycle', () => {
+
+  let state = createInitialSimulationState(undefined, 0, {
+    shiftNumber: 1,
+    startAtOpeningClock: true,
+  });
+  assert.equal(state.clock, '09:00');
+  assert.equal(state.shiftNumber, 1);
+
+  // Elena's deterministic turn completes a card sale cleanly
+  const turn = executeDeterministicSimTurn(state);
+  const res = applyCashierTools(state, turn.toolCalls);
+  state = res.nextState;
+  state.elapsedSimSeconds = 300;
+
+  assert.equal(state.visitStatus, 'completed');
+  assert.equal(state.metrics.receiptsApproved, 1);
+  assert.equal(state.metrics.cardRevenue, 257.88);
+  assert.equal(state.metrics.snacks50gGramsSold, 200);
+
+  const report = buildShiftReport(state);
+  assert.equal(report.shiftNumber, 1);
+  assert.equal(report.metrics.totalRevenue, 257.88);
+  assert.ok(report.topSkus.length >= 2);
+  assert.equal(report.topSkus[0].code, 'PN-0421'); // 140.00 > 117.88
+
+  const { nextState, archivedReports } = startNextShift(state, []);
+  assert.equal(archivedReports.length, 1);
+  assert.equal(archivedReports[0].status, 'closed');
+  assert.equal(archivedReports[0].metrics.totalRevenue, 257.88);
+
+  assert.equal(nextState.shiftNumber, 2);
+  assert.equal(nextState.clock, '09:00');
+  assert.equal(nextState.elapsedSimSeconds, 0);
+  assert.equal(nextState.metrics.totalRevenue, 0);
+  assert.equal(nextState.receipts.length, 0);
 });

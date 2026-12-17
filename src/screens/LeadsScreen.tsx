@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { Lead, LeadStage } from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
+import { formatTodayShortUk, getTodayIso } from '../utils/dateUtils';
 import { MobileHeaderButton } from '../components/Sidebar';
 import { useKanbanDragScroll } from '../hooks/useKanbanDragScroll';
 import {
@@ -259,7 +260,8 @@ export const LeadsScreen: React.FC<LeadsScreenProps> = ({
     onAddLead({
       id: `ld-${Date.now()}`,
       channel: formChannel,
-      date: '08.12',
+      date: formatTodayShortUk(),
+      isoDate: getTodayIso(),
       clientName: formClient.trim(),
       phone: formPhone.trim(),
       need: formNeed.trim(),

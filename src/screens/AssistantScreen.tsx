@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Database,
   Plus,
   ArrowLeft,
   Paperclip,
@@ -12,21 +13,37 @@ import {
 } from 'lucide-react';
 import type {
   AssistantConversation,
+  AssistantEnvironmentContextSnapshot,
   AssistantMessage,
+  Client,
+  CrmTask,
   EmployeeClassDefinition,
   EmployeeClassId,
+  Lead,
+  Order,
+  PosReceipt,
   Product,
   UserProfile,
 } from '../types/crm';
-import { formatQtyUk } from '../utils/formatters';
+import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import { MobileHeaderButton } from '../components/Sidebar';
-import { sendAssistantChatRequest } from '../../security/clientAuth';
+import {
+  fetchAssistantContext,
+  sendAssistantChatRequest,
+} from '../../security/clientAuth';
 
 interface AssistantScreenProps {
   currentUser: UserProfile;
   classDefinition: EmployeeClassDefinition;
   conversations: AssistantConversation[];
   products: Product[];
+  orders?: Order[];
+  posReceipts?: PosReceipt[];
+  leads?: Lead[];
+  tasks?: CrmTask[];
+  clients?: Client[];
+  dbRefreshKey?: number;
+  onEnsureConversation?: () => string;
   onSendPrompt: (convId: string, prompt: string, reply: AssistantMessage) => void;
   onNewConversation: () => void;
   onOpenMobileMenu: () => void;
@@ -64,6 +81,13 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
   classDefinition,
   conversations,
   products,
+  orders = [],
+  posReceipts = [],
+  leads = [],
+  tasks = [],
+  clients = [],
+  dbRefreshKey = 0,
+  onEnsureConversation,
   onSendPrompt,
   onNewConversation,
   onOpenMobileMenu,
@@ -77,11 +101,25 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
   const [mobilePanel, setMobilePanel] = useState<'list' | 'thread'>('list');
   const [prevConvCount, setPrevConvCount] = useState(conversations.length);
   const [collapsedList, setCollapsedList] = useState(false);
+  const [envContext, setEnvContext] = useState<AssistantEnvironmentContextSnapshot | null>(null);
   const messagesEndRef = React.useRef<HTMLDivElement | null>(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const ctx = await fetchAssistantContext();
+      if (!cancelled && ctx) {
+        setEnvContext(ctx);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dbRefreshKey]);
 
   useEffect(() => {
     scrollToBottom();
@@ -94,11 +132,34 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
     setPrevConvCount(conversations.length);
   }, [conversations, prevConvCount]);
 
-  const activeConv = conversations.find((c) => c.id === activeId) ?? conversations[0];
+  const activeConv = conversations.find((c) => c.id === activeId) ?? conversations[0] ?? null;
   const quickPrompts = CLASS_QUICK_PROMPTS[currentUser.classId] ?? CLASS_QUICK_PROMPTS.owner;
+
+  const lowStockList = products.filter(
+    (p) => p.stockCenter <= p.minStock || p.stockWarehouse <= p.minStock
+  );
 
   const buildSmartReply = (text: string): AssistantMessage => {
     const lower = text.toLowerCase();
+    const totalOrdersRevenue = orders
+      .filter((o) => o.stage !== 'cancelled' && o.stage !== 'defect')
+      .reduce((s, o) => s + o.amount, 0);
+    const receiptsTotal =
+      envContext && envContext.databaseConnected
+        ? envContext.receiptsTotalUah
+        : posReceipts.reduce((s, r) => s + r.total, 0);
+    const receiptsCount =
+      envContext && envContext.databaseConnected ? envContext.receiptsCount : posReceipts.length;
+    const totalRevenue = Math.round((totalOrdersRevenue + receiptsTotal) * 100) / 100;
+    const taxFop6 = Math.round(totalRevenue * 0.06 * 100) / 100;
+    const debtTotal = orders.reduce((s, o) => s + o.debtAmount, 0);
+    const cashSum = posReceipts
+      .filter((r) => r.paymentMethod === 'Готівка')
+      .reduce((s, r) => s + r.total, 0);
+    const cardSum = posReceipts
+      .filter((r) => r.paymentMethod === 'Картка')
+      .reduce((s, r) => s + r.total, 0);
+
     if (
       lower.includes('склад') ||
       lower.includes('бракує') ||
@@ -106,21 +167,23 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
       lower.includes('зони') ||
       lower.includes('закінчується')
     ) {
-      const low = products.filter((p) => p.stockCenter <= p.minStock || p.stockWarehouse <= 10);
       return {
         id: `am-${Date.now()}`,
         role: 'assistant',
-        text: `Ось позиції з мінімальним залишком для класу «${classDefinition.shortName}»:`,
+        text: `Стан складу та залишків для класу «${classDefinition.shortName}» (${products.length} позицій у CRM):`,
         table: {
           headers: ['Товар', 'Склад', 'Центр', 'Мінімум'],
-          rows: low.slice(0, 4).map((p) => [
-            p.name,
-            formatQtyUk(p.stockWarehouse, p.unit),
-            formatQtyUk(p.stockCenter, p.unit),
-            formatQtyUk(p.minStock, p.unit),
-          ]),
+          rows:
+            lowStockList.length > 0
+              ? lowStockList.slice(0, 5).map((p) => [
+                  p.name,
+                  formatQtyUk(p.stockWarehouse, p.unit),
+                  formatQtyUk(p.stockCenter, p.unit),
+                  formatQtyUk(p.minStock, p.unit),
+                ])
+              : [['Критичних позицій немає', '0', '0', '—']],
         },
-        note: 'Рекомендую сформувати заявку з холодної зони A або надіслати запит у Telegram команді.',
+        note: `Позицій нижче мінімуму: ${lowStockList.length}. У базі каталогу PostgreSQL: ${envContext?.catalogTotalSkus ?? 0} SKU.`,
       };
     }
 
@@ -132,23 +195,28 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
       lower.includes('прибуток') ||
       lower.includes('марж')
     ) {
+      const exportedPct =
+        receiptsCount > 0
+          ? Math.round((posReceipts.filter((r) => r.exportedTo1C).length / receiptsCount) * 100)
+          : 0;
       return {
         id: `am-${Date.now()}`,
         role: 'assistant',
-        text: `Фінансовий розрахунок для ${currentUser.displayName} (${classDefinition.shortName}):`,
+        text: `Фінансовий зріз із реальних даних для ${currentUser.displayName} (${classDefinition.shortName}):`,
         table: {
-          headers: ['Стаття', 'База', 'Сума', 'Примітка'],
+          headers: ['Стаття', 'База', 'Сума / Значення', 'Примітка'],
           rows: [
-            ['Податок ФОП 6%', '1 810 635 грн', '108 638 грн', 'За поточний квартал'],
-            ['Післяплата замовлень', '3 передзамовлення', '3 970 грн', 'Самовивіз та кур’єр'],
-            ['Експорт чеків POS в 1С', 'CSV UTF-8', '96,2% готово', 'Перевірити офлайн-чергу'],
+            ['Загальний виторг', `${orders.length} замовл. / ${receiptsCount} чеків`, formatCurrencyUk(totalRevenue, 2), 'Фактичні дані'],
+            ['Податок ФОП 6%', formatCurrencyUk(totalRevenue, 2), formatCurrencyUk(taxFop6, 2), 'Автоматичний розрахунок'],
+            ['Післяплата замовлень', `${orders.filter((o) => o.debtAmount > 0).length} зам.`, formatCurrencyUk(debtTotal, 2), 'Очікується оплата'],
+            ['Експорт чеків в 1С', `${receiptsCount} чеків`, `${exportedPct}% вивантажено`, `Відмов термінала: ${envContext?.declinedTransactionsCount ?? 0}`],
           ],
         },
-        note: 'Можете одразу вивантажити реєстр у розділі Фінанси.',
+        note: 'Показники починаються з 0 та оновлюються автоматично після кожного продажу чи замовлення.',
       };
     }
 
-    if (lower.includes('зміни') || lower.includes('офлайн') || lower.includes('pos')) {
+    if (lower.includes('зміни') || lower.includes('офлайн') || lower.includes('pos') || lower.includes('кас')) {
       return {
         id: `am-${Date.now()}`,
         role: 'assistant',
@@ -156,60 +224,79 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
         table: {
           headers: ['Показник', 'Значення', 'Статус'],
           rows: [
-            ['Картка / Готівка', '58% / 42%', 'Ок'],
-            ['Офлайн-чеків у базі', '2 чеки (856 грн)', 'Готово до 1С'],
-            ['Залишок Крафтовий IPA', '12 л', 'Передано в Telegram'],
+            ['Виторг (Картка / Готівка)', `${formatCurrencyUk(cardSum, 2)} / ${formatCurrencyUk(cashSum, 2)}`, receiptsCount > 0 ? 'Ок' : 'Поки 0'],
+            ['Проведених чеків', `${receiptsCount} (${formatCurrencyUk(receiptsTotal, 2)})`, 'Актуально'],
+            ['Транзакцій у БД / Відмов', `${envContext?.transactionsCount ?? 0} / ${envContext?.declinedTransactionsCount ?? 0}`, 'PostgreSQL'],
           ],
         },
-        note: 'Усі офлайн-чеки збережені локально та не загубляться при перезавантаженні.',
+        note: 'Кожен чек і кожна транзакція (включно з відмовами) зберігаються окремо.',
       };
     }
 
     return {
       id: `am-${Date.now()}`,
       role: 'assistant',
-      text: `Персональна підказка для ${currentUser.fullName} (${classDefinition.shortName}):`,
+      text: `Поточне зведення ERP для ${currentUser.fullName} (${classDefinition.shortName}):`,
       table: {
-        headers: ['Позиція', 'Обсяг', 'Ціна', 'Сума'],
+        headers: ['Модуль', 'Показник', 'Значення'],
         rows: [
-          ['Львівське світле (розлив)', '10 л (ПЕТ 2 л ×5)', '62,00 грн/л', '620 грн'],
-          ['Вобла в’ялена', '1,5 кг', '640,00 грн/кг', '960 грн'],
+          ['Продажі', 'Чеків / Замовлень', `${receiptsCount} / ${orders.length}`],
+          ['Виручка', 'Фактично проведено', formatCurrencyUk(totalRevenue, 2)],
+          ['Клієнти / Ліди / Задачі', 'Активні записи', `${clients.length} / ${leads.length} / ${tasks.filter((t) => !t.completed).length}`],
+          ['Каталог / Склад', 'Номенклатура БД / CRM', `${envContext?.catalogTotalSkus ?? 0} / ${products.length}`],
         ],
       },
-      clientQuote:
-        '«Доброго дня! Разом за 10 л Львівського світлого та 1,5 кг вобли — 1 580 грн. Можна забрати сьогодні на Точці «Центр» або оформити кур’єрську доставку по Одесі.»',
+      note: 'Надішліть запитання про продажі, склад, термінал або задачі — асистент відповість за актуальним станом бази.',
     };
   };
 
   const handleSubmit = async (textToSend?: string) => {
     const prompt = (textToSend ?? input).trim();
-    if (!prompt || !activeConv || loading) return;
+    if (!prompt || loading) return;
+    const targetConvId = activeConv?.id ?? onEnsureConversation?.() ?? '';
+    if (!targetConvId) return;
     if (!textToSend) setInput('');
     setLoading(true);
     setAiNotice(null);
+
+    const history = activeConv?.messages ?? [];
+    const localReceiptsTotalUah =
+      Math.round(posReceipts.reduce((s, r) => s + r.total, 0) * 100) / 100;
 
     try {
       const result = await sendAssistantChatRequest({
         prompt,
         mode,
-        conversationHistory: activeConv.messages,
+        conversationHistory: history,
+        workspaceContext: {
+          ordersCount: orders.length,
+          leadsCount: leads.length,
+          tasksOpenCount: tasks.filter((t) => !t.completed).length,
+          lowStockCount: lowStockList.length,
+          productsCount: products.length,
+          clientsCount: clients.length,
+          localReceiptsCount: posReceipts.length,
+          localReceiptsTotalUah,
+        },
       });
 
       if (result.ok) {
-        onSendPrompt(activeConv.id, prompt, result.data);
+        onSendPrompt(targetConvId, prompt, result.data);
       } else {
         const errorMsg = result.message || 'ШІ тимчасово недоступний';
         setAiNotice(errorMsg);
         const fallback = buildSmartReply(prompt);
-        onSendPrompt(activeConv.id, prompt, {
+        onSendPrompt(targetConvId, prompt, {
           ...fallback,
           note: fallback.note ? `${fallback.note} • (${errorMsg})` : `(${errorMsg})`,
         });
       }
+      const latestCtx = await fetchAssistantContext();
+      if (latestCtx) setEnvContext(latestCtx);
     } catch {
-      setAiNotice('Мережевий збій — відповідь сформовано в офлайн-режимі');
+      setAiNotice('Мережевий збій — відповідь сформовано з локального зрізу ERP');
       const fallback = buildSmartReply(prompt);
-      onSendPrompt(activeConv.id, prompt, fallback);
+      onSendPrompt(targetConvId, prompt, fallback);
     } finally {
       setLoading(false);
     }
@@ -236,7 +323,18 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span
+            data-testid="assistant-db-status"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full glass-card text-[11.5px] font-medium text-[#4B5263] dark:text-[#C5D2E6] tabular-nums"
+          >
+            <Database className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8]" />
+            <span>
+              БД: {envContext?.databaseConnected ? 'PostgreSQL' : 'Локально'} · SKU:{' '}
+              {envContext?.catalogTotalSkus ?? 0} · Чеки: {envContext?.receiptsCount ?? posReceipts.length}{' '}
+              · Транзакції: {envContext?.transactionsCount ?? 0} · Логи: {envContext?.recentLogs.length ?? 0}
+            </span>
+          </span>
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] text-[12px] font-semibold border border-[#3F9B5B]/25">
             <Sparkles className="w-3.5 h-3.5" />
             <span>Gemini AI</span>
@@ -349,7 +447,6 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
             mobilePanel === 'thread' ? 'flex' : 'hidden lg:flex'
           } flex-1 glass-card rounded-[24px] p-3.5 sm:p-4 md:p-5 flex-col min-h-0 min-w-0 overflow-hidden`}
         >
-          {activeConv && (
             <>
               {/* Top Bar */}
               <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-black/5 dark:border-white/10">
@@ -379,7 +476,9 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                   </button>
 
                   <span className="h-8 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[12.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1.5 min-w-0 max-w-full">
-                    <span className="truncate">{activeConv.title}</span>
+                    <span className="truncate">
+                      {activeConv?.title ?? `Новий чат · ${classDefinition.shortName}`}
+                    </span>
                   </span>
 
                   <div className="hidden sm:flex bg-white/60 dark:bg-white/10 rounded-full p-0.5 items-center shrink-0">
@@ -426,9 +525,16 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
 
               {/* Messages */}
               <div className="flex-1 min-h-0 overflow-y-auto py-3.5 space-y-3.5 thin-scroll">
-                {activeConv.messages.length === 0 ? (
-                  <div className="rounded-[20px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-5 text-[13.5px] text-[#5D6475] dark:text-[#B8C5D9]">
-                    Персональний асистент для <strong className="text-[#12141A] dark:text-white">{currentUser.fullName}</strong> ({classDefinition.name}). Оберіть швидкий запит нижче або напишіть своє питання.
+                {!activeConv || activeConv.messages.length === 0 ? (
+                  <div className="rounded-[20px] bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 p-5 text-[13.5px] text-[#5D6475] dark:text-[#B8C5D9] space-y-2">
+                    <div>
+                      Персональний асистент для <strong className="text-[#12141A] dark:text-white">{currentUser.fullName}</strong> ({classDefinition.name}) із доступом до реальної бази даних та ERP.
+                    </div>
+                    <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                      Зараз в оперативному обліку: {envContext?.receiptsCount ?? posReceipts.length} чеків,{' '}
+                      {envContext?.transactionsCount ?? 0} транзакцій, {orders.length} замовлень,{' '}
+                      {envContext?.catalogTotalSkus ?? 0} SKU в PostgreSQL. Оберіть швидкий запит нижче або напишіть питання.
+                    </div>
                   </div>
                 ) : (
                   activeConv.messages.map((msg) =>
@@ -623,7 +729,6 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
                 </form>
               </div>
             </>
-          )}
         </div>
       </div>
     </div>

@@ -24,6 +24,13 @@ import {
 import type { Order, OrderStage, Client } from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
 import { getOrderProgressForStage, getOrderStageLabel } from '../utils/businessLogic';
+import {
+  addDaysIso,
+  formatDateUkFromIso,
+  formatTimeUk,
+  formatTodayShortUk,
+  getTodayIso,
+} from '../utils/dateUtils';
 import { MobileHeaderButton } from '../components/Sidebar';
 import { useKanbanDragScroll } from '../hooks/useKanbanDragScroll';
 import {
@@ -126,7 +133,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     return list;
   }, [orders, search, activeTab, sortBy]);
 
-  const inWorkCount = orders.filter((o) => o.stage !== 'delivered' && o.stage !== 'cancelled').length + 5;
+  const inWorkCount = orders.filter((o) => o.stage !== 'delivered' && o.stage !== 'cancelled').length;
 
   const kanbanStageList = useMemo(
     () => KANBAN_COLUMNS.map((c) => c.stage),
@@ -263,10 +270,10 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   };
 
   const tabs: { id: FilterTab; label: string; count: number }[] = [
-    { id: 'all', label: 'Усі', count: 162 + orders.length },
+    { id: 'all', label: 'Усі', count: orders.length },
     { id: 'in_work', label: 'В роботі', count: inWorkCount },
-    { id: 'unpaid', label: 'Не оплачені', count: 65 + orders.filter((o) => o.paymentStatus !== 'paid').length },
-    { id: 'done', label: 'Виконані', count: 157 + orders.filter((o) => o.stage === 'delivered').length },
+    { id: 'unpaid', label: 'Не оплачені', count: orders.filter((o) => o.paymentStatus !== 'paid').length },
+    { id: 'done', label: 'Виконані', count: orders.filter((o) => o.stage === 'delivered').length },
     { id: 'cancelled', label: 'Скасовані', count: orders.filter((o) => o.stage === 'cancelled').length },
   ];
 
@@ -274,11 +281,17 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     e.preventDefault();
     const client = clients.find((c) => c.id === newClientId) ?? clients[0];
     const parsedAmount = Math.max(150, Number(newAmount) || 950);
+    const todayIso = getTodayIso();
+    const maxNum = orders.reduce(
+      (m, o) => Math.max(m, Number(o.number.replace(/\D/g, '')) || 0),
+      0
+    );
     const created: Order = {
       id: `ord-${Date.now()}`,
-      number: `№${1965 + orders.length}`,
-      date: '08.12',
-      readinessDate: '11.12',
+      number: `№${maxNum + 1}`,
+      date: formatTodayShortUk(),
+      isoDate: todayIso,
+      readinessDate: formatDateUkFromIso(addDaysIso(todayIso, 3)),
       clientId: client.id,
       clientName: client.name,
       stage: 'new',
@@ -302,7 +315,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
           author: client.contactName,
           isClientRequest: true,
           text: newComment,
-          timestamp: '08.12 · щойно',
+          timestamp: `${formatTodayShortUk()} · ${formatTimeUk()}`,
         },
       ],
       warehouseSteps: { checkCount: 1, pickCount: 0, packingDone: false },

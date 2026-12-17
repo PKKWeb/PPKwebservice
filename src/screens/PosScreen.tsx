@@ -71,22 +71,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'Усі' | ProductCategory>('Усі');
   const [paymentMethod, setPaymentMethod] = useState<'Готівка' | 'Картка'>('Готівка');
-  const [cart, setCart] = useState<PosCartItem[]>([
-    {
-      productId: 'prod-1',
-      name: 'Львівське світле (розлив)',
-      unit: 'л',
-      price: 62,
-      qty: 1.5,
-    },
-    {
-      productId: 'prod-8',
-      name: 'Вобла в’ялена',
-      unit: '50 г',
-      price: 32,
-      qty: 10,
-    },
-  ]);
+  const [cart, setCart] = useState<PosCartItem[]>([]);
 
   // Volume / Weight bottom sheet state
   const [sheetProduct, setSheetProduct] = useState<Product | null>(null);
@@ -112,7 +97,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  const nextReceiptNumber = Math.max(140, ...receipts.map((r) => r.number)) + 1;
+  const nextReceiptNumber = receipts.length === 0 ? 1 : Math.max(0, ...receipts.map((r) => r.number)) + 1;
   const outletReceipts = useMemo(
     () => receipts.filter((r) => r.outlet === effectiveOutlet),
     [receipts, effectiveOutlet]

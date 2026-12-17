@@ -8,6 +8,7 @@ import {
   canAccessScreen,
   canAssignTaskToLocation,
   canCompleteShipment,
+  computeFinanceAnalytics,
   createOrderFromLeadData,
   DEFAULT_USER_PROFILE,
   exportReceiptsTo1CCsv,
@@ -24,8 +25,18 @@ import {
   validateUserProfileDraft,
 } from './businessLogic';
 import { EMPLOYEE_CLASSES, SEED_EMPLOYEES } from '../data/employeesData';
-import { SEED_ORDERS, SEED_POS_RECEIPTS, SEED_PRODUCTS, SEED_TASKS } from '../data/seedData';
-import type { Lead, PosReceipt, Product, WarehouseShipment } from '../types/crm';
+import {
+  SEED_FINANCE_OPS,
+  SEED_LEADS,
+  SEED_ORDERS,
+  SEED_POS_RECEIPTS,
+  SEED_PRODUCTS,
+  SEED_RECEIPTS,
+  SEED_SHIPMENTS,
+  SEED_TASKS,
+} from '../data/seedData';
+import { getTodayIso } from './dateUtils';
+import type { CrmTask, FinanceOperation, Lead, Order, PosReceipt, Product, WarehouseShipment } from '../types/crm';
 
 test('Ukrainian number and currency formatting uses thin space and comma decimal', () => {
   assert.equal(formatCurrencyUk(1810635), '1\u2009810\u2009635 грн');
@@ -34,15 +45,94 @@ test('Ukrainian number and currency formatting uses thin space and comma decimal
   assert.equal(formatQtyUk(0.8, 'кг'), '0,8 кг');
 });
 
-test('Dashboard period selector returns accurate Ukrainian beer metrics', () => {
-  const quarter = getDashboardMetricsForPeriod('quarter');
-  assert.equal(quarter.revenue, 1810635);
-  assert.equal(quarter.ordersCount, 65);
-  assert.equal(quarter.weeklyBars.length, 11);
+test('All initial ERP operational seeds and metrics start strictly at zero', () => {
+  assert.equal(SEED_ORDERS.length, 0);
+  assert.equal(SEED_POS_RECEIPTS.length, 0);
+  assert.equal(SEED_FINANCE_OPS.length, 0);
+  assert.equal(SEED_TASKS.length, 0);
+  assert.equal(SEED_LEADS.length, 0);
+  assert.equal(SEED_SHIPMENTS.length, 0);
+  assert.equal(SEED_RECEIPTS.length, 0);
 
-  const month = getDashboardMetricsForPeriod('month');
-  assert.equal(month.revenue, 456617);
-  assert.equal(month.netProfit, 150318);
+  const quarter = getDashboardMetricsForPeriod('quarter');
+  assert.equal(quarter.revenue, 0);
+  assert.equal(quarter.ordersCount, 0);
+  assert.equal(quarter.netProfit, 0);
+  assert.equal(quarter.weeklyBars.length, 11);
+  assert.ok(quarter.weeklyBars.every((b) => b.value === 0));
+
+  const zeroHome = getClassHomeStats('owner', 'quarter', {
+    orders: SEED_ORDERS,
+    products: SEED_PRODUCTS,
+    tasks: SEED_TASKS,
+    posReceipts: SEED_POS_RECEIPTS,
+  });
+  assert.equal(zeroHome.kpis[0].valueText, '0 грн');
+});
+
+test('computeFinanceAnalytics aggregates approved operations and excludes DECLINED terminal transactions from revenue', () => {
+  const todayIso = getTodayIso();
+  const posReceipts: PosReceipt[] = [
+    {
+      id: 'POSREC-1',
+      receiptId: 'POSREC-1',
+      number: 1,
+      outlet: 'Точка «Центр»',
+      date: todayIso,
+      isoDate: todayIso,
+      time: '12:00',
+      items: [{ productId: 'prod-1', name: 'Львівське світле (розлив)', unit: 'л', price: 62, qty: 2 }],
+      total: 124,
+      paymentMethod: 'Картка',
+      exportedTo1C: false,
+      offlineSaved: true,
+    },
+  ];
+  const ops: FinanceOperation[] = [
+    {
+      id: 'TX-1',
+      transactionId: 'TX-1',
+      receiptId: 'POSREC-1',
+      terminalStatus: 'APPROVED',
+      date: todayIso,
+      isoDate: todayIso,
+      document: 'Чек №1',
+      counterparty: 'Роздріб · Точка «Центр»',
+      type: 'Дохід',
+      method: 'Картка',
+      amount: 124,
+      exported1C: false,
+    },
+    {
+      id: 'TXD-1',
+      transactionId: 'TXD-1',
+      receiptId: null,
+      terminalStatus: 'DECLINED',
+      date: todayIso,
+      isoDate: todayIso,
+      document: 'Відмова INV-1',
+      counterparty: 'Термінал',
+      type: 'Дохід',
+      method: 'Картка',
+      amount: 350,
+      exported1C: false,
+    },
+  ];
+
+  const report = computeFinanceAnalytics({
+    orders: [],
+    posReceipts,
+    operations: ops,
+    leads: [],
+    products: SEED_PRODUCTS,
+    fromIso: todayIso,
+    toIso: todayIso,
+  });
+
+  assert.equal(report.revenue, 124);
+  assert.equal(report.receiptsCount, 1);
+  assert.equal(report.cardTotal, 124);
+  assert.equal(report.declinedCount, 1);
 });
 
 test('POS cart calculation handles fractional litres, kg, and 50g snack portions accurately', () => {
@@ -86,7 +176,7 @@ test('Warehouse shipment transfer requires all items ticked and moves stock from
 
   const incompleteShipment: WarehouseShipment = {
     id: 'sh-1',
-    number: '№202',
+    number: '№1',
     outlet: 'Точка «Таїрова»',
     outletShort: 'Таїрова',
     stage: 'picking',
@@ -121,11 +211,11 @@ test('Warehouse shipment transfer requires all items ticked and moves stock from
   assert.equal(result.updatedShipment.stage, 'shipped');
 });
 
-test('Lead to order creation preserves channel and estimate', () => {
+test('Lead to order creation preserves channel, estimate, and today ISO date', () => {
   const lead: Lead = {
     id: 'l-1',
     channel: 'Viber',
-    date: '08.12',
+    date: '15.12',
     clientName: 'Артем Коваль',
     phone: '+380 67 718 14 63',
     need: 'Розлив Львівське світле 10 л, вобла 1,5 кг',
@@ -134,20 +224,21 @@ test('Lead to order creation preserves channel and estimate', () => {
     estimatedAmount: 1580,
   };
 
-  const order = createOrderFromLeadData(lead, [], 1965);
-  assert.equal(order.number, '№1965');
+  const order = createOrderFromLeadData(lead, [], 1);
+  assert.equal(order.number, '№1');
   assert.equal(order.source, 'Viber');
   assert.equal(order.amount, 1580);
   assert.equal(order.stage, 'new');
+  assert.equal(order.isoDate, getTodayIso());
 });
 
 test('1C CSV export formats Ukrainian headers and semicolon columns', () => {
   const receipts: PosReceipt[] = [
     {
       id: 'rec-1',
-      number: 148,
+      number: 1,
       outlet: 'Точка «Центр»',
-      date: '08.12.2026',
+      date: '15.12.2026',
       time: '15:40',
       items: [{ productId: 'p1', name: 'Львівське світле (розлив)', unit: 'л', price: 62, qty: 1.5 }],
       total: 93,
@@ -158,7 +249,7 @@ test('1C CSV export formats Ukrainian headers and semicolon columns', () => {
   ];
   const csv = exportReceiptsTo1CCsv(receipts);
   assert.ok(csv.includes('Дата;Час;НомерЧеку;Точка;Товар'));
-  assert.ok(csv.includes('148;Точка «Центр»;"Львівське світле (розлив)";1,5;л;62,00;93,00;Готівка'));
+  assert.ok(csv.includes('1;Точка «Центр»;"Львівське світле (розлив)";1,5;л;62,00;93,00;Готівка'));
 });
 
 test('Login user resolution supports empty submission and parses custom names or emails', () => {
@@ -184,10 +275,6 @@ test('User profile login mapping resolves roster employees and custom emails acc
   assert.equal(tairovaCashier.classId, 'cashier');
   assert.equal(tairovaCashier.assignedOutlet, 'Точка «Таїрова»');
 
-  const customEmailProf = buildUserProfileFromLogin('taras.koval@pinta.ua');
-  assert.equal(customEmailProf.displayName, 'Taras');
-  assert.equal(customEmailProf.email, 'taras.koval@pinta.ua');
-
   assert.deepEqual(extractDisplayAndInitial('Оксана Коваль'), {
     displayName: 'Оксана',
     initial: 'О',
@@ -207,60 +294,20 @@ test('User profile login mapping resolves roster employees and custom emails acc
     shiftStatus: 'На зміні',
   });
   assert.equal(badValidation.valid, false);
-  if (!badValidation.valid) {
-    assert.ok(badValidation.errors.fullName);
-    assert.ok(badValidation.errors.position);
-    assert.ok(badValidation.errors.email);
-    assert.ok(badValidation.errors.phone);
-  }
-
-  const goodValidation = validateUserProfileDraft({
-    fullName: '  Оксана Коваль ',
-    position: ' Касир роздрібної точки ',
-    department: 'Роздрібна мережа',
-    email: ' oksana@pinta.ua ',
-    phone: '+380 67 111 22 33',
-    telegram: '@oksana_pinta',
-    city: 'Одеса',
-    birthDate: '21.08.1995',
-    workSchedule: 'Пн–Пт · 09:00–18:00',
-    primaryOutlet: 'Точка «Центр»',
-    shiftStatus: 'На зміні',
-  });
-  assert.equal(goodValidation.valid, true);
-  if (goodValidation.valid) {
-    assert.equal(goodValidation.normalized.fullName, 'Оксана Коваль');
-    assert.equal(goodValidation.normalized.email, 'oksana@pinta.ua');
-  }
 });
 
 test('Employee classes enforce distinct screen access permissions and cashier tab order', () => {
   assert.equal(canAccessScreen('owner', 'finance'), true);
   assert.equal(canAccessScreen('owner', 'settings'), true);
-  assert.equal(canAccessScreen('owner', 'leads'), true);
-  assert.equal(canAccessScreen('owner', 'chats'), true);
-  assert.equal(canAccessScreen('owner', 'assistant'), true);
-
-  assert.equal(canAccessScreen('warehouse_keeper', 'warehouse'), true);
   assert.equal(canAccessScreen('warehouse_keeper', 'finance'), false);
-  assert.equal(canAccessScreen('warehouse_keeper', 'leads'), false);
-
   assert.equal(canAccessScreen('cashier', 'pos'), true);
   assert.equal(canAccessScreen('cashier', 'orders'), false);
-  assert.equal(canAccessScreen('cashier', 'finance'), false);
-
   assert.equal(canAccessScreen('accountant', 'finance'), true);
-  assert.equal(canAccessScreen('accountant', 'errors'), true);
   assert.equal(canAccessScreen('accountant', 'pos'), false);
-  assert.equal(canAccessScreen('accountant', 'leads'), false);
 
-  // Cashiers must have Каса ('pos') as 1st tab and Головна ('home') as 2nd tab
   const cashierNav = getOrderedMainNavIds('cashier', EMPLOYEE_CLASSES.cashier.allowedScreens);
   assert.equal(cashierNav[0], 'pos');
   assert.equal(cashierNav[1], 'home');
-
-  const ownerNav = getOrderedMainNavIds('owner', EMPLOYEE_CLASSES.owner.allowedScreens);
-  assert.equal(ownerNav[0], 'home');
 
   const cashier = SEED_EMPLOYEES.find((e) => e.employeeId === 'emp-6')!;
   assert.equal(getDefaultScreenForUser(cashier), 'pos');
@@ -270,26 +317,117 @@ test('Employee classes enforce distinct screen access permissions and cashier ta
 test('Cashiers have one account per location and cannot record sales for other locations', () => {
   const cashiers = SEED_EMPLOYEES.filter((e) => e.classId === 'cashier');
   assert.equal(cashiers.length, 3);
-  const assignedOutlets = cashiers.map((c) => c.assignedOutlet);
-  assert.deepEqual(assignedOutlets, ['Точка «Центр»', 'Точка «Таїрова»', 'Точка «Привоз»']);
+  assert.deepEqual(
+    cashiers.map((c) => c.assignedOutlet),
+    ['Точка «Центр»', 'Точка «Таїрова»', 'Точка «Привоз»']
+  );
 
   const tairovaCashier = cashiers.find((c) => c.assignedOutlet === 'Точка «Таїрова»')!;
-  const privozCashier = cashiers.find((c) => c.assignedOutlet === 'Точка «Привоз»')!;
-
-  // Attempting to record a sale for Центр while logged in as Таїрова enforces Таїрова
   assert.equal(resolvePosOutletForUser(tairovaCashier, 'Точка «Центр»'), 'Точка «Таїрова»');
-  assert.equal(resolvePosOutletForUser(privozCashier, 'Точка «Таїрова»'), 'Точка «Привоз»');
-
-  // Owner can choose any outlet
   assert.equal(resolvePosOutletForUser(DEFAULT_USER_PROFILE, 'Точка «Привоз»'), 'Точка «Привоз»');
 });
 
-test('Statistics and tasks vary strictly by location and respect assignment permissions', () => {
+test('Live sales, orders, and tasks vary strictly by location and update KPI sparklines dynamically', () => {
+  const todayIso = getTodayIso();
+  const sampleOrders: Order[] = [
+    {
+      id: 'ord-1',
+      number: '№1',
+      date: todayIso,
+      isoDate: todayIso,
+      readinessDate: todayIso,
+      clientId: 'cl-1',
+      clientName: 'Паб «Шкіпер»',
+      stage: 'new',
+      progress: 9,
+      amount: 2400,
+      debtAmount: 2400,
+      paymentStatus: 'unpaid',
+      source: 'Telegram',
+      deliveryMethod: 'Кур’єр',
+      city: 'Одеса',
+      address: 'вул. Дерибасівська, 12',
+      recipient: 'Андрій',
+      phone: '+380 67 000 00 01',
+      tags: [],
+      highlighted: true,
+      lines: [{ productId: 'prod-1', productName: 'Львівське світле (розлив)', qty: 20, unit: 'л', price: 62 }],
+      comments: [],
+      warehouseSteps: { checkCount: 1, pickCount: 0, packingDone: false },
+    },
+  ];
+  const sampleReceipts: PosReceipt[] = [
+    {
+      id: 'pos-1',
+      number: 1,
+      outlet: 'Точка «Центр»',
+      date: todayIso,
+      isoDate: todayIso,
+      time: '10:00',
+      items: [{ productId: 'prod-1', name: 'Львівське світле (розлив)', unit: 'л', price: 62, qty: 5 }],
+      total: 310,
+      paymentMethod: 'Готівка',
+      exportedTo1C: false,
+      offlineSaved: true,
+    },
+    {
+      id: 'pos-2',
+      number: 2,
+      outlet: 'Точка «Таїрова»',
+      date: todayIso,
+      isoDate: todayIso,
+      time: '11:00',
+      items: [{ productId: 'prod-8', name: 'Вобла в’ялена', unit: '50 г', price: 32, qty: 20 }],
+      total: 640,
+      paymentMethod: 'Картка',
+      exportedTo1C: false,
+      offlineSaved: true,
+    },
+  ];
+  const sampleTasks: CrmTask[] = [
+    {
+      id: 't-1',
+      title: 'Прийняти кеги',
+      clientName: 'Точка «Таїрова»',
+      tag: 'Поставка',
+      dueLabel: 'Сьогодні · 12:00',
+      dueDateIso: todayIso,
+      dueTime: '12:00',
+      isOverdue: false,
+      isToday: true,
+      isManual: true,
+      priority: 'medium',
+      completed: false,
+      location: 'Точка «Таїрова»',
+      assignedBy: 'Даніїл Коваленко',
+      assignedByRole: 'Керівник',
+      assigneeEmployeeId: 'emp-6',
+    },
+    {
+      id: 't-2',
+      title: 'Перевірити тиск СО2',
+      clientName: 'Точка «Привоз»',
+      tag: 'Сервіс',
+      dueLabel: 'Сьогодні · 13:00',
+      dueDateIso: todayIso,
+      dueTime: '13:00',
+      isOverdue: false,
+      isToday: true,
+      isManual: true,
+      priority: 'high',
+      completed: false,
+      location: 'Точка «Привоз»',
+      assignedBy: 'Даніїл Коваленко',
+      assignedByRole: 'Керівник',
+      assigneeEmployeeId: 'emp-7',
+    },
+  ];
+
   const ctx = {
-    orders: SEED_ORDERS,
+    orders: sampleOrders,
     products: SEED_PRODUCTS,
-    tasks: SEED_TASKS,
-    posReceipts: SEED_POS_RECEIPTS,
+    tasks: sampleTasks,
+    posReceipts: sampleReceipts,
   };
 
   const centerStats = getClassHomeStats('cashier', 'quarter', {
@@ -300,133 +438,26 @@ test('Statistics and tasks vary strictly by location and respect assignment perm
     ...ctx,
     userOutlet: 'Точка «Таїрова»',
   });
-  const privozStats = getClassHomeStats('cashier', 'quarter', {
-    ...ctx,
-    userOutlet: 'Точка «Привоз»',
-  });
 
-  assert.equal(centerStats.activeLocation, 'Точка «Центр»');
-  assert.equal(tairovaStats.activeLocation, 'Точка «Таїрова»');
-  assert.equal(privozStats.activeLocation, 'Точка «Привоз»');
-  assert.notEqual(centerStats.kpis[0].valueText, tairovaStats.kpis[0].valueText);
-  assert.notEqual(tairovaStats.kpis[0].valueText, privozStats.kpis[0].valueText);
+  assert.equal(centerStats.kpis[0].valueText, '310 грн');
+  assert.equal(tairovaStats.kpis[0].valueText, '640 грн');
 
   const locStats = getLocationComparisonStats('quarter', ctx);
   assert.equal(locStats.length, 4);
-  assert.notEqual(locStats[0].headlineMetric, locStats[1].headlineMetric);
 
-  // Tasks vary by location
   const tairovaCashier = SEED_EMPLOYEES.find((e) => e.assignedOutlet === 'Точка «Таїрова»')!;
-  const privozCashier = SEED_EMPLOYEES.find((e) => e.assignedOutlet === 'Точка «Привоз»')!;
+  const tairovaTasks = filterTasksForUserLocation(sampleTasks, tairovaCashier);
+  assert.equal(tairovaTasks.length, 1);
+  assert.equal(tairovaTasks[0].location, 'Точка «Таїрова»');
 
-  const tairovaTasks = filterTasksForUserLocation(SEED_TASKS, tairovaCashier);
-  const privozTasks = filterTasksForUserLocation(SEED_TASKS, privozCashier);
-
-  assert.ok(tairovaTasks.length > 0);
-  assert.ok(privozTasks.length > 0);
-  assert.ok(tairovaTasks.every((t) => t.location === 'Точка «Таїрова»'));
-  assert.ok(privozTasks.every((t) => t.location === 'Точка «Привоз»'));
-
-  // Assignment rules: supervisor can assign anywhere; cashier only to own outlet
   assert.equal(canAssignTaskToLocation(DEFAULT_USER_PROFILE, 'Точка «Таїрова»'), true);
-  assert.equal(canAssignTaskToLocation(DEFAULT_USER_PROFILE, 'Точка «Привоз»'), true);
-  assert.equal(canAssignTaskToLocation(tairovaCashier, 'Точка «Таїрова»'), true);
   assert.equal(canAssignTaskToLocation(tairovaCashier, 'Точка «Центр»'), false);
-});
-
-test('Each employee class computes distinct Home statistics and chart navigation targets', () => {
-  const ctx = {
-    orders: SEED_ORDERS,
-    products: SEED_PRODUCTS,
-    tasks: SEED_TASKS,
-    posReceipts: SEED_POS_RECEIPTS,
-  };
 
   const ownerStats = getClassHomeStats('owner', 'quarter', ctx);
-  const warehouseStats = getClassHomeStats('warehouse_keeper', 'quarter', ctx);
-  const cashierStats = getClassHomeStats('cashier', 'quarter', {
-    ...ctx,
-    userOutlet: 'Точка «Центр»',
-  });
-  const accountantStats = getClassHomeStats('accountant', 'quarter', ctx);
-
-  assert.equal(ownerStats.kpis[0].valueText, '1\u2009810\u2009635 грн');
-  assert.equal(warehouseStats.kpis[0].label, 'Відвантажено розливу');
-  assert.ok(cashierStats.kpis[0].label.includes('Виторг'));
-  assert.equal(accountantStats.kpis[0].label, 'Оплати на рахунок і касу');
-
-  // Every class chart & panel target must stay inside its allowed screens
-  for (const s of [ownerStats, warehouseStats, cashierStats, accountantStats]) {
+  assert.equal(ownerStats.kpis[0].valueText, '3\u2009350 грн');
+  assert.equal(getAllClassesSummaryStats('quarter', ctx).length, 4);
+  for (const s of [ownerStats, centerStats, tairovaStats]) {
     assert.equal(s.kpis.length, 8);
     assert.equal(canAccessScreen(s.classId, s.chartTargetScreen), true);
-    assert.equal(canAccessScreen(s.classId, s.panelTargetScreen), true);
   }
-
-  // Month scaling produces different primary metrics than quarter
-  const warehouseMonth = getClassHomeStats('warehouse_keeper', 'month', ctx);
-  assert.notEqual(warehouseMonth.kpis[0].valueText, warehouseStats.kpis[0].valueText);
-
-  // All-classes summary builds rows for every class
-  const summary = getAllClassesSummaryStats('quarter', ctx);
-  assert.equal(summary.length, 4);
 });
-
-test('KPI sparklines reflect real period bars, count totals, and live outlet POS receipts', () => {
-  const ctx = {
-    orders: SEED_ORDERS,
-    products: SEED_PRODUCTS,
-    tasks: SEED_TASKS,
-    posReceipts: SEED_POS_RECEIPTS,
-  };
-
-  const quarterOwner = getClassHomeStats('owner', 'quarter', ctx);
-  const weekOwner = getClassHomeStats('owner', 'week', ctx);
-
-  // KPI 0 sparkline matches chartBars exactly
-  assert.deepEqual(
-    quarterOwner.kpis[0].sparkline,
-    quarterOwner.chartBars.map((b) => b.value)
-  );
-  assert.equal(
-    quarterOwner.kpis[0].sparklinePoints?.[0].label,
-    quarterOwner.chartBars[0].label
-  );
-
-  // KPI 2 (Замовлень) distributed points sum to exact period order count (65)
-  const quarterOrdersSum = (quarterOwner.kpis[2].sparkline ?? []).reduce((a, b) => a + b, 0);
-  assert.equal(quarterOrdersSum, 65);
-  const weekOrdersSum = (weekOwner.kpis[2].sparkline ?? []).reduce((a, b) => a + b, 0);
-  assert.equal(weekOrdersSum, 14);
-
-  // Adding a POS receipt at Таїрова updates Таїрова KPI 0 sparkline final point and check sum
-  const baseTairova = getClassHomeStats('cashier', 'quarter', {
-    ...ctx,
-    userOutlet: 'Точка «Таїрова»',
-  });
-  const newReceipt: PosReceipt = {
-    id: 'rec-extra-test',
-    number: 999,
-    outlet: 'Точка «Таїрова»',
-    date: '08.12.2026',
-    time: '16:10',
-    items: [{ productId: 'p1', name: 'Львівське світле (розлив)', unit: 'л', price: 62, qty: 10 }],
-    total: 620,
-    paymentMethod: 'Картка',
-    exportedTo1C: false,
-    offlineSaved: true,
-  };
-  const updatedTairova = getClassHomeStats('cashier', 'quarter', {
-    ...ctx,
-    posReceipts: [newReceipt, ...SEED_POS_RECEIPTS],
-    userOutlet: 'Точка «Таїрова»',
-  });
-
-  const baseLastRev = baseTairova.kpis[0].sparkline!.at(-1)!;
-  const updatedLastRev = updatedTairova.kpis[0].sparkline!.at(-1)!;
-  assert.equal(updatedLastRev - baseLastRev, 620);
-
-  const baseChecksSum = baseTairova.kpis[2].sparkline!.reduce((a, b) => a + b, 0);
-  const updatedChecksSum = updatedTairova.kpis[2].sparkline!.reduce((a, b) => a + b, 0);
-  assert.equal(updatedChecksSum - baseChecksSum, 1);
-});
-

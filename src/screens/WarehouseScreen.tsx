@@ -151,6 +151,12 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
     (s) => s.stage === 'new' || s.stage === 'picking'
   ).length;
 
+  const lowStockPositionsCount = products.filter(
+    (p) => p.stockCenter <= p.minStock || p.stockPrivoz <= p.minStock || p.stockTairova <= p.minStock
+  ).length;
+
+  const staleProductsCount = products.filter((p) => (p.daysWithoutMove ?? 0) >= 30).length;
+
   const shipmentStageList = useMemo(
     () => SHIPMENT_COLUMNS.map((c) => c.stage),
     []
@@ -306,7 +312,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
             ) : (
               <>
                 <span className="text-[#12141A] dark:text-white">Склад, </span>
-                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">124 позиції</span>
+                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{products.length} позицій</span>
               </>
             )}
           </h1>
@@ -372,7 +378,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                 <span className="truncate">Вартість залишків</span>
               </div>
               <div className="text-[clamp(22px,1.8vw,28px)] font-semibold text-[#12141A] dark:text-white tabular-nums whitespace-nowrap truncate">
-                {formatCurrencyUk(Math.max(1482300, Math.round(totalStockValue)))}
+                {formatCurrencyUk(Math.round(totalStockValue))}
               </div>
             </div>
 
@@ -385,11 +391,13 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
               </div>
               <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
                 <span className="text-[clamp(22px,1.8vw,28px)] font-semibold text-[#12141A] dark:text-white tabular-nums whitespace-nowrap">
-                  7 позицій
+                  {lowStockPositionsCount} позицій
                 </span>
-                <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#D93829] text-white text-[11px] font-semibold whitespace-nowrap shrink-0">
-                  поповнити
-                </span>
+                {lowStockPositionsCount > 0 && (
+                  <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-[#D93829] text-white text-[11px] font-semibold whitespace-nowrap shrink-0">
+                    поповнити
+                  </span>
+                )}
               </div>
             </div>
 
@@ -401,7 +409,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                 <span className="truncate">Відвантажень у роботі</span>
               </div>
               <div className="text-[clamp(22px,1.8vw,28px)] font-semibold text-[#12141A] dark:text-white tabular-nums whitespace-nowrap truncate">
-                {shipmentsInWork + 1}
+                {shipmentsInWork}
               </div>
             </div>
 
@@ -413,7 +421,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                 <span className="truncate">Без руху 30+ днів</span>
               </div>
               <div className="text-[clamp(22px,1.8vw,28px)] font-semibold text-[#12141A] dark:text-white tabular-nums whitespace-nowrap truncate">
-                12 позицій
+                {staleProductsCount} позицій
               </div>
             </div>
           </div>
