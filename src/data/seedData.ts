@@ -12,13 +12,13 @@ import type {
   StoreTransfer,
   WarehouseReceipt,
   WarehouseShipment,
-} from '../types/crm';
+} from '../types/crm.ts';
 import {
   addDaysIso,
   formatDateUkFromIso,
   formatShortUkFromIso,
   getTodayIso,
-} from '../utils/dateUtils';
+} from '../utils/dateUtils.ts';
 
 const TODAY_ISO = getTodayIso();
 const YESTERDAY_ISO = addDaysIso(TODAY_ISO, -1);

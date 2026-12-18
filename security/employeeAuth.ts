@@ -18,10 +18,15 @@ export interface PublicAuthSessionInfo {
 
 export class EmployeeAuthService {
   private readonly passwordHashes = new Map<string, string>();
+  private readonly employees: UserProfile[];
   public readonly rateLimiter: LoginRateLimiter;
   public readonly requirePasswords: boolean;
 
   constructor(options?: { rateLimiter?: LoginRateLimiter; requirePasswords?: boolean }) {
+    this.employees = SEED_EMPLOYEES.map((emp) => ({
+      ...emp,
+      salaryConfig: { ...emp.salaryConfig },
+    }));
     this.rateLimiter = options?.rateLimiter ?? new LoginRateLimiter({
       maxAttempts: 5,
       windowMs: 15 * 60 * 1000,
@@ -42,7 +47,7 @@ export class EmployeeAuthService {
         if (PROTOTYPE_POLLUTION_KEYS.has(key)) continue;
         const val = parsed[key];
         if (typeof val === 'string' && val.startsWith('scrypt$')) {
-          const exists = SEED_EMPLOYEES.some((e) => e.employeeId === key);
+          const exists = this.employees.some((e) => e.employeeId === key);
           if (exists) {
             this.passwordHashes.set(key, val);
           }
@@ -53,9 +58,76 @@ export class EmployeeAuthService {
     }
   }
 
+  public listEmployees(): UserProfile[] {
+    return this.employees.map((emp) => ({
+      ...emp,
+      salaryConfig: { ...emp.salaryConfig },
+    }));
+  }
+
+  public createEmployee(profile: UserProfile): UserProfile {
+    const emailLower = profile.email.trim().toLowerCase();
+    const duplicate = this.employees.some(
+      (emp) => emp.employeeId === profile.employeeId || emp.email.trim().toLowerCase() === emailLower
+    );
+    if (duplicate) {
+      throw new AppSecurityError(
+        409,
+        'EMPLOYEE_ALREADY_EXISTS',
+        'Співробітник із таким email або ID уже існує.'
+      );
+    }
+    const stored: UserProfile = {
+      ...profile,
+      salaryConfig: { ...profile.salaryConfig },
+    };
+    this.employees.push(stored);
+    return {
+      ...stored,
+      salaryConfig: { ...stored.salaryConfig },
+    };
+  }
+
+  public updateEmployee(
+    employeeId: string,
+    patch: Partial<Omit<UserProfile, 'employeeId'>>
+  ): UserProfile {
+    const idx = this.employees.findIndex((emp) => emp.employeeId === employeeId);
+    if (idx === -1) {
+      throw new AppSecurityError(404, 'EMPLOYEE_NOT_FOUND', 'Співробітника не знайдено.');
+    }
+    if (patch.email) {
+      const emailLower = patch.email.trim().toLowerCase();
+      const conflict = this.employees.some(
+        (emp) => emp.employeeId !== employeeId && emp.email.trim().toLowerCase() === emailLower
+      );
+      if (conflict) {
+        throw new AppSecurityError(
+          409,
+          'EMAIL_ALREADY_USED',
+          'Цей email уже закріплений за іншим співробітником.'
+        );
+      }
+    }
+    const prev = this.employees[idx];
+    const next: UserProfile = {
+      ...prev,
+      ...patch,
+      employeeId: prev.employeeId,
+      salaryConfig: patch.salaryConfig
+        ? { ...prev.salaryConfig, ...patch.salaryConfig }
+        : { ...prev.salaryConfig },
+    };
+    this.employees[idx] = next;
+    return {
+      ...next,
+      salaryConfig: { ...next.salaryConfig },
+    };
+  }
+
   public getPasswordStatusMap(): Record<string, boolean> {
     const status: Record<string, boolean> = {};
-    for (const emp of SEED_EMPLOYEES) {
+    for (const emp of this.employees) {
       status[emp.employeeId] = this.passwordHashes.has(emp.employeeId);
     }
     return status;
@@ -63,26 +135,27 @@ export class EmployeeAuthService {
 
   public findEmployee(login: string, selectedEmployeeId?: string): UserProfile | null {
     if (selectedEmployeeId) {
-      const byId = SEED_EMPLOYEES.find((emp) => emp.employeeId === selectedEmployeeId);
-      if (byId) return byId;
+      const byId = this.employees.find((emp) => emp.employeeId === selectedEmployeeId);
+      if (byId) return { ...byId, salaryConfig: { ...byId.salaryConfig } };
     }
 
     const trimmed = login.trim().toLowerCase();
     if (!trimmed) return null;
 
-    return (
-      SEED_EMPLOYEES.find(
+    const match =
+      this.employees.find(
         (emp) =>
           emp.email.toLowerCase() === trimmed ||
           emp.displayName.toLowerCase() === trimmed ||
           emp.fullName.toLowerCase() === trimmed ||
           emp.telegram.toLowerCase() === trimmed
-      ) ?? null
-    );
+      ) ?? null;
+    return match ? { ...match, salaryConfig: { ...match.salaryConfig } } : null;
   }
 
   public getEmployeeById(employeeId: string): UserProfile | null {
-    return SEED_EMPLOYEES.find((e) => e.employeeId === employeeId) ?? null;
+    const match = this.employees.find((e) => e.employeeId === employeeId) ?? null;
+    return match ? { ...match, salaryConfig: { ...match.salaryConfig } } : null;
   }
 
   public getClassDefinition(classId: EmployeeClassId): EmployeeClassDefinition {

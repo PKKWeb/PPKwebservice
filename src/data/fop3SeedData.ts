@@ -5,13 +5,13 @@ import type {
   PrimaryInventoryDocument496,
   TradeLocationRegistry,
   ZReportRecord,
-} from '../types/crm';
+} from '../types/crm.ts';
 import {
   addDaysToIso,
   computeDeterministicPayloadHash,
   FOP3_2026_CONSTANTS,
-} from '../utils/fop3Accounting';
-import { addDaysIso, getTodayIso } from '../utils/dateUtils';
+} from '../utils/fop3Accounting.ts';
+import { addDaysIso, getTodayIso } from '../utils/dateUtils.ts';
 
 const TODAY_ISO = getTodayIso();
 const YESTERDAY_ISO = addDaysIso(TODAY_ISO, -1);

@@ -64,6 +64,7 @@ export const STANDARD_MAIN_NAV_ORDER: NavScreenId[] = [
   'warehouse',
   'pos',
   'finance',
+  'staff',
   'tasks',
   'assistant',
 ];
@@ -80,6 +81,7 @@ export const CASHIER_MAIN_NAV_ORDER: NavScreenId[] = [
   'clients',
   'warehouse',
   'finance',
+  'staff',
 ];
 
 export function getOrderedMainNavIds(

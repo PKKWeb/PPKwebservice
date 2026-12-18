@@ -21,7 +21,9 @@ import type {
   DashboardPeriod,
   EmployeeClassDefinition,
   EmployeeClassId,
+  EmployeeShiftCashRecord,
   FinanceOperation,
+  MonthlySalesPlan,
   NavScreenId,
   Order,
   PosReceipt,
@@ -31,6 +33,7 @@ import type {
   UserProfile,
   WarehouseReceipt,
   WarehouseShipment,
+  ZReportRecord,
 } from '../types/crm';
 import {
   canAccessScreen,
@@ -50,6 +53,7 @@ import {
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import { Sparkline, WeeklyBarChart } from '../components/Charts';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { PersonalSalaryCard } from '../components/PersonalSalaryCard';
 
 interface HomeScreenProps {
   period: DashboardPeriod;
@@ -65,6 +69,11 @@ interface HomeScreenProps {
   transfers: StoreTransfer[];
   financeOps?: FinanceOperation[];
   warehouseReceipts?: WarehouseReceipt[];
+  monthlyPlans?: MonthlySalesPlan[];
+  shiftRecords?: EmployeeShiftCashRecord[];
+  zReports?: ZReportRecord[];
+  outletActualsByMonthOverride?: Record<string, Record<RetailOutlet, number>>;
+  currentMonthIso?: string;
   onNavigate: (screen: NavScreenId) => void;
   onOpenMyTelegramChat: () => void;
   onOpenProfile: () => void;
@@ -106,6 +115,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   transfers,
   financeOps = [],
   warehouseReceipts = [],
+  monthlyPlans = [],
+  shiftRecords = [],
+  zReports = [],
+  outletActualsByMonthOverride,
+  currentMonthIso = '2026-12',
   onNavigate,
   onOpenMyTelegramChat,
   onOpenProfile,
@@ -303,6 +317,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Personal Current-Month Salary & 6-Month History Chart (visible to every employee) */}
+      <PersonalSalaryCard
+        employee={userProfile}
+        currentMonthIso={currentMonthIso}
+        plans={monthlyPlans}
+        shiftRecords={shiftRecords}
+        zReports={zReports}
+        posReceipts={posReceipts}
+        outletActualsByMonthOverride={outletActualsByMonthOverride}
+        canOpenStaffModule={canAccessScreen(userProfile.classId, 'staff', allClasses)}
+        onOpenStaffModule={() => onNavigate('staff')}
+      />
 
       {/* Section Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 pt-1">

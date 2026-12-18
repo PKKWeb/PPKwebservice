@@ -13,7 +13,7 @@ export const EMPLOYEE_CLASSES: Record<EmployeeClassId, EmployeeClassDefinition> 
     shortName: 'Власник',
     badgeColor: '#12141A',
     description: 'Повний юридичний і фінансовий контроль ФОП 3-ї групи: податкова конфігурація, КЕП/звітність, управлінський P&L, дивіденди та права доступу.',
-    accessSummary: 'Повний доступ до всіх 14 модулів системи (Податковий + Управлінський контури)',
+    accessSummary: 'Повний доступ до всіх 15 модулів системи (Податковий + Управлінський контури)',
     allowedScreens: [
       'home',
       'orders',
@@ -24,6 +24,7 @@ export const EMPLOYEE_CLASSES: Record<EmployeeClassId, EmployeeClassDefinition> 
       'warehouse',
       'pos',
       'finance',
+      'staff',
       'tasks',
       'assistant',
       'errors',
@@ -57,6 +58,7 @@ export const EMPLOYEE_CLASSES: Record<EmployeeClassId, EmployeeClassDefinition> 
       'warehouse',
       'pos',
       'finance',
+      'staff',
       'tasks',
       'assistant',
     ],
@@ -191,6 +193,14 @@ export const SEED_EMPLOYEES: UserProfile[] = [
     primaryOutlet: 'Головний офіс · Усі 3 точки',
     shiftStatus: 'На зміні',
     telegramAlerts: true,
+    salaryConfig: {
+      baseRateUah: 28000,
+      planBonusRateUah: 35000,
+      shiftCommissionPct: 5,
+      planScope: 'network',
+      updatedAtIso: '2026-12-01T09:00:00.000Z',
+      updatedBy: 'Даніїл Коваленко',
+    },
   },
   {
     employeeId: 'emp-2',
@@ -212,6 +222,14 @@ export const SEED_EMPLOYEES: UserProfile[] = [
     primaryOutlet: 'Офіс · Усі точки',
     shiftStatus: 'На зміні',
     telegramAlerts: true,
+    salaryConfig: {
+      baseRateUah: 22000,
+      planBonusRateUah: 27000,
+      shiftCommissionPct: 5,
+      planScope: 'network',
+      updatedAtIso: '2026-12-01T09:00:00.000Z',
+      updatedBy: 'Даніїл Коваленко',
+    },
   },
   {
     employeeId: 'emp-3',
@@ -233,6 +251,14 @@ export const SEED_EMPLOYEES: UserProfile[] = [
     primaryOutlet: 'Головний склад · Холодна зона A',
     shiftStatus: 'У виїзді',
     telegramAlerts: true,
+    salaryConfig: {
+      baseRateUah: 17500,
+      planBonusRateUah: 20500,
+      shiftCommissionPct: 5,
+      planScope: 'network',
+      updatedAtIso: '2026-12-01T09:00:00.000Z',
+      updatedBy: 'Даніїл Коваленко',
+    },
   },
   {
     employeeId: 'emp-4',
@@ -255,6 +281,14 @@ export const SEED_EMPLOYEES: UserProfile[] = [
     assignedOutlet: 'Точка «Центр»',
     shiftStatus: 'На зміні',
     telegramAlerts: false,
+    salaryConfig: {
+      baseRateUah: 14000,
+      planBonusRateUah: 17500,
+      shiftCommissionPct: 5,
+      planScope: 'outlet',
+      updatedAtIso: '2026-12-01T09:00:00.000Z',
+      updatedBy: 'Олексій Мельник',
+    },
   },
   {
     employeeId: 'emp-6',
@@ -277,6 +311,14 @@ export const SEED_EMPLOYEES: UserProfile[] = [
     assignedOutlet: 'Точка «Таїрова»',
     shiftStatus: 'На зміні',
     telegramAlerts: true,
+    salaryConfig: {
+      baseRateUah: 13500,
+      planBonusRateUah: 16800,
+      shiftCommissionPct: 5,
+      planScope: 'outlet',
+      updatedAtIso: '2026-12-01T09:00:00.000Z',
+      updatedBy: 'Олексій Мельник',
+    },
   },
   {
     employeeId: 'emp-7',
@@ -299,6 +341,14 @@ export const SEED_EMPLOYEES: UserProfile[] = [
     assignedOutlet: 'Точка «Привоз»',
     shiftStatus: 'На зміні',
     telegramAlerts: true,
+    salaryConfig: {
+      baseRateUah: 13500,
+      planBonusRateUah: 16500,
+      shiftCommissionPct: 5,
+      planScope: 'outlet',
+      updatedAtIso: '2026-12-01T09:00:00.000Z',
+      updatedBy: 'Олексій Мельник',
+    },
   },
   {
     employeeId: 'emp-5',
@@ -320,6 +370,14 @@ export const SEED_EMPLOYEES: UserProfile[] = [
     primaryOutlet: 'Фінансовий офіс · 1С та банк',
     shiftStatus: 'На зміні',
     telegramAlerts: true,
+    salaryConfig: {
+      baseRateUah: 21000,
+      planBonusRateUah: 24500,
+      shiftCommissionPct: 5,
+      planScope: 'network',
+      updatedAtIso: '2026-12-01T09:00:00.000Z',
+      updatedBy: 'Даніїл Коваленко',
+    },
   },
 ];
 

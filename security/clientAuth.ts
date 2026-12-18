@@ -3,10 +3,13 @@ import type {
   AssistantMessage,
   BeerTechLossAct,
   EmployeeClassId,
+  EmployeeSalaryConfig,
+  EmployeeShiftCashRecord,
   ErpActivityLogEntry,
   FinanceOperation,
   FopEntityConfig,
   FopTaxSystem,
+  MonthlySalesPlan,
   PayrollMonthlyCompliance,
   PosReceipt,
   PrimaryInventoryDocument496,
@@ -621,4 +624,169 @@ export async function approveTechLossOnServer(
     return { ok: false, message: 'Помилка мережі при погодженні акта втрат.' };
   }
 }
+
+export interface StaffServerStatePayload {
+  employees: UserProfile[];
+  monthlyPlans: MonthlySalesPlan[];
+  shiftRecords: EmployeeShiftCashRecord[];
+}
+
+export interface MyPayrollServerPayload {
+  employee: UserProfile;
+  monthlyPlans: MonthlySalesPlan[];
+  shiftRecords: EmployeeShiftCashRecord[];
+  outletActualsByMonth: Record<string, Record<RetailOutlet, number>>;
+}
+
+export async function fetchStaffStateFromServer(): Promise<StaffServerStatePayload | null> {
+  try {
+    const res = await fetch('/api/erp/staff/state', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: StaffServerStatePayload }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMyPayrollFromServer(): Promise<MyPayrollServerPayload | null> {
+  try {
+    const res = await fetch('/api/erp/payroll/my', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: MyPayrollServerPayload }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function createEmployeeOnServer(payload: {
+  fullName: string;
+  displayName?: string;
+  classId: EmployeeClassId;
+  position: string;
+  department?: string;
+  email: string;
+  phone: string;
+  telegram?: string;
+  primaryOutlet: string;
+  assignedOutlet?: RetailOutlet;
+  workSchedule?: string;
+  city?: string;
+  salaryConfig: EmployeeSalaryConfig;
+}): Promise<{ ok: true; data: UserProfile } | { ok: false; message: string }> {
+  try {
+    const res = await fetch('/api/erp/staff/employees', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: UserProfile; message?: string }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося додати співробітника.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при додаванні співробітника.' };
+  }
+}
+
+export async function updateEmployeeOnServer(
+  employeeId: string,
+  payload: {
+    fullName?: string;
+    displayName?: string;
+    classId?: EmployeeClassId;
+    position?: string;
+    department?: string;
+    email?: string;
+    phone?: string;
+    telegram?: string;
+    primaryOutlet?: string;
+    assignedOutlet?: RetailOutlet | null;
+    workSchedule?: string;
+    shiftStatus?: 'На зміні' | 'У виїзді' | 'Поза офісом';
+    salaryConfig?: EmployeeSalaryConfig;
+  }
+): Promise<{ ok: true; data: UserProfile } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/erp/staff/employees/${encodeURIComponent(employeeId)}`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: UserProfile; message?: string }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося оновити дані співробітника.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при оновленні даних співробітника.' };
+  }
+}
+
+export async function upsertMonthlyPlanOnServer(
+  monthIso: string,
+  payload: {
+    outletTargetsUah: Record<RetailOutlet, number>;
+    networkTargetCashUah?: number;
+    note?: string;
+  }
+): Promise<{ ok: true; data: MonthlySalesPlan } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/erp/staff/plans/${encodeURIComponent(monthIso)}`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: MonthlySalesPlan; message?: string }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося зберегти місячний план.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при збереженні місячного плану.' };
+  }
+}
+
+export async function addEmployeeShiftOnServer(payload: {
+  employeeId: string;
+  shiftDateIso: string;
+  outlet: RetailOutlet | 'Головний склад' | 'Офіс · Усі точки';
+  cashRegisterTotalUah: number;
+  receiptsCount: number;
+  note?: string;
+}): Promise<{ ok: true; data: EmployeeShiftCashRecord } | { ok: false; message: string }> {
+  try {
+    const res = await fetch('/api/erp/staff/shifts', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: EmployeeShiftCashRecord;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося додати зміну співробітника.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при записі зміни.' };
+  }
+}
+
 

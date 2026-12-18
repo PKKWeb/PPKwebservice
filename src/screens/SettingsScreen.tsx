@@ -89,6 +89,7 @@ const ALL_SCREEN_OPTIONS: { id: NavScreenId; label: string }[] = [
   { id: 'warehouse', label: 'Склад' },
   { id: 'pos', label: 'Каса' },
   { id: 'finance', label: 'Фінанси' },
+  { id: 'staff', label: 'Персонал' },
   { id: 'tasks', label: 'Задачі' },
   { id: 'assistant', label: 'Асистент' },
   { id: 'errors', label: 'Помилки' },
@@ -281,7 +282,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                               {def.name}
                             </h3>
                             <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold">
-                              {def.allowedScreens.length} з 14 модулів
+                              {def.allowedScreens.length} з 15 модулів
                             </span>
                           </div>
                           <p className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9]">

@@ -622,4 +622,168 @@ test('FOP-3 RBAC separation of duties and WORM Z-report immutability enforced se
   });
 });
 
+test('Staff & Payroll RBAC enforces Owner/Manager access and isolates personal salary data', async () => {
+  await withTestServer(async (baseUrl) => {
+    const baseHeaders = {
+      Origin: baseUrl,
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+
+    const loginAs = async (employeeId: string): Promise<string> => {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({ selectedEmployeeId: employeeId, password: '' }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { accessToken: string };
+      return body.accessToken;
+    };
+
+    const ownerToken = await loginAs('emp-1'); // Власник
+    const managerToken = await loginAs('emp-2'); // Керівник
+    const cashierToken = await loginAs('emp-4'); // Касир
+
+    // 1. Cashier cannot access /api/erp/staff/state, create employees, or edit monthly plans (403)
+    const cashierStaffRes = await fetch(`${baseUrl}/api/erp/staff/state`, {
+      headers: { ...baseHeaders, Authorization: `Bearer ${cashierToken}` },
+    });
+    assert.equal(cashierStaffRes.status, 403);
+
+    const cashierPlanRes = await fetch(`${baseUrl}/api/erp/staff/plans/2026-12`, {
+      method: 'PUT',
+      headers: { ...baseHeaders, Authorization: `Bearer ${cashierToken}` },
+      body: JSON.stringify({
+        outletTargetsUah: {
+          'Точка «Центр»': 100000,
+          'Точка «Таїрова»': 100000,
+          'Точка «Привоз»': 100000,
+        },
+      }),
+    });
+    assert.equal(cashierPlanRes.status, 403);
+
+    // 2. Cashier CAN read strictly own payroll data via /api/erp/payroll/my (no coworker shifts leaked)
+    const myPayrollRes = await fetch(`${baseUrl}/api/erp/payroll/my`, {
+      headers: { ...baseHeaders, Authorization: `Bearer ${cashierToken}` },
+    });
+    assert.equal(myPayrollRes.status, 200);
+    const myPayrollJson = (await myPayrollRes.json()) as {
+      data: {
+        employee: { employeeId: string; salaryConfig: { baseRateUah: number } };
+        shiftRecords: Array<{ employeeId: string }>;
+      };
+    };
+    assert.equal(myPayrollJson.data.employee.employeeId, 'emp-4');
+    assert.ok(myPayrollJson.data.shiftRecords.length > 0);
+    assert.ok(myPayrollJson.data.shiftRecords.every((s) => s.employeeId === 'emp-4'));
+
+    // 3. Manager cannot create an Owner profile (403) or edit Owner (403)
+    const mgrCreateOwner = await fetch(`${baseUrl}/api/erp/staff/employees`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({
+        fullName: 'Фейк Власник',
+        classId: 'owner',
+        position: 'Власник',
+        email: 'fake.owner@pinta.ua',
+        phone: '+380 67 000 00 00',
+        primaryOutlet: 'Офіс · Усі точки',
+      }),
+    });
+    assert.equal(mgrCreateOwner.status, 403);
+
+    const mgrEditOwner = await fetch(`${baseUrl}/api/erp/staff/employees/emp-1`, {
+      method: 'PUT',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({
+        salaryConfig: {
+          baseRateUah: 1000,
+          planBonusRateUah: 2000,
+          shiftCommissionPct: 5,
+          planScope: 'network',
+        },
+      }),
+    });
+    assert.equal(mgrEditOwner.status, 403);
+
+    // 4. Manager CAN create a cashier with individual salary config (201) and update monthly plan (200)
+    const mgrCreateCashier = await fetch(`${baseUrl}/api/erp/staff/employees`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({
+        fullName: 'Світлана Кравчук',
+        displayName: 'Світлана',
+        classId: 'cashier',
+        position: 'Касир-бармен (Привоз)',
+        email: 'svitlana.kravchuk@pinta.ua',
+        phone: '+380 67 555 44 33',
+        primaryOutlet: 'Точка «Привоз»',
+        assignedOutlet: 'Точка «Привоз»',
+        salaryConfig: {
+          baseRateUah: 14500,
+          planBonusRateUah: 18500,
+          shiftCommissionPct: 5,
+          planScope: 'outlet',
+        },
+      }),
+    });
+    assert.equal(mgrCreateCashier.status, 201);
+    const createdJson = (await mgrCreateCashier.json()) as {
+      data: { employeeId: string; salaryConfig: { baseRateUah: number; planBonusRateUah: number } };
+    };
+    assert.equal(createdJson.data.salaryConfig.baseRateUah, 14500);
+    assert.equal(createdJson.data.salaryConfig.planBonusRateUah, 18500);
+
+    // 5. Validation blocks planBonusRateUah < baseRateUah (400)
+    const invalidRateRes = await fetch(
+      `${baseUrl}/api/erp/staff/employees/${createdJson.data.employeeId}`,
+      {
+        method: 'PUT',
+        headers: { ...baseHeaders, Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({
+          salaryConfig: {
+            baseRateUah: 20000,
+            planBonusRateUah: 15000,
+            shiftCommissionPct: 5,
+            planScope: 'outlet',
+          },
+        }),
+      }
+    );
+    assert.equal(invalidRateRes.status, 400);
+
+    // 6. Manager updates monthly plan for 2026-12 (200) and Owner sees updated state (200)
+    const planUpdateRes = await fetch(`${baseUrl}/api/erp/staff/plans/2026-12`, {
+      method: 'PUT',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({
+        outletTargetsUah: {
+          'Точка «Центр»': 190000,
+          'Точка «Таїрова»': 150000,
+          'Точка «Привоз»': 130000,
+        },
+        note: 'Оновлений план грудня',
+      }),
+    });
+    assert.equal(planUpdateRes.status, 200);
+
+    const ownerStaffRes = await fetch(`${baseUrl}/api/erp/staff/state`, {
+      headers: { ...baseHeaders, Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(ownerStaffRes.status, 200);
+    const ownerStaffJson = (await ownerStaffRes.json()) as {
+      data: {
+        employees: Array<{ employeeId: string }>;
+        monthlyPlans: Array<{ monthIso: string; networkTargetCashUah: number }>;
+      };
+    };
+    assert.ok(ownerStaffJson.data.employees.some((e) => e.employeeId === createdJson.data.employeeId));
+    const decPlan = ownerStaffJson.data.monthlyPlans.find((p) => p.monthIso === '2026-12');
+    assert.equal(decPlan?.networkTargetCashUah, 470000);
+  });
+});
+
+
 

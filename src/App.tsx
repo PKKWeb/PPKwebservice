@@ -10,9 +10,12 @@ import type {
   DashboardPeriod,
   EmployeeClassDefinition,
   EmployeeClassId,
+  EmployeeSalaryConfig,
+  EmployeeShiftCashRecord,
   ErpActivityLogEntry,
   FinanceOperation,
   FopEntityConfig,
+  MonthlySalesPlan,
   NavScreenId,
   Order,
   OrderStage,
@@ -76,20 +79,30 @@ import {
   reconcileZReportWithBank,
 } from './utils/fop3Accounting';
 import {
+  SEED_MONTHLY_SALES_PLANS,
+  SEED_SHIFT_CASH_RECORDS,
+} from './data/payrollSeedData';
+import {
+  addEmployeeShiftOnServer,
   approveTechLossOnServer,
   authenticateEmployee,
+  createEmployeeOnServer,
   createZReportOnServer,
   exportLedgerTo1COnServer,
   fetchAuthSession,
   fetchErpLedgerState,
   fetchFop3StateFromServer,
+  fetchMyPayrollFromServer,
+  fetchStaffStateFromServer,
   logErpActivityOnServer,
   logoutSession,
   reconcileZReportOnServer,
   recordPosSaleOnServer,
   resetErpOperationalDataOnServer,
   switchEmployeeOnServer,
+  updateEmployeeOnServer,
   updateFopConfigOnServer,
+  upsertMonthlyPlanOnServer,
 } from '../security/clientAuth';
 import {
   addDaysIso,
@@ -116,6 +129,7 @@ import { ChatsScreen } from './screens/ChatsScreen';
 import { WarehouseScreen } from './screens/WarehouseScreen';
 import { PosScreen } from './screens/PosScreen';
 import { FinanceScreen } from './screens/FinanceScreen';
+import { StaffScreen } from './screens/StaffScreen';
 import { TasksScreen } from './screens/TasksScreen';
 import { AssistantScreen } from './screens/AssistantScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
@@ -199,6 +213,11 @@ export default function App() {
   const [payrollMonths, setPayrollMonths] = useState<PayrollMonthlyCompliance[]>(SEED_PAYROLL_MONTHS);
   const [form496Docs, setForm496Docs] = useState<PrimaryInventoryDocument496[]>(SEED_FORM496_DOCS);
   const [techLossActs, setTechLossActs] = useState<BeerTechLossAct[]>(SEED_BEER_TECH_LOSS_ACTS);
+  const [monthlyPlans, setMonthlyPlans] = useState<MonthlySalesPlan[]>(SEED_MONTHLY_SALES_PLANS);
+  const [shiftRecords, setShiftRecords] = useState<EmployeeShiftCashRecord[]>(SEED_SHIFT_CASH_RECORDS);
+  const [myOutletActualsByMonth, setMyOutletActualsByMonth] = useState<
+    Record<string, Record<RetailOutlet, number>> | undefined
+  >(undefined);
   const [activityLogs, setActivityLogs] = useState<ErpActivityLogEntry[]>([]);
   const [dbRefreshKey, setDbRefreshKey] = useState(0);
   const [tasks, setTasks] = useState<CrmTask[]>(SEED_TASKS);
@@ -384,6 +403,150 @@ export default function App() {
     if (!authUser) return;
     void refreshLedgerFromServer();
   }, [authUser, refreshLedgerFromServer]);
+
+  // Hydrate staff payroll & monthly sales plans from server according to RBAC scope
+  const refreshStaffPayrollFromServer = useCallback(async () => {
+    if (!authUser) return;
+    if (userProfile.classId === 'owner' || userProfile.classId === 'manager') {
+      const staffState = await fetchStaffStateFromServer();
+      if (staffState) {
+        setEmployees(staffState.employees);
+        setMonthlyPlans(staffState.monthlyPlans);
+        setShiftRecords(staffState.shiftRecords);
+        setMyOutletActualsByMonth(undefined);
+        const refreshedSelf = staffState.employees.find(
+          (e) => e.employeeId === userProfile.employeeId
+        );
+        if (refreshedSelf) {
+          setUserProfile(refreshedSelf);
+        }
+      }
+    } else {
+      const myPayroll = await fetchMyPayrollFromServer();
+      if (myPayroll) {
+        setMonthlyPlans(myPayroll.monthlyPlans);
+        setShiftRecords(myPayroll.shiftRecords);
+        setMyOutletActualsByMonth(myPayroll.outletActualsByMonth);
+        setUserProfile(myPayroll.employee);
+      }
+    }
+  }, [authUser, userProfile.classId, userProfile.employeeId]);
+
+  useEffect(() => {
+    if (!authUser) return;
+    void refreshStaffPayrollFromServer();
+  }, [authUser, userProfile.employeeId, userProfile.classId, refreshStaffPayrollFromServer]);
+
+  const handleCreateEmployee = useCallback(
+    async (payload: {
+      fullName: string;
+      displayName?: string;
+      classId: EmployeeClassId;
+      position: string;
+      department?: string;
+      email: string;
+      phone: string;
+      telegram?: string;
+      primaryOutlet: string;
+      assignedOutlet?: RetailOutlet;
+      workSchedule?: string;
+      salaryConfig: EmployeeSalaryConfig;
+    }) => {
+      const res = await createEmployeeOnServer(payload);
+      if (!res.ok) return { ok: false, message: res.message };
+      setEmployees((prev) => [...prev, res.data]);
+      appendLocalAndServerLog(
+        'STAFF_EMPLOYEE_CREATED',
+        `Додано працівника ${res.data.fullName} (${res.data.position}, ставка ${res.data.salaryConfig.baseRateUah} → ${res.data.salaryConfig.planBonusRateUah} грн)`
+      );
+      return { ok: true };
+    },
+    [appendLocalAndServerLog]
+  );
+
+  const handleUpdateEmployee = useCallback(
+    async (
+      employeeId: string,
+      payload: {
+        fullName?: string;
+        displayName?: string;
+        classId?: EmployeeClassId;
+        position?: string;
+        department?: string;
+        email?: string;
+        phone?: string;
+        telegram?: string;
+        primaryOutlet?: string;
+        assignedOutlet?: RetailOutlet | null;
+        workSchedule?: string;
+        shiftStatus?: 'На зміні' | 'У виїзді' | 'Поза офісом';
+        salaryConfig?: EmployeeSalaryConfig;
+      }
+    ) => {
+      const res = await updateEmployeeOnServer(employeeId, payload);
+      if (!res.ok) return { ok: false, message: res.message };
+      setEmployees((prev) =>
+        prev.map((e) => (e.employeeId === employeeId ? res.data : e))
+      );
+      if (userProfile.employeeId === employeeId) {
+        setUserProfile(res.data);
+      }
+      appendLocalAndServerLog(
+        'STAFF_EMPLOYEE_UPDATED',
+        `Оновлено профіль/ставку ${res.data.fullName} (${res.data.salaryConfig.baseRateUah} → ${res.data.salaryConfig.planBonusRateUah} грн, ${res.data.salaryConfig.shiftCommissionPct}%)`
+      );
+      return { ok: true };
+    },
+    [appendLocalAndServerLog, userProfile.employeeId]
+  );
+
+  const handleUpsertMonthlyPlan = useCallback(
+    async (
+      monthIso: string,
+      payload: {
+        outletTargetsUah: Record<RetailOutlet, number>;
+        networkTargetCashUah?: number;
+        note?: string;
+      }
+    ) => {
+      const res = await upsertMonthlyPlanOnServer(monthIso, payload);
+      if (!res.ok) return { ok: false, message: res.message };
+      setMonthlyPlans((prev) => {
+        const idx = prev.findIndex((p) => p.monthIso === monthIso);
+        if (idx >= 0) {
+          return prev.map((p) => (p.monthIso === monthIso ? res.data : p));
+        }
+        return [...prev, res.data].sort((a, b) => a.monthIso.localeCompare(b.monthIso));
+      });
+      appendLocalAndServerLog(
+        'PAYROLL_PLAN_UPDATED',
+        `Оновлено план на ${res.data.monthLabel}: ${res.data.networkTargetCashUah} грн по мережі`
+      );
+      return { ok: true };
+    },
+    [appendLocalAndServerLog]
+  );
+
+  const handleAddShiftRecord = useCallback(
+    async (payload: {
+      employeeId: string;
+      shiftDateIso: string;
+      outlet: RetailOutlet | 'Головний склад' | 'Офіс · Усі точки';
+      cashRegisterTotalUah: number;
+      receiptsCount: number;
+      note?: string;
+    }) => {
+      const res = await addEmployeeShiftOnServer(payload);
+      if (!res.ok) return { ok: false, message: res.message };
+      setShiftRecords((prev) => [...prev, res.data]);
+      appendLocalAndServerLog(
+        'PAYROLL_SHIFT_ADDED',
+        `Додано зміну ${res.data.shiftDateIso} (${res.data.cashRegisterTotalUah} грн) для працівника ${res.data.employeeId}`
+      );
+      return { ok: true };
+    },
+    [appendLocalAndServerLog]
+  );
 
   // Ctrl+K / Cmd+K global search shortcut
   useEffect(() => {
@@ -1190,6 +1353,7 @@ export default function App() {
     shipments: 'Відвантаження',
     pos: 'Каса',
     finance: 'Фінанси',
+    staff: 'Персонал',
     tasks: 'Задачі',
     assistant: 'Асистент',
     errors: 'Помилки',
@@ -1428,6 +1592,11 @@ export default function App() {
             transfers={transfers}
             financeOps={financeOps}
             warehouseReceipts={receipts}
+            monthlyPlans={monthlyPlans}
+            shiftRecords={shiftRecords}
+            zReports={zReports}
+            outletActualsByMonthOverride={myOutletActualsByMonth}
+            currentMonthIso={getTodayIso(clockNow).slice(0, 7)}
             onNavigate={handleSelectScreen}
             onOpenMyTelegramChat={handleOpenMyTelegramChat}
             onOpenProfile={() => setProfileOpen(true)}
@@ -1627,6 +1796,30 @@ export default function App() {
             onRecordSale={handleRecordPosSale}
             onCloseShiftZReport={handleCloseShiftZReport}
             onExport1C={handleExport1C}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          />
+        )}
+
+        {effectiveScreen === 'staff' && (
+          <StaffScreen
+            currentUser={userProfile}
+            canSwitchEmployees={canSwitchEmployees}
+            employees={employees}
+            classesMap={classesMap}
+            monthlyPlans={monthlyPlans}
+            shiftRecords={shiftRecords}
+            zReports={zReports}
+            posReceipts={posReceipts}
+            currentMonthIso={getTodayIso(clockNow).slice(0, 7)}
+            onCreateEmployee={handleCreateEmployee}
+            onUpdateEmployee={handleUpdateEmployee}
+            onUpsertMonthlyPlan={handleUpsertMonthlyPlan}
+            onAddShiftRecord={handleAddShiftRecord}
+            onSwitchEmployee={handleSwitchEmployee}
+            onOpenEmployeeChat={() => {
+              setActiveScreen('chats');
+            }}
+            onNotify={showToast}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}

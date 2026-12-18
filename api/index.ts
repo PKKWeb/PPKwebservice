@@ -74,11 +74,26 @@ import {
   reconcileZReportWithBank,
   round2,
 } from '../src/utils/fop3Accounting.ts';
+import {
+  SEED_MONTHLY_SALES_PLANS,
+  SEED_SHIFT_CASH_RECORDS,
+} from '../src/data/payrollSeedData.ts';
+import {
+  computeMonthlyOutletActuals,
+  formatMonthIsoLabel,
+  getDefaultSalaryConfigForClass,
+  normalizeSalaryConfig,
+} from '../src/utils/payrollLogic.ts';
 import type {
   BeerTechLossAct,
+  EmployeeClassId,
+  EmployeeSalaryConfig,
+  EmployeeShiftCashRecord,
   FopEntityConfig,
   FopTaxSystem,
+  MonthlySalesPlan,
   RetailOutlet,
+  UserProfile,
   ZReportRecord,
 } from '../src/types/crm.ts';
 
@@ -200,10 +215,17 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   const teamChatService = options.teamChatService ?? sharedTeamChatService;
   const telegramService = options.telegramService ?? sharedTelegramMtprotoService;
 
-  // In-memory server-authoritative FOP-3 WORM ledger & legal config (per app instance)
+  // In-memory server-authoritative FOP-3 WORM ledger, legal config, and staff payroll state (per app instance)
   let serverFopConfig: FopEntityConfig = { ...DEFAULT_FOP_ENTITY_CONFIG };
   const serverZReports: ZReportRecord[] = SEED_Z_REPORTS.map((z) => ({ ...z }));
   const serverTechLossActs: BeerTechLossAct[] = SEED_BEER_TECH_LOSS_ACTS.map((a) => ({ ...a }));
+  const serverMonthlyPlans: MonthlySalesPlan[] = SEED_MONTHLY_SALES_PLANS.map((p) => ({
+    ...p,
+    outletTargetsUah: { ...p.outletTargetsUah },
+  }));
+  const serverShiftCashRecords: EmployeeShiftCashRecord[] = SEED_SHIFT_CASH_RECORDS.map((s) => ({
+    ...s,
+  }));
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -1078,6 +1100,596 @@ ${envSnapshotText}${wsSnapshotText}
           approvedBy: `${actor?.fullName ?? session.employeeId} (${cls.shortName})`,
         };
         return res.json({ ok: true, data: serverTechLossActs[idx] });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // =========================================================================
+  // Staff Directory, Individual Salary Config & Monthly Sales Plan Routes
+  // =========================================================================
+  const RETAIL_OUTLETS_LIST: RetailOutlet[] = [
+    'Точка «Центр»',
+    'Точка «Таїрова»',
+    'Точка «Привоз»',
+  ];
+
+  const EMPLOYEE_CLASS_LIST: EmployeeClassId[] = [
+    'owner',
+    'manager',
+    'warehouse_keeper',
+    'cashier',
+    'accountant',
+  ];
+
+  const parseSalaryConfigInput = (
+    raw: unknown,
+    classId: EmployeeClassId,
+    assignedOutlet?: RetailOutlet
+  ): EmployeeSalaryConfig => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return getDefaultSalaryConfigForClass(classId);
+    }
+    const obj = raw as Record<string, unknown>;
+    const baseRateUah = Number(obj.baseRateUah);
+    const planBonusRateUah = Number(obj.planBonusRateUah);
+    const shiftCommissionPct =
+      obj.shiftCommissionPct === undefined ? 5 : Number(obj.shiftCommissionPct);
+    const planScope = obj.planScope === 'outlet' ? 'outlet' : obj.planScope === 'network' ? 'network' : undefined;
+
+    if (
+      !Number.isFinite(baseRateUah) ||
+      baseRateUah < 0 ||
+      baseRateUah > 500_000 ||
+      !Number.isFinite(planBonusRateUah) ||
+      planBonusRateUah < 0 ||
+      planBonusRateUah > 500_000 ||
+      !Number.isFinite(shiftCommissionPct) ||
+      shiftCommissionPct < 0 ||
+      shiftCommissionPct > 50
+    ) {
+      throw new AppSecurityError(
+        400,
+        'INVALID_SALARY_CONFIG',
+        'Некоректні параметри ставки або відсотка від кас.'
+      );
+    }
+    if (planBonusRateUah < baseRateUah) {
+      throw new AppSecurityError(
+        400,
+        'INVALID_PLAN_BONUS_RATE',
+        'Перерахована ставка при виконанні плану не може бути нижчою за базову ставку.'
+      );
+    }
+
+    return normalizeSalaryConfig({
+      classId,
+      assignedOutlet,
+      salaryConfig: {
+        baseRateUah,
+        planBonusRateUah,
+        shiftCommissionPct,
+        planScope: planScope ?? (classId === 'cashier' ? 'outlet' : 'network'),
+      },
+    });
+  };
+
+  const buildInitialsFromName = (fullName: string): string => {
+    const parts = fullName
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (parts.length === 0) return 'СП';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
+  };
+
+  // Owner & Manager ONLY: full staff roster, monthly plans, and shift cash ledger
+  app.get('/api/erp/staff/state', requireAuthSession, (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      if (session.classId !== 'owner' && session.classId !== 'manager') {
+        throw new AppSecurityError(
+          403,
+          'FORBIDDEN_ROLE',
+          'Розділ «Персонал» і розрахунок зарплат колективу доступні лише Керівнику або Власнику.'
+        );
+      }
+      return res.json({
+        ok: true,
+        data: {
+          employees: authService.listEmployees(),
+          monthlyPlans: serverMonthlyPlans.map((p) => ({
+            ...p,
+            outletTargetsUah: { ...p.outletTargetsUah },
+          })),
+          shiftRecords: serverShiftCashRecords.map((s) => ({ ...s })),
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Any authenticated employee: strictly OWN salary config, OWN shifts, monthly plans, and aggregated outlet actuals (no coworker salaries)
+  app.get('/api/erp/payroll/my', requireAuthSession, (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const employee = authService.getEmployeeById(session.employeeId);
+      if (!employee) {
+        throw new AppSecurityError(404, 'EMPLOYEE_NOT_FOUND', 'Профіль співробітника не знайдено.');
+      }
+      const ownShifts = serverShiftCashRecords
+        .filter((s) => s.employeeId === employee.employeeId)
+        .map((s) => ({ ...s }));
+
+      const monthSet = new Set<string>(serverMonthlyPlans.map((p) => p.monthIso));
+      for (const s of serverShiftCashRecords) {
+        monthSet.add(s.shiftDateIso.slice(0, 7));
+      }
+      const outletActualsByMonth: Record<string, Record<RetailOutlet, number>> = {};
+      for (const mIso of monthSet) {
+        const summary = computeMonthlyOutletActuals({
+          monthIso: mIso,
+          shiftRecords: serverShiftCashRecords,
+          zReports: serverZReports,
+          posReceipts: [],
+        });
+        outletActualsByMonth[mIso] = summary.outletActualsUah;
+      }
+
+      return res.json({
+        ok: true,
+        data: {
+          employee,
+          monthlyPlans: serverMonthlyPlans.map((p) => ({
+            ...p,
+            outletTargetsUah: { ...p.outletTargetsUah },
+          })),
+          shiftRecords: ownShifts,
+          outletActualsByMonth,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Owner & Manager ONLY: add a new employee with individual salary & plan bonus rates
+  app.post(
+    '/api/erp/staff/employees',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (session.classId !== 'owner' && session.classId !== 'manager') {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_ROLE',
+            'Додавання нових працівників доступне лише Керівнику або Власнику.'
+          );
+        }
+
+        const body = validateStrictObject<{
+          fullName: string;
+          displayName?: string;
+          classId: EmployeeClassId;
+          position: string;
+          department?: string;
+          email: string;
+          phone: string;
+          telegram?: string;
+          primaryOutlet: string;
+          assignedOutlet?: RetailOutlet;
+          workSchedule?: string;
+          city?: string;
+          salaryConfig?: EmployeeSalaryConfig;
+        }>(req.body, {
+          fullName: { type: 'string', required: true, minLength: 3, maxLength: 120 },
+          displayName: { type: 'string', required: false, minLength: 2, maxLength: 60 },
+          classId: { type: 'enum', required: true, values: EMPLOYEE_CLASS_LIST },
+          position: { type: 'string', required: true, minLength: 2, maxLength: 100 },
+          department: { type: 'string', required: false, minLength: 2, maxLength: 100 },
+          email: { type: 'string', required: true, minLength: 5, maxLength: 120 },
+          phone: { type: 'string', required: true, minLength: 6, maxLength: 40 },
+          telegram: { type: 'string', required: false, minLength: 2, maxLength: 60 },
+          primaryOutlet: { type: 'string', required: true, minLength: 2, maxLength: 100 },
+          assignedOutlet: { type: 'enum', required: false, values: RETAIL_OUTLETS_LIST },
+          workSchedule: { type: 'string', required: false, minLength: 2, maxLength: 80 },
+          city: { type: 'string', required: false, minLength: 2, maxLength: 60 },
+          salaryConfig: {
+            type: 'custom',
+            required: false,
+            validate: (raw) => raw,
+          },
+        });
+
+        if (session.classId === 'manager' && body.classId === 'owner') {
+          throw new AppSecurityError(
+            403,
+            'ROLE_ELEVATION_FORBIDDEN',
+            'Керівник не може створювати профілі класу «Власник».'
+          );
+        }
+
+        const resolvedAssignedOutlet: RetailOutlet | undefined =
+          body.classId === 'cashier'
+            ? body.assignedOutlet ??
+              (RETAIL_OUTLETS_LIST.includes(body.primaryOutlet as RetailOutlet)
+                ? (body.primaryOutlet as RetailOutlet)
+                : 'Точка «Центр»')
+            : body.assignedOutlet;
+
+        const actor = authService.getEmployeeById(session.employeeId);
+        const salaryConfig: EmployeeSalaryConfig = {
+          ...parseSalaryConfigInput(body.salaryConfig, body.classId, resolvedAssignedOutlet),
+          updatedAtIso: new Date().toISOString(),
+          updatedBy: actor?.fullName ?? session.employeeId,
+        };
+        const existingList = authService.listEmployees();
+        const nextNum =
+          existingList.reduce((max, e) => {
+            const m = /^emp-(\d+)$/.exec(e.employeeId);
+            return m ? Math.max(max, Number(m[1])) : max;
+          }, existingList.length) + 1;
+
+        const cleanFullName = body.fullName.trim();
+        const cleanDisplayName =
+          (body.displayName && body.displayName.trim()) ||
+          cleanFullName.split(/\s+/)[0] ||
+          cleanFullName;
+        const cleanTelegram =
+          body.telegram && body.telegram.trim()
+            ? body.telegram.trim().startsWith('@')
+              ? body.telegram.trim()
+              : `@${body.telegram.trim()}`
+            : `@emp_${nextNum}`;
+
+        const clsDef = authService.getClassDefinition(body.classId);
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const [yy, mm, dd] = todayIso.split('-');
+        const hireDateUk = `${dd}.${mm}.${yy}`;
+
+        const newProfile: UserProfile = {
+          employeeId: `emp-${nextNum}`,
+          classId: body.classId,
+          displayName: cleanDisplayName,
+          fullName: cleanFullName,
+          initial: buildInitialsFromName(cleanDisplayName).slice(0, 1) || 'С',
+          position: body.position.trim(),
+          department: body.department?.trim() || clsDef.name,
+          accessLevel: clsDef.shortName,
+          email: body.email.trim().toLowerCase(),
+          phone: body.phone.trim(),
+          telegram: cleanTelegram,
+          telegramThreadId: `chat-emp-${nextNum}`,
+          city: body.city?.trim() || 'Одеса',
+          birthDate: '01.01.1995',
+          hireDate: hireDateUk,
+          workSchedule: body.workSchedule?.trim() || 'Змінний · 09:00–21:00',
+          primaryOutlet: resolvedAssignedOutlet ?? body.primaryOutlet.trim(),
+          assignedOutlet: resolvedAssignedOutlet,
+          shiftStatus: 'На зміні',
+          telegramAlerts: true,
+          salaryConfig,
+        };
+
+        const created = authService.createEmployee(newProfile);
+        return res.status(201).json({ ok: true, data: created });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: edit employee profile & individual salary/recalculation config
+  app.put(
+    '/api/erp/staff/employees/:id',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (session.classId !== 'owner' && session.classId !== 'manager') {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_ROLE',
+            'Редагування профілів та ставок працівників доступне лише Керівнику або Власнику.'
+          );
+        }
+
+        const targetId = String(req.params.id ?? '').trim();
+        const existing = authService.getEmployeeById(targetId);
+        if (!existing) {
+          throw new AppSecurityError(404, 'EMPLOYEE_NOT_FOUND', 'Співробітника не знайдено.');
+        }
+
+        if (session.classId === 'manager' && existing.classId === 'owner') {
+          throw new AppSecurityError(
+            403,
+            'ROLE_ELEVATION_FORBIDDEN',
+            'Керівник не може редагувати профіль або ставку Власника.'
+          );
+        }
+
+        const body = validateStrictObject<{
+          fullName?: string;
+          displayName?: string;
+          classId?: EmployeeClassId;
+          position?: string;
+          department?: string;
+          email?: string;
+          phone?: string;
+          telegram?: string;
+          primaryOutlet?: string;
+          assignedOutlet?: RetailOutlet | null;
+          workSchedule?: string;
+          shiftStatus?: 'На зміні' | 'У виїзді' | 'Поза офісом';
+          salaryConfig?: EmployeeSalaryConfig;
+        }>(req.body, {
+          fullName: { type: 'string', required: false, minLength: 3, maxLength: 120 },
+          displayName: { type: 'string', required: false, minLength: 2, maxLength: 60 },
+          classId: { type: 'enum', required: false, values: EMPLOYEE_CLASS_LIST },
+          position: { type: 'string', required: false, minLength: 2, maxLength: 100 },
+          department: { type: 'string', required: false, minLength: 2, maxLength: 100 },
+          email: { type: 'string', required: false, minLength: 5, maxLength: 120 },
+          phone: { type: 'string', required: false, minLength: 6, maxLength: 40 },
+          telegram: { type: 'string', required: false, minLength: 2, maxLength: 60 },
+          primaryOutlet: { type: 'string', required: false, minLength: 2, maxLength: 100 },
+          assignedOutlet: {
+            type: 'custom',
+            required: false,
+            validate: (v) => {
+              if (v === null || v === undefined || v === '') return null;
+              if (typeof v === 'string' && RETAIL_OUTLETS_LIST.includes(v as RetailOutlet)) {
+                return v as RetailOutlet;
+              }
+              throw new AppSecurityError(400, 'INVALID_OUTLET', 'Некоректна торгова точка.');
+            },
+          },
+          workSchedule: { type: 'string', required: false, minLength: 2, maxLength: 80 },
+          shiftStatus: {
+            type: 'enum',
+            required: false,
+            values: ['На зміні', 'У виїзді', 'Поза офісом'],
+          },
+          salaryConfig: {
+            type: 'custom',
+            required: false,
+            validate: (raw) => raw,
+          },
+        });
+
+        const nextClassId = body.classId ?? existing.classId;
+        if (session.classId === 'manager' && nextClassId === 'owner') {
+          throw new AppSecurityError(
+            403,
+            'ROLE_ELEVATION_FORBIDDEN',
+            'Керівник не може підвищувати співробітника до класу «Власник».'
+          );
+        }
+
+        const nextAssignedOutlet: RetailOutlet | undefined =
+          body.assignedOutlet === null
+            ? undefined
+            : body.assignedOutlet ?? existing.assignedOutlet;
+
+        const actor = authService.getEmployeeById(session.employeeId);
+        const nextFullName = body.fullName?.trim() || existing.fullName;
+        const nextDisplayName = body.displayName?.trim() || existing.displayName;
+        const nextSalaryConfig: EmployeeSalaryConfig = body.salaryConfig
+          ? {
+              ...parseSalaryConfigInput(body.salaryConfig, nextClassId, nextAssignedOutlet),
+              updatedAtIso: new Date().toISOString(),
+              updatedBy: actor?.fullName ?? session.employeeId,
+            }
+          : existing.salaryConfig;
+        const clsDef = authService.getClassDefinition(nextClassId);
+
+        const updated = authService.updateEmployee(targetId, {
+          fullName: nextFullName,
+          displayName: nextDisplayName,
+          initial: buildInitialsFromName(nextDisplayName).slice(0, 1) || existing.initial,
+          classId: nextClassId,
+          accessLevel: clsDef.shortName,
+          position: body.position?.trim() || existing.position,
+          department: body.department?.trim() || existing.department,
+          email: body.email?.trim().toLowerCase() || existing.email,
+          phone: body.phone?.trim() || existing.phone,
+          telegram: body.telegram?.trim() || existing.telegram,
+          primaryOutlet:
+            nextClassId === 'cashier' && nextAssignedOutlet
+              ? nextAssignedOutlet
+              : body.primaryOutlet?.trim() || existing.primaryOutlet,
+          assignedOutlet: nextAssignedOutlet,
+          workSchedule: body.workSchedule?.trim() || existing.workSchedule,
+          shiftStatus: body.shiftStatus ?? existing.shiftStatus,
+          salaryConfig: nextSalaryConfig,
+        });
+
+        return res.json({ ok: true, data: updated });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: set or update monthly sales plan (triggers automatic rate recalculation)
+  app.put(
+    '/api/erp/staff/plans/:monthIso',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (session.classId !== 'owner' && session.classId !== 'manager') {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_ROLE',
+            'Встановлення місячного плану продажів доступне лише Керівнику або Власнику.'
+          );
+        }
+
+        const monthIso = String(req.params.monthIso ?? '').trim();
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthIso)) {
+          throw new AppSecurityError(
+            400,
+            'INVALID_MONTH_FORMAT',
+            'Формат місяця має бути YYYY-MM (наприклад, 2026-12).'
+          );
+        }
+
+        const body = validateStrictObject<{
+          outletTargetsUah: Record<RetailOutlet, number>;
+          networkTargetCashUah?: number;
+          note?: string;
+        }>(req.body, {
+          outletTargetsUah: {
+            type: 'custom',
+            required: true,
+            validate: (raw) => {
+              if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+                throw new AppSecurityError(
+                  400,
+                  'INVALID_OUTLET_TARGETS',
+                  'Планові показники по точках мають бути об’єктом.'
+                );
+              }
+              const obj = raw as Record<string, unknown>;
+              const result: Record<RetailOutlet, number> = {
+                'Точка «Центр»': 0,
+                'Точка «Таїрова»': 0,
+                'Точка «Привоз»': 0,
+              };
+              for (const outlet of RETAIL_OUTLETS_LIST) {
+                const n = Number(obj[outlet]);
+                if (!Number.isFinite(n) || n < 0 || n > 50_000_000) {
+                  throw new AppSecurityError(
+                    400,
+                    'INVALID_OUTLET_TARGET',
+                    `Некоректна планова сума для ${outlet}.`
+                  );
+                }
+                result[outlet] = round2(n);
+              }
+              return result;
+            },
+          },
+          networkTargetCashUah: { type: 'number', required: false, min: 0, max: 100_000_000 },
+          note: { type: 'string', required: false, minLength: 0, maxLength: 300 },
+        });
+
+        const summedOutlets = round2(
+          body.outletTargetsUah['Точка «Центр»'] +
+            body.outletTargetsUah['Точка «Таїрова»'] +
+            body.outletTargetsUah['Точка «Привоз»']
+        );
+        const networkTarget =
+          body.networkTargetCashUah !== undefined
+            ? round2(body.networkTargetCashUah)
+            : summedOutlets;
+
+        const actor = authService.getEmployeeById(session.employeeId);
+        const labels = formatMonthIsoLabel(monthIso);
+        const nextPlan: MonthlySalesPlan = {
+          monthIso,
+          monthLabel: labels.monthLabel,
+          shortLabel: labels.shortLabel,
+          networkTargetCashUah: networkTarget,
+          outletTargetsUah: body.outletTargetsUah,
+          note: body.note?.trim() || undefined,
+          updatedAtIso: new Date().toISOString(),
+          updatedBy: actor?.fullName ?? session.employeeId,
+        };
+
+        const idx = serverMonthlyPlans.findIndex((p) => p.monthIso === monthIso);
+        if (idx >= 0) {
+          serverMonthlyPlans[idx] = nextPlan;
+        } else {
+          serverMonthlyPlans.push(nextPlan);
+          serverMonthlyPlans.sort((a, b) => a.monthIso.localeCompare(b.monthIso));
+        }
+
+        return res.json({ ok: true, data: nextPlan });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: add a worked shift cash record for an employee
+  app.post(
+    '/api/erp/staff/shifts',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (session.classId !== 'owner' && session.classId !== 'manager') {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_ROLE',
+            'Додавання відпрацьованих змін доступне лише Керівнику або Власнику.'
+          );
+        }
+
+        const body = validateStrictObject<{
+          employeeId: string;
+          shiftDateIso: string;
+          outlet: RetailOutlet | 'Головний склад' | 'Офіс · Усі точки';
+          cashRegisterTotalUah: number;
+          receiptsCount: number;
+          note?: string;
+        }>(req.body, {
+          employeeId: { type: 'string', required: true, minLength: 2, maxLength: 40 },
+          shiftDateIso: { type: 'string', required: true, minLength: 10, maxLength: 10 },
+          outlet: {
+            type: 'enum',
+            required: true,
+            values: [...RETAIL_OUTLETS_LIST, 'Головний склад', 'Офіс · Усі точки'],
+          },
+          cashRegisterTotalUah: { type: 'number', required: true, min: 0, max: 10_000_000 },
+          receiptsCount: { type: 'number', required: true, min: 0, max: 10_000 },
+          note: { type: 'string', required: false, minLength: 0, maxLength: 200 },
+        });
+
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(body.shiftDateIso)) {
+          throw new AppSecurityError(400, 'INVALID_DATE', 'Некоректна дата зміни (YYYY-MM-DD).');
+        }
+        const emp = authService.getEmployeeById(body.employeeId);
+        if (!emp) {
+          throw new AppSecurityError(404, 'EMPLOYEE_NOT_FOUND', 'Співробітника не знайдено.');
+        }
+
+        const record: EmployeeShiftCashRecord = {
+          id: `sh-${Date.now()}-${serverShiftCashRecords.length + 1}`,
+          employeeId: emp.employeeId,
+          monthIso: body.shiftDateIso.slice(0, 7),
+          shiftDateIso: body.shiftDateIso,
+          outlet: body.outlet,
+          cashRegisterTotalUah: round2(body.cashRegisterTotalUah),
+          receiptsCount: Math.trunc(body.receiptsCount),
+          source: 'manual',
+          note: body.note?.trim() || undefined,
+        };
+        serverShiftCashRecords.push(record);
+        return res.status(201).json({ ok: true, data: record });
       } catch (error) {
         next(error);
       }

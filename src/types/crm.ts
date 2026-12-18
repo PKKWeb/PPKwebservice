@@ -8,6 +8,7 @@ export type NavScreenId =
   | 'warehouse'
   | 'pos'
   | 'finance'
+  | 'staff'
   | 'tasks'
   | 'assistant'
   | 'errors'
@@ -480,6 +481,8 @@ export interface UserProfile {
   assignedOutlet?: RetailOutlet;
   shiftStatus: 'На зміні' | 'У виїзді' | 'Поза офісом';
   telegramAlerts: boolean;
+  /** Індивідуальні умови оплати праці: Ставка + % від кас на відпрацьованих змінах + перерахунок ставки при виконанні місячного плану */
+  salaryConfig: EmployeeSalaryConfig;
 }
 
 export interface SparklineDataPoint {
@@ -703,6 +706,109 @@ export interface LegislativeAuditReport {
   complianceScorePct: number;
   findings: LegislativeAuditFinding[];
 }
+
+// ============================================================================
+// Staff Directory, Shifts, Monthly Plans & Payroll Engine (Ставка + 5% від кас)
+// ============================================================================
+
+export interface EmployeeSalaryConfig {
+  /** Базова ставка на календарний місяць (грн) */
+  baseRateUah: number;
+  /** Перерахована ставка на місяць у разі виконання плану (грн) */
+  planBonusRateUah: number;
+  /** Відсоток від загальних кас на відпрацьованих змінах (за замовчуванням 5%) */
+  shiftCommissionPct: number;
+  /** Чи враховувати план точки (для касирів) чи загальний план мережі (офіс/склад/керівництво) */
+  planScope: 'outlet' | 'network';
+  updatedAtIso?: string;
+  updatedBy?: string;
+}
+
+export interface EmployeeShiftCashRecord {
+  id: string;
+  employeeId: string;
+  outlet: RetailOutlet | 'Головний склад' | 'Офіс · Усі точки';
+  monthIso: string; // YYYY-MM
+  shiftDateIso: string; // YYYY-MM-DD
+  /** Загальна каса на відпрацьованій зміні (готівка + термінал, грн) */
+  cashRegisterTotalUah: number;
+  receiptsCount: number;
+  source: 'historical' | 'z_report' | 'live_pos' | 'manual';
+  note?: string;
+}
+
+export interface MonthlySalesPlan {
+  monthIso: string; // YYYY-MM
+  monthLabel: string; // e.g. 'Грудень 2026'
+  shortLabel: string; // e.g. 'Груд'
+  /** Загальний план кас по всій мережі на календарний місяць (грн) */
+  networkTargetCashUah: number;
+  /** План кас по кожній роздрібній точці на календарний місяць (грн) */
+  outletTargetsUah: Record<RetailOutlet, number>;
+  /** Коли план встановлено / оновлено */
+  updatedAtIso: string;
+  updatedBy: string;
+  note?: string;
+}
+
+export interface EmployeeMonthlyPayrollRow {
+  employeeId: string;
+  fullName: string;
+  displayName: string;
+  initial: string;
+  position: string;
+  classId: EmployeeClassId;
+  outletLabel: string;
+  assignedOutlet?: RetailOutlet;
+  monthIso: string;
+  monthLabel: string;
+  shiftsWorkedCount: number;
+  /** Сума загальних кас на відпрацьованих змінах співробітника за місяць */
+  workedShiftsCashUah: number;
+  /** Факт каси за контуром плану (точки або мережі) */
+  planActualCashUah: number;
+  /** Цільовий план (точки або мережі) */
+  planTargetCashUah: number;
+  planProgressPct: number;
+  planAchieved: boolean;
+  baseRateUah: number;
+  planBonusRateUah: number;
+  /** Фактично застосована ставка (перерахована при виконанні плану або базова) */
+  appliedRateUah: number;
+  /** Доплата за перерахунком ставки при виконанні плану (appliedRateUah - baseRateUah) */
+  planRecalcDeltaUah: number;
+  shiftCommissionPct: number;
+  /** 5% (або індивідуальний %) від загальних кас на відпрацьованих змінах */
+  commissionAmountUah: number;
+  /** Нараховано всього за календарний місяць (Ставка + % від кас) */
+  totalSalaryUah: number;
+  /** Орієнтовно на руки після ПДФО 18% та ВЗ 5% (для довідки ФОП-3 2026) */
+  estimatedNetUah: number;
+  /** Чи виконує ФОП-критерій 2 МЗП (17 294 грн) */
+  meets2Mzp2026: boolean;
+  /** Чи враховані живі чеки поточної відкритої зміни */
+  includesLivePos: boolean;
+}
+
+export interface EmployeeSalaryHistoryPoint {
+  monthIso: string;
+  monthLabel: string;
+  shortLabel: string;
+  shiftsWorkedCount: number;
+  workedShiftsCashUah: number;
+  appliedRateUah: number;
+  baseRateUah: number;
+  planBonusRateUah: number;
+  planRecalcDeltaUah: number;
+  commissionAmountUah: number;
+  totalSalaryUah: number;
+  planAchieved: boolean;
+  planProgressPct: number;
+  planActualCashUah: number;
+  planTargetCashUah: number;
+  isCurrent: boolean;
+}
+
 
 
 
