@@ -4,6 +4,7 @@ import type {
   AssistantConversation,
   AssistantMessage,
   AutomationRule,
+  BeerTechLossAct,
   Client,
   CrmTask,
   DashboardPeriod,
@@ -11,28 +12,35 @@ import type {
   EmployeeClassId,
   ErpActivityLogEntry,
   FinanceOperation,
-  Lead,
+  FopEntityConfig,
   NavScreenId,
   Order,
   OrderStage,
+  PayrollMonthlyCompliance,
   PosCartItem,
   PosReceipt,
+  PrimaryInventoryDocument496,
   Product,
   RetailOutlet,
+  StoreTransfer,
+  StoreTransferStage,
+  TradeLocationRegistry,
   UserProfile,
   WarehouseReceipt,
   WarehouseShipment,
+  ZReportRecord,
 } from './types/crm';
+import type { TelegramScopeId } from './types/telegram';
 import {
   SEED_AUTOMATIONS,
   SEED_CLIENTS,
   SEED_FINANCE_OPS,
-  SEED_LEADS,
   SEED_ORDERS,
   SEED_POS_RECEIPTS,
   SEED_PRODUCTS,
   SEED_RECEIPTS,
   SEED_SHIPMENTS,
+  SEED_STORE_TRANSFERS,
   SEED_TASKS,
 } from './data/seedData';
 import {
@@ -44,26 +52,44 @@ import { useTelegramChat } from './hooks/useTelegramChat';
 import { computeTotalTelegramUnread } from './utils/telegramChatState';
 import {
   applyShipmentStockTransfer,
+  applyStoreTransferStock,
   calculatePosCartTotal,
   canAccessScreen,
-  createOrderFromLeadData,
   DEFAULT_USER_PROFILE,
   filterTasksForUserLocation,
   getDefaultScreenForUser,
   getEmployeeClassDef,
   getOrderProgressForStage,
+  getStoreTransferStageLabel,
   resolvePosOutletForUser,
 } from './utils/businessLogic';
 import {
+  DEFAULT_FOP_ENTITY_CONFIG,
+  SEED_BEER_TECH_LOSS_ACTS,
+  SEED_FORM496_DOCS,
+  SEED_PAYROLL_MONTHS,
+  SEED_TRADE_LOCATIONS,
+  SEED_Z_REPORTS,
+} from './data/fop3SeedData';
+import {
+  buildZReportFromReceipts,
+  reconcileZReportWithBank,
+} from './utils/fop3Accounting';
+import {
+  approveTechLossOnServer,
   authenticateEmployee,
+  createZReportOnServer,
   exportLedgerTo1COnServer,
   fetchAuthSession,
   fetchErpLedgerState,
+  fetchFop3StateFromServer,
   logErpActivityOnServer,
   logoutSession,
+  reconcileZReportOnServer,
   recordPosSaleOnServer,
   resetErpOperationalDataOnServer,
   switchEmployeeOnServer,
+  updateFopConfigOnServer,
 } from '../security/clientAuth';
 import {
   addDaysIso,
@@ -85,7 +111,7 @@ import { UserProfileModal } from './components/UserProfileModal';
 import { HomeScreen } from './screens/HomeScreen';
 import { OrdersScreen } from './screens/OrdersScreen';
 import { OrderDetailScreen } from './screens/OrderDetailScreen';
-import { LeadsScreen } from './screens/LeadsScreen';
+import { TransfersScreen } from './screens/TransfersScreen';
 import { ChatsScreen } from './screens/ChatsScreen';
 import { WarehouseScreen } from './screens/WarehouseScreen';
 import { PosScreen } from './screens/PosScreen';
@@ -147,7 +173,10 @@ export default function App() {
   const [products, setProducts] = useState<Product[]>(SEED_PRODUCTS);
   const [clients] = useState<Client[]>(SEED_CLIENTS);
   const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
-  const [leads, setLeads] = useState<Lead[]>(SEED_LEADS);
+  const [transfers, setTransfers] = useState<StoreTransfer[]>(SEED_STORE_TRANSFERS);
+  const [selectedTelegramScope, setSelectedTelegramScope] = useState<TelegramScopeId | undefined>(
+    undefined
+  );
   const [activeDialogId, setActiveDialogId] = useState<string | null>(null);
   const [shipments, setShipments] = useState<WarehouseShipment[]>(SEED_SHIPMENTS);
   const [receipts, setReceipts] = useState<WarehouseReceipt[]>(SEED_RECEIPTS);
@@ -164,6 +193,12 @@ export default function App() {
     return SEED_POS_RECEIPTS;
   });
   const [financeOps, setFinanceOps] = useState<FinanceOperation[]>(SEED_FINANCE_OPS);
+  const [fopConfig, setFopConfig] = useState<FopEntityConfig>(DEFAULT_FOP_ENTITY_CONFIG);
+  const [zReports, setZReports] = useState<ZReportRecord[]>(SEED_Z_REPORTS);
+  const [tradeLocations, setTradeLocations] = useState<TradeLocationRegistry[]>(SEED_TRADE_LOCATIONS);
+  const [payrollMonths, setPayrollMonths] = useState<PayrollMonthlyCompliance[]>(SEED_PAYROLL_MONTHS);
+  const [form496Docs, setForm496Docs] = useState<PrimaryInventoryDocument496[]>(SEED_FORM496_DOCS);
+  const [techLossActs, setTechLossActs] = useState<BeerTechLossAct[]>(SEED_BEER_TECH_LOSS_ACTS);
   const [activityLogs, setActivityLogs] = useState<ErpActivityLogEntry[]>([]);
   const [dbRefreshKey, setDbRefreshKey] = useState(0);
   const [tasks, setTasks] = useState<CrmTask[]>(SEED_TASKS);
@@ -197,9 +232,16 @@ export default function App() {
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2800);
   }, []);
 
+  // Reset owner Telegram scope selection when switching active employee
+  useEffect(() => {
+    setSelectedTelegramScope(undefined);
+    setActiveDialogId(null);
+  }, [userProfile.employeeId]);
+
   const telegramChat = useTelegramChat({
     authenticated: Boolean(authUser),
     currentEmployeeId: userProfile.employeeId,
+    selectedScopeId: userProfile.classId === 'owner' ? selectedTelegramScope : undefined,
     activeDialogId,
     isChatsScreenOpen: effectiveScreen === 'chats',
     onError: showToast,
@@ -254,14 +296,26 @@ export default function App() {
   }, []);
 
   const refreshLedgerFromServer = useCallback(async () => {
-    const ledger = await fetchErpLedgerState();
-    if (!ledger) return;
-    if (ledger.databaseConfigured || ledger.posReceipts.length > 0) {
-      setPosReceipts(ledger.posReceipts);
+    const [ledger, fop3State] = await Promise.all([
+      fetchErpLedgerState(),
+      fetchFop3StateFromServer(),
+    ]);
+    if (ledger) {
+      if (ledger.databaseConfigured || ledger.posReceipts.length > 0) {
+        setPosReceipts(ledger.posReceipts);
+      }
+      setFinanceOps(ledger.financeOperations);
+      setActivityLogs(ledger.logs);
+      setDbRefreshKey((k) => k + 1);
     }
-    setFinanceOps(ledger.financeOperations);
-    setActivityLogs(ledger.logs);
-    setDbRefreshKey((k) => k + 1);
+    if (fop3State) {
+      setFopConfig(fop3State.fopConfig);
+      setZReports(fop3State.zReports);
+      setTradeLocations(fop3State.locations);
+      setPayrollMonths(fop3State.payrolls);
+      setForm496Docs(fop3State.form496Docs);
+      setTechLossActs(fop3State.techLossActs);
+    }
   }, []);
 
   const appendLocalAndServerLog = useCallback(
@@ -533,10 +587,32 @@ export default function App() {
     }
   };
 
-  const handleUpdateLeadsKanban = (nextLeads: Lead[], movedStageLabel?: string) => {
-    setLeads(nextLeads);
-    if (movedStageLabel) {
-      showToast(`Статус ліда: «${movedStageLabel}»`);
+  const handleUpdateTransfersKanban = (
+    nextTransfers: StoreTransfer[],
+    movedStageLabel?: string
+  ) => {
+    let newlyReceived: StoreTransfer | null = null;
+    const synced = nextTransfers.map((tr) => {
+      if (tr.stage === 'received' && !tr.stockApplied) {
+        newlyReceived = tr;
+        return { ...tr, stockApplied: true };
+      }
+      return tr;
+    });
+    if (newlyReceived) {
+      const receivedTr = newlyReceived as StoreTransfer;
+      setProducts((prev) => applyStoreTransferStock(prev, receivedTr));
+      appendLocalAndServerLog(
+        'STORE_TRANSFER_RECEIVED',
+        `Прийнято переміщення ${receivedTr.number} (${receivedTr.fromOutlet} → ${receivedTr.toOutlet})`
+      );
+    }
+    setTransfers(synced);
+    if (newlyReceived) {
+      const receivedTr = newlyReceived as StoreTransfer;
+      showToast(`Переміщення ${receivedTr.number} прийнято · залишки перенесено`);
+    } else if (movedStageLabel) {
+      showToast(`Переміщення: «${movedStageLabel}»`);
     }
   };
 
@@ -593,21 +669,30 @@ export default function App() {
     );
   };
 
-  const handleConvertLeadToOrder = (lead: Lead) => {
-    const nextNum =
-      orders.reduce((max, o) => Math.max(max, Number(o.number.replace(/\D/g, '')) || 0), 0) + 1;
-    const newOrder = createOrderFromLeadData(lead, clients, nextNum);
-    setOrders((prev) => [newOrder, ...prev]);
-    setLeads((prev) =>
-      prev.map((l) => (l.id === lead.id ? { ...l, stage: 'won' } : l))
+  const handleAdvanceTransferStage = (
+    transferId: string,
+    nextStage: StoreTransferStage
+  ) => {
+    const target = transfers.find((t) => t.id === transferId);
+    if (!target) return;
+    if (nextStage === 'received' && !target.stockApplied) {
+      setProducts((prev) => applyStoreTransferStock(prev, target));
+      setTransfers((prev) =>
+        prev.map((t) =>
+          t.id === transferId ? { ...t, stage: 'received', stockApplied: true } : t
+        )
+      );
+      appendLocalAndServerLog(
+        'STORE_TRANSFER_RECEIVED',
+        `Прийнято переміщення ${target.number} (${target.fromOutlet} → ${target.toOutlet})`
+      );
+      showToast(`Переміщення ${target.number} прийнято · залишки перенесено`);
+      return;
+    }
+    setTransfers((prev) =>
+      prev.map((t) => (t.id === transferId ? { ...t, stage: nextStage } : t))
     );
-    setActiveScreen('orders');
-    setSelectedOrderId(newOrder.id);
-    appendLocalAndServerLog(
-      'ORDER_CREATED',
-      `Створено замовлення ${newOrder.number} з ліда «${lead.clientName}» (${formatCurrencyUk(newOrder.amount)})`
-    );
-    showToast(`Створено замовлення ${newOrder.number}`);
+    showToast(`Переміщення ${target.number}: «${getStoreTransferStageLabel(nextStage)}»`);
   };
 
   const handleTogglePickingItem = (shipmentId: string, itemId: string) => {
@@ -841,6 +926,156 @@ export default function App() {
     showToast('Дані вивантажено в 1С (CSV UTF-8)');
   };
 
+  const handleUpdateFopConfig = async (patch: Partial<FopEntityConfig>) => {
+    if (userProfile.classId !== 'owner') {
+      showToast('Змінювати юридичний контур ФОП може лише Власник');
+      return;
+    }
+    const res = await updateFopConfigOnServer({
+      taxSystem: patch.taxSystem,
+      esvExempt: patch.esvExempt,
+      acquiringFeeDefaultPct: patch.acquiringFeeDefaultPct,
+      priorYearToDateIncomeUah: patch.priorYearToDateIncomeUah,
+    });
+    if (res.ok) {
+      setFopConfig(res.data);
+      appendLocalAndServerLog(
+        'FOP_CONFIG_UPDATED',
+        `Оновлено конфігурацію ФОП: ${res.data.singleTaxRate}% ЄП${res.data.vatRate > 0 ? ' + 20% ПДВ' : ' (без ПДВ)'}`
+      );
+      showToast(
+        `Податковий режим оновлено: ${res.data.singleTaxRate}% ЄП${res.data.vatRate > 0 ? ' + 20% ПДВ' : ' (без ПДВ)'}`
+      );
+    } else {
+      showToast(res.message);
+    }
+  };
+
+  const handleCloseShiftZReport = async (
+    outlet: RetailOutlet,
+    shiftReceipts: PosReceipt[],
+    options?: { serviceInCash?: number; serviceOutCash?: number }
+  ) => {
+    const safeOutlet = resolvePosOutletForUser(userProfile, outlet);
+    const loc =
+      tradeLocations.find((l) => l.outletName === safeOutlet) ?? tradeLocations[0];
+    const shiftDateIso = getTodayIso();
+    const draft = buildZReportFromReceipts({
+      outlet: safeOutlet,
+      shiftDateIso,
+      receipts: shiftReceipts,
+      products,
+      fopConfig,
+      location: loc,
+      closedByEmployeeId: userProfile.employeeId,
+      closedByName: userProfile.fullName,
+      serviceInCash: options?.serviceInCash ?? 2000,
+      serviceOutCash: options?.serviceOutCash ?? 0,
+      sequenceNumber: zReports.length + 101,
+    });
+
+    const serverRes = await createZReportOnServer({
+      outlet: safeOutlet,
+      shiftDateIso: draft.shiftDateIso,
+      receiptsCount: draft.receiptsCount,
+      returnsCount: draft.returnsCount,
+      cashSalesGross: draft.cashSalesGross,
+      cardTerminalGross: draft.cardTerminalGross,
+      returnsCashGross: draft.returnsCashGross,
+      returnsCardGross: draft.returnsCardGross,
+      exciseSalesGross: draft.exciseSalesGross,
+      exciseTax5Amount: draft.exciseTax5Amount,
+      nonExciseSalesGross: draft.nonExciseSalesGross,
+      singleTaxIncomeBase: draft.singleTaxIncomeBase,
+      vatAmount: draft.vatAmount,
+      serviceInCash: draft.serviceInCash,
+      serviceOutCash: draft.serviceOutCash,
+      offlineHoursInShift: draft.offlineHoursInShift,
+    });
+
+    const saved = serverRes.ok ? serverRes.data : draft;
+    setZReports((prev) => [saved, ...prev]);
+    appendLocalAndServerLog(
+      'Z_REPORT_CLOSED',
+      `Закрито зміну ПРРО ${saved.fiscalZNumber} (${safeOutlet}) · виторг ${formatCurrencyUk(saved.totalSalesGross, 2)} · акциз 5%: ${formatCurrencyUk(saved.exciseTax5Amount, 2)}`,
+      { outlet: safeOutlet }
+    );
+    showToast(`WORM Z-звіт ${saved.fiscalZNumber} сформовано (зберігання 5 років)`);
+  };
+
+  const handleReconcileZReport = async (
+    zId: string,
+    payload: {
+      bankNetCreditedAmount: number;
+      acquiringFeeAmount: number;
+      bankStatementDateIso: string;
+    }
+  ) => {
+    const serverRes = await reconcileZReportOnServer(zId, payload);
+    if (serverRes.ok) {
+      setZReports((prev) => prev.map((z) => (z.id === zId ? serverRes.data : z)));
+      appendLocalAndServerLog(
+        'Z_REPORT_RECONCILED',
+        `Звірка ${serverRes.data.fiscalZNumber} з IBAN: статус ${serverRes.data.reconciliationStatus}`
+      );
+      showToast(
+        serverRes.data.reconciliationStatus === 'reconciled'
+          ? `Z-звіт ${serverRes.data.fiscalZNumber} звірено з IBAN`
+          : `Увага: виявлено розбіжність у ${serverRes.data.fiscalZNumber}`
+      );
+      return;
+    }
+    // Local fallback if offline
+    setZReports((prev) =>
+      prev.map((z) =>
+        z.id === zId
+          ? reconcileZReportWithBank(z, {
+              ...payload,
+              reconciledBy: userProfile.fullName,
+            })
+          : z
+      )
+    );
+    showToast(serverRes.message);
+  };
+
+  const handleApproveTechLoss = async (actId: string) => {
+    const serverRes = await approveTechLossOnServer(actId);
+    if (serverRes.ok) {
+      setTechLossActs((prev) => prev.map((a) => (a.id === actId ? serverRes.data : a)));
+      appendLocalAndServerLog(
+        'TECH_LOSS_APPROVED',
+        `Затверджено акт техвтрат ${serverRes.data.productName} (${serverRes.data.lossPct}%) — ${userProfile.fullName}`,
+        { outlet: serverRes.data.outlet }
+      );
+      showToast(`Акт технологічних втрат (${serverRes.data.lossPct}%) затверджено`);
+    } else {
+      showToast(serverRes.message);
+    }
+  };
+
+  const handleVerifyTransfer = (transferId: string) => {
+    const target = transfers.find((t) => t.id === transferId);
+    if (!target) return;
+    setTransfers((prev) =>
+      prev.map((t) =>
+        t.id === transferId
+          ? {
+              ...t,
+              accountantVerified: true,
+              accountantVerifiedBy: userProfile.fullName,
+              accountantVerifiedAtIso: new Date().toISOString(),
+            }
+          : t
+      )
+    );
+    appendLocalAndServerLog(
+      'TRANSFER_FORM496_VERIFIED',
+      `Верифіковано переміщення ${target.number} для Форми № 496 (${userProfile.fullName})`
+    );
+    showToast(`Переміщення ${target.number} верифіковано для Форми № 496`);
+  };
+
   const handleResetErpData = async () => {
     await resetErpOperationalDataOnServer();
     try {
@@ -850,7 +1085,7 @@ export default function App() {
       // Ignore storage errors
     }
     setOrders([]);
-    setLeads([]);
+    setTransfers([]);
     setShipments([]);
     setReceipts([]);
     setPosReceipts([]);
@@ -908,7 +1143,7 @@ export default function App() {
     tasks: 0,
   };
 
-  const leadsBadge = leads.filter((l) => l.stage === 'new').length;
+  const transfersBadge = transfers.filter((t) => t.stage === 'requested').length;
   const chatsBadge = computeTotalTelegramUnread(telegramChat.dialogs);
 
   const activeOrder = selectedOrderId
@@ -947,7 +1182,7 @@ export default function App() {
   const SHELL_SCREEN_TITLES: Record<string, string> = {
     home: 'Головна',
     orders: activeOrder ? `Замовлення ${activeOrder.number}` : 'Замовлення',
-    leads: 'Ліди',
+    transfers: 'Переміщення',
     chats: 'Чати',
     clients: 'Клієнти',
     products: 'Товари',
@@ -982,7 +1217,7 @@ export default function App() {
           setActiveScreen('warehouse');
           setSelectedOrderId(null);
         }}
-        leadsBadge={leadsBadge}
+        transfersBadge={transfersBadge}
         chatsBadge={chatsBadge}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
@@ -1190,7 +1425,7 @@ export default function App() {
             tasks={tasks}
             posReceipts={posReceipts}
             shipments={shipments}
-            leads={leads}
+            transfers={transfers}
             financeOps={financeOps}
             warehouseReceipts={receipts}
             onNavigate={handleSelectScreen}
@@ -1235,15 +1470,29 @@ export default function App() {
           />
         )}
 
-        {effectiveScreen === 'leads' && (
-          <LeadsScreen
-            leads={leads}
-            onAddLead={(lead) => {
-              setLeads((prev) => [lead, ...prev]);
-              showToast(`Лід «${lead.clientName}» додано`);
+        {effectiveScreen === 'transfers' && (
+          <TransfersScreen
+            transfers={transfers}
+            products={products}
+            currentUserName={userProfile.fullName}
+            userClassId={userProfile.classId}
+            fopRnokpp={fopConfig.rnokpp}
+            userAssignedOutlet={userProfile.assignedOutlet}
+            onAddTransfer={(tr) => {
+              const applied = tr.stage === 'received';
+              if (applied) {
+                setProducts((prev) => applyStoreTransferStock(prev, tr));
+              }
+              setTransfers((prev) => [{ ...tr, stockApplied: applied }, ...prev]);
+              appendLocalAndServerLog(
+                'STORE_TRANSFER_CREATED',
+                `Створено переміщення ${tr.number} (${tr.fromOutlet} → ${tr.toOutlet})`
+              );
+              showToast(`Переміщення ${tr.number} створено`);
             }}
-            onUpdateLeads={handleUpdateLeadsKanban}
-            onConvertLeadToOrder={handleConvertLeadToOrder}
+            onUpdateTransfers={handleUpdateTransfersKanban}
+            onAdvanceTransferStage={handleAdvanceTransferStage}
+            onVerifyTransfer={handleVerifyTransfer}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
@@ -1263,6 +1512,10 @@ export default function App() {
               setActiveDialogId(id);
               void telegramChat.markDialogRead(id);
             }}
+            onSelectScope={(scopeId) => {
+              setSelectedTelegramScope(scopeId);
+              setActiveDialogId(null);
+            }}
             onRefreshStatus={() => void telegramChat.fetchStatus()}
             onRefreshDialogs={() => void telegramChat.fetchDialogs()}
             onLoadOlderMessages={(dialogId, oldestId) =>
@@ -1270,6 +1523,7 @@ export default function App() {
             }
             onSendCode={telegramChat.sendCode}
             onVerifyCode={telegramChat.verifyCode}
+            onStartQrLogin={telegramChat.startQrLogin}
             onCancelLogin={() => void telegramChat.cancelLogin()}
             onLogoutTelegram={() => {
               void telegramChat.logoutTelegram();
@@ -1364,11 +1618,14 @@ export default function App() {
           <PosScreen
             products={products}
             receipts={posReceipts}
+            fopConfig={fopConfig}
+            locations={tradeLocations}
             lockedOutlet={
               userProfile.classId === 'cashier' ? userProfile.assignedOutlet : undefined
             }
             cashierName={userProfile.classId === 'cashier' ? userProfile.displayName : undefined}
             onRecordSale={handleRecordPosSale}
+            onCloseShiftZReport={handleCloseShiftZReport}
             onExport1C={handleExport1C}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
@@ -1376,12 +1633,22 @@ export default function App() {
 
         {effectiveScreen === 'finance' && (
           <FinanceScreen
+            userClassId={userProfile.classId}
             orders={orders}
             posReceipts={posReceipts}
             operations={financeOps}
-            leads={leads}
+            transfers={transfers}
             products={products}
             activityLogs={activityLogs}
+            fopConfig={fopConfig}
+            zReports={zReports}
+            locations={tradeLocations}
+            payrolls={payrollMonths}
+            form496Docs={form496Docs}
+            techLossActs={techLossActs}
+            onUpdateFopConfig={handleUpdateFopConfig}
+            onReconcileZReport={handleReconcileZReport}
+            onApproveTechLoss={handleApproveTechLoss}
             onExport1C={handleExport1C}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
@@ -1416,7 +1683,7 @@ export default function App() {
             products={products}
             orders={orders}
             posReceipts={posReceipts}
-            leads={leads}
+            transfers={transfers}
             tasks={tasks}
             clients={clients}
             dbRefreshKey={dbRefreshKey}
@@ -1534,7 +1801,7 @@ export default function App() {
         orders={orders}
         clients={clients}
         products={products}
-        leads={leads}
+        transfers={transfers}
         onSelectOrder={handleOpenOrder}
         onNavigate={handleSelectScreen}
       />

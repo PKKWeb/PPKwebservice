@@ -70,7 +70,7 @@ const SETTINGS_MENU = [
 
 const AUTO_CATEGORIES = [
   { label: 'Повідомлення клієнтам', count: 9 },
-  { label: 'Ліди', count: 1 },
+  { label: 'Переміщення точок', count: 1 },
   { label: 'Замовлення і етапи', count: 3 },
   { label: 'Оплати', count: 3 },
   { label: 'Доставка', count: 1 },
@@ -82,7 +82,7 @@ const AUTO_CATEGORIES = [
 const ALL_SCREEN_OPTIONS: { id: NavScreenId; label: string }[] = [
   { id: 'home', label: 'Головна' },
   { id: 'orders', label: 'Замовлення' },
-  { id: 'leads', label: 'Ліди' },
+  { id: 'transfers', label: 'Переміщення' },
   { id: 'chats', label: 'Чати (TG)' },
   { id: 'clients', label: 'Клієнти' },
   { id: 'products', label: 'Товари' },

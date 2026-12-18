@@ -15,6 +15,8 @@ import type {
   Product,
   RetailOutlet,
   SparklineDataPoint,
+  StoreTransfer,
+  StoreTransferStage,
   UserProfile,
   WarehouseReceipt,
   WarehouseShipment,
@@ -55,7 +57,7 @@ export const WORK_LOCATIONS: WorkLocation[] = [
 export const STANDARD_MAIN_NAV_ORDER: NavScreenId[] = [
   'home',
   'orders',
-  'leads',
+  'transfers',
   'chats',
   'clients',
   'products',
@@ -69,12 +71,12 @@ export const STANDARD_MAIN_NAV_ORDER: NavScreenId[] = [
 export const CASHIER_MAIN_NAV_ORDER: NavScreenId[] = [
   'pos',
   'home',
+  'transfers',
   'products',
   'chats',
   'tasks',
   'assistant',
   'orders',
-  'leads',
   'clients',
   'warehouse',
   'finance',
@@ -165,6 +167,9 @@ export interface DashboardMetrics {
   leadConversionPct: number;
   leadsToOrdersText: string;
   leadsInWorkText: string;
+  transfersTotal: number;
+  transfersActive: number;
+  transfersReceived: number;
   weeklyBars: { label: string; value: number; isCurrent?: boolean }[];
   avgWeeklyRevenue: number;
   bestWeekAmount: number;
@@ -175,6 +180,7 @@ export interface DashboardMetricsContext {
   orders?: Order[];
   posReceipts?: PosReceipt[];
   leads?: Lead[];
+  transfers?: StoreTransfer[];
   financeOps?: FinanceOperation[];
   products?: Product[];
   now?: Date;
@@ -254,6 +260,11 @@ export function getDashboardMetricsForPeriod(
     return isIsoInRange(iso, range.fromIso, range.toIso);
   });
 
+  const transfers = (ctx.transfers ?? []).filter((tr) => {
+    const iso = tr.isoDate ?? parseFlexibleDateToIso(tr.date, now);
+    return isIsoInRange(iso, range.fromIso, range.toIso);
+  });
+
   const financeOps = (ctx.financeOps ?? []).filter((op) => {
     if (op.terminalStatus === 'DECLINED') return false;
     const iso = op.isoDate ?? parseFlexibleDateToIso(op.date, now);
@@ -295,6 +306,10 @@ export function getDashboardMetricsForPeriod(
   const lostLeads = leads.filter((l) => l.stage === 'lost').length;
   const inWorkLeads = leads.filter((l) => l.stage !== 'won' && l.stage !== 'lost').length;
   const leadConversionPct = leads.length > 0 ? Math.round((wonLeads / leads.length) * 100) : 0;
+
+  const transfersTotal = transfers.length;
+  const transfersReceived = transfers.filter((tr) => tr.stage === 'received').length;
+  const transfersActive = transfersTotal - transfersReceived;
 
   const weeklyBars = bucketColumns.map((col, idx) => {
     const colOrdersRev = orders
@@ -351,11 +366,93 @@ export function getDashboardMetricsForPeriod(
     leadConversionPct,
     leadsToOrdersText: `${leads.length} лідів → ${wonLeads} замовлень`,
     leadsInWorkText: `у роботі ${inWorkLeads} · відмов ${lostLeads}`,
+    transfersTotal,
+    transfersActive,
+    transfersReceived,
     weeklyBars,
     avgWeeklyRevenue,
     bestWeekAmount: bestBar?.value ?? 0,
     bestWeekLabel: bestBar && bestBar.value > 0 ? `пік: ${bestBar.label}` : 'пік: —',
   };
+}
+
+export function getStoreTransferStageLabel(stage: StoreTransferStage): string {
+  const map: Record<StoreTransferStage, string> = {
+    requested: 'Запит точки',
+    packing: 'Збір на точці',
+    in_transit: 'У дорозі',
+    received: 'Прийнято точкою',
+  };
+  return map[stage];
+}
+
+export function validateStoreTransfer(input: {
+  fromOutlet: string;
+  toOutlet: string;
+  items: Array<{ productId: string; qty: number }>;
+}): { ok: true } | { ok: false; error: string } {
+  const validRetail = RETAIL_OUTLETS as readonly string[];
+  if (!validRetail.includes(input.fromOutlet) || !validRetail.includes(input.toOutlet)) {
+    return {
+      ok: false,
+      error: 'Переміщення можливе лише між роздрібними точками (Центр, Таїрова, Привоз) без головного складу.',
+    };
+  }
+  if (input.fromOutlet === input.toOutlet) {
+    return {
+      ok: false,
+      error: 'Точка-відправник та точка-отримувач мають відрізнятися.',
+    };
+  }
+  if (!input.items || input.items.length === 0) {
+    return {
+      ok: false,
+      error: 'Додайте принаймні одну позицію для переміщення.',
+    };
+  }
+  const invalidQty = input.items.some((item) => !Number.isFinite(item.qty) || item.qty <= 0);
+  if (invalidQty) {
+    return {
+      ok: false,
+      error: 'Кількість товару має бути більшою за 0.',
+    };
+  }
+  return { ok: true };
+}
+
+function setOutletStock(product: Product, outlet: RetailOutlet, nextValue: number): Product {
+  const safeVal = Math.max(0, Math.round(nextValue * 100) / 100);
+  if (outlet === 'Точка «Центр»') return { ...product, stockCenter: safeVal };
+  if (outlet === 'Точка «Таїрова»') return { ...product, stockTairova: safeVal };
+  return { ...product, stockPrivoz: safeVal };
+}
+
+/**
+ * Pure inter-store stock transfer: moves quantities strictly from `fromOutlet` to `toOutlet`.
+ * Never touches `stockWarehouse` and is idempotent when `transfer.stockApplied === true`.
+ */
+export function applyStoreTransferStock(
+  products: Product[],
+  transfer: StoreTransfer
+): Product[] {
+  if (transfer.stockApplied) return products;
+  const check = validateStoreTransfer(transfer);
+  if (!check.ok) return products;
+
+  const qtyByProduct = new Map<string, number>();
+  for (const item of transfer.items) {
+    qtyByProduct.set(item.productId, (qtyByProduct.get(item.productId) ?? 0) + item.qty);
+  }
+
+  return products.map((product) => {
+    const moveQty = qtyByProduct.get(product.id);
+    if (!moveQty || moveQty <= 0) return product;
+    const currentFrom = getProductStockForOutlet(product, transfer.fromOutlet);
+    const actualMoved = Math.min(currentFrom, moveQty);
+    const currentTo = getProductStockForOutlet(product, transfer.toOutlet);
+    const afterSub = setOutletStock(product, transfer.fromOutlet, currentFrom - actualMoved);
+    return setOutletStock(afterSub, transfer.toOutlet, currentTo + actualMoved);
+  });
 }
 
 export function getOrderProgressForStage(stage: OrderStage): number {
@@ -715,6 +812,7 @@ export interface ClassStatsContext {
   posReceipts: PosReceipt[];
   shipments?: WarehouseShipment[];
   leads?: Lead[];
+  transfers?: StoreTransfer[];
   financeOps?: FinanceOperation[];
   receipts?: WarehouseReceipt[];
   userOutlet?: RetailOutlet;
@@ -950,6 +1048,7 @@ export function getClassHomeStats(
     orders: context.orders,
     posReceipts: context.posReceipts,
     leads: context.leads,
+    transfers: context.transfers,
     financeOps: context.financeOps,
     products: context.products,
     now: context.now,
@@ -979,19 +1078,19 @@ export function getClassHomeStats(
 
   const pending1CReceipts = context.posReceipts.filter((r) => !r.exportedTo1C).length;
 
-  if (classId === 'owner') {
+  if (classId === 'owner' || classId === 'manager') {
     const selectedLoc = context.selectedLocation;
     if (selectedLoc && (RETAIL_OUTLETS as string[]).includes(selectedLoc)) {
-      return buildRetailOutletStats(selectedLoc as RetailOutlet, period, context, 'owner');
+      return buildRetailOutletStats(selectedLoc as RetailOutlet, period, context, classId);
     }
 
     if (selectedLoc === 'Головний склад') {
       const warehouseBase = getClassHomeStats('warehouse_keeper', period, context);
       return {
         ...warehouseBase,
-        classId: 'owner',
+        classId,
         activeLocation: 'Головний склад',
-        sectionTitle: 'Бізнес · Головний склад',
+        sectionTitle: classId === 'manager' ? 'Операції · Головний склад' : 'Бізнес · Головний склад',
         sectionSubtitle: 'залишки по зонах, відвантаження кег та задачі складу',
       };
     }
@@ -1022,11 +1121,15 @@ export function getClassHomeStats(
     const sumAmt = (arr: Order[]) => arr.reduce((s, o) => s + o.amount, 0);
     const pctAmt = (amt: number) => (activeTotalAmount > 0 ? Math.round((amt / activeTotalAmount) * 100) : 0);
 
+    const isManager = classId === 'manager';
+
     return {
-      classId: 'owner',
+      classId,
       activeLocation: 'Усі локації',
-      sectionTitle: 'Бізнес',
-      sectionSubtitle: 'замовлення, гроші, клієнти · усі локації',
+      sectionTitle: isManager ? 'Операційне управління' : 'Бізнес',
+      sectionSubtitle: isManager
+        ? 'замовлення, переміщення точок, операційний P&L · без дивідендів власника'
+        : 'замовлення, гроші, податковий контур ФОП · усі локації',
       periodLabel: m.periodLabel,
       chartTitle: 'Виручка по періодах',
       chartTargetScreen: 'finance',
@@ -1039,7 +1142,7 @@ export function getClassHomeStats(
       kpis: [
         {
           id: 'revenue',
-          label: 'Виручка',
+          label: 'Виручка мережі',
           valueText: formatCurrencyUk(m.revenue),
           deltaText: m.revenueDelta,
           subText: `${m.ordersCount} операцій періоду`,
@@ -1048,10 +1151,10 @@ export function getClassHomeStats(
         },
         {
           id: 'profit',
-          label: 'Чистий прибуток',
+          label: isManager ? 'Операційний P&L' : 'Чистий прибуток',
           valueText: formatCurrencyUk(m.netProfit),
           deltaText: m.profitDelta,
-          subText: m.marginText,
+          subText: isManager ? 'без дивідендів власника' : m.marginText,
         },
         {
           id: 'orders',
@@ -1090,10 +1193,11 @@ export function getClassHomeStats(
           subText: `усього ${m.totalActiveClients} клієнтів із замовленнями`,
         },
         {
-          id: 'leads',
-          label: 'Ліди → замовлення',
-          valueText: `${m.leadConversionPct}%`,
-          subText: `${m.leadsToOrdersText} · ${m.leadsInWorkText}`,
+          id: 'transfers',
+          label: 'Переміщення точок',
+          valueText: `${(context.transfers ?? []).filter((t) => t.stage !== 'received').length} актив.`,
+          deltaText: `${(context.transfers ?? []).filter((t) => t.stage === 'received').length} прийнято`,
+          subText: 'між магазинами без складу',
         },
       ],
       panelTitle: 'Воронка',
@@ -1303,15 +1407,15 @@ export function getClassHomeStats(
   return {
     classId: 'accountant',
     activeLocation: 'Офіс · Усі точки',
-    sectionTitle: 'Бухгалтерія, 1С та податки',
-    sectionSubtitle: 'касова дисципліна, післяплата та фінансова звітність',
+    sectionTitle: 'Бухгалтерія ФОП 3-ї групи (2026)',
+    sectionSubtitle: 'Z-звіти ПРРО, 5% ЄП + 1% ВЗ + 5% акциз, 2 МЗП та Реєстр № 496',
     periodLabel: m.periodLabel,
     chartTitle: 'Грошові надходження по періодах',
     chartTargetScreen: 'finance',
     chartSummary: [
       { label: 'надійшло на рахунок', valueText: formatCurrencyUk(m.paymentsReceived) },
       { label: 'післяплата зараз', valueText: formatCurrencyUk(liveReceivables) },
-      { label: 'податок ФОП 6%', valueText: formatCurrencyUk(taxAmount) },
+      { label: 'ЄП 5% + ВЗ 1%', valueText: formatCurrencyUk(taxAmount) },
     ],
     chartBars: m.weeklyBars,
     kpis: [
@@ -1320,7 +1424,7 @@ export function getClassHomeStats(
         label: 'Оплати на рахунок і касу',
         valueText: formatCurrencyUk(m.paymentsReceived),
         deltaText: m.paymentsDelta,
-        subText: 'підтверджені банківські та POS платежі',
+        subText: 'касовий метод (100% брутто без вирахування еквайрингу)',
         isHero: true,
         ...accPaySeries,
       },
@@ -1333,10 +1437,10 @@ export function getClassHomeStats(
       },
       {
         id: 'acc_tax',
-        label: 'Єдиний податок (6%)',
+        label: 'ЄП 5% + ВЗ 1% (без акцизу)',
         valueText: formatCurrencyUk(taxAmount),
-        deltaText: 'від реальної бази',
-        subText: `від оподатковуваної бази ${formatCurrencyUk(m.revenue)}`,
+        deltaText: 'від брутто-бази',
+        subText: `база ${formatCurrencyUk(m.revenue)} (+ 5% акциз на пиво у Фінансах)`,
         ...accTaxSeries,
       },
       {
@@ -1436,6 +1540,9 @@ export interface FinanceAnalyticsReport {
   leadsTotal: number;
   leadsWon: number;
   leadsConversionPct: number;
+  transfersTotal: number;
+  transfersReceived: number;
+  transfersCompletionPct: number;
   dailySeries: Array<{ day: string; revenue: number; profit: number; prevMonth: number }>;
   categoriesBreakdown: Array<{ name: string; amount: number; pct: number }>;
   channelsBreakdown: Array<{ name: string; amount: number; pct: number }>;
@@ -1446,7 +1553,8 @@ export function computeFinanceAnalytics(input: {
   orders: Order[];
   posReceipts: PosReceipt[];
   operations: FinanceOperation[];
-  leads: Lead[];
+  leads?: Lead[];
+  transfers?: StoreTransfer[];
   products?: Product[];
   fromIso: string;
   toIso: string;
@@ -1471,8 +1579,13 @@ export function computeFinanceAnalytics(input: {
     return isIsoInRange(iso, input.fromIso, input.toIso);
   });
 
-  const leadsInRange = input.leads.filter((l) => {
+  const leadsInRange = (input.leads ?? []).filter((l) => {
     const iso = l.isoDate ?? parseFlexibleDateToIso(l.date, now);
+    return isIsoInRange(iso, input.fromIso, input.toIso);
+  });
+
+  const transfersInRange = (input.transfers ?? []).filter((tr) => {
+    const iso = tr.isoDate ?? parseFlexibleDateToIso(tr.date, now);
     return isIsoInRange(iso, input.fromIso, input.toIso);
   });
 
@@ -1640,6 +1753,11 @@ export function computeFinanceAnalytics(input: {
   const leadsWon = leadsInRange.filter((l) => l.stage === 'won').length;
   const leadsConversionPct = leadsTotal > 0 ? Math.round((leadsWon / leadsTotal) * 100) : 0;
 
+  const transfersTotal = transfersInRange.length;
+  const transfersReceived = transfersInRange.filter((t) => t.stage === 'received').length;
+  const transfersCompletionPct =
+    transfersTotal > 0 ? Math.round((transfersReceived / transfersTotal) * 100) : 0;
+
   const conclusions: string[] =
     docsCount === 0 && opsInRange.length === 0
       ? [
@@ -1688,6 +1806,9 @@ export function computeFinanceAnalytics(input: {
     leadsTotal,
     leadsWon,
     leadsConversionPct,
+    transfersTotal,
+    transfersReceived,
+    transfersCompletionPct,
     dailySeries,
     categoriesBreakdown,
     channelsBreakdown,

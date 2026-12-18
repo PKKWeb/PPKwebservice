@@ -59,6 +59,28 @@ import {
   markGeminiAuthRejected,
   resolveApiKey,
 } from './geminiConfig.ts';
+import {
+  DEFAULT_FOP_ENTITY_CONFIG,
+  SEED_BEER_TECH_LOSS_ACTS,
+  SEED_FORM496_DOCS,
+  SEED_PAYROLL_MONTHS,
+  SEED_TRADE_LOCATIONS,
+  SEED_Z_REPORTS,
+} from '../src/data/fop3SeedData.ts';
+import {
+  addDaysToIso,
+  computeDeterministicPayloadHash,
+  FOP3_2026_CONSTANTS,
+  reconcileZReportWithBank,
+  round2,
+} from '../src/utils/fop3Accounting.ts';
+import type {
+  BeerTechLossAct,
+  FopEntityConfig,
+  FopTaxSystem,
+  RetailOutlet,
+  ZReportRecord,
+} from '../src/types/crm.ts';
 
 dotenv.config();
 
@@ -177,6 +199,11 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   const provideAiClient = options.aiClientProvider ?? getAiClient;
   const teamChatService = options.teamChatService ?? sharedTeamChatService;
   const telegramService = options.telegramService ?? sharedTelegramMtprotoService;
+
+  // In-memory server-authoritative FOP-3 WORM ledger & legal config (per app instance)
+  let serverFopConfig: FopEntityConfig = { ...DEFAULT_FOP_ENTITY_CONFIG };
+  const serverZReports: ZReportRecord[] = SEED_Z_REPORTS.map((z) => ({ ...z }));
+  const serverTechLossActs: BeerTechLossAct[] = SEED_BEER_TECH_LOSS_ACTS.map((a) => ({ ...a }));
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -732,6 +759,330 @@ ${envSnapshotText}${wsSnapshotText}
       next(new AppSecurityError(503, 'ERP_RESET_ERROR', 'Не вдалося обнулити операційні таблиці БД.'));
     }
   });
+
+  // =========================================================================
+  // FOP Group 3 (2026) Compliance Routes: WORM Z-Reports, IBAN Recon, Config
+  // =========================================================================
+  app.get('/api/erp/fop3/state', requireAuthSession, (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const allowedClasses = new Set(['owner', 'manager', 'accountant', 'cashier']);
+      if (!allowedClasses.has(session.classId)) {
+        throw new AppSecurityError(403, 'FORBIDDEN_ROLE', 'Доступ до реєстру ФОП-3 обмежено.');
+      }
+      return res.json({
+        ok: true,
+        data: {
+          fopConfig: serverFopConfig,
+          zReports: serverZReports,
+          locations: SEED_TRADE_LOCATIONS,
+          payrolls: SEED_PAYROLL_MONTHS,
+          form496Docs: SEED_FORM496_DOCS,
+          techLossActs: serverTechLossActs,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.put('/api/erp/fop3/config', requireAuthSession, (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      if (session.classId !== 'owner') {
+        throw new AppSecurityError(
+          403,
+          'FORBIDDEN_ROLE',
+          'Зміна податкової конфігурації ФОП 3-ї групи доступна виключно Власнику.'
+        );
+      }
+      const body = validateStrictObject<{
+        taxSystem?: FopTaxSystem;
+        esvExempt?: boolean;
+        acquiringFeeDefaultPct?: number;
+        priorYearToDateIncomeUah?: number;
+      }>(req.body, {
+        taxSystem: {
+          type: 'enum',
+          required: false,
+          values: ['SINGLE_TAX_3_5_NO_VAT', 'SINGLE_TAX_3_3_WITH_VAT'],
+        },
+        esvExempt: { type: 'boolean', required: false },
+        acquiringFeeDefaultPct: { type: 'number', required: false, min: 0, max: 6 },
+        priorYearToDateIncomeUah: { type: 'number', required: false, min: 0, max: 25_000_000 },
+      });
+
+      const nextTaxSystem = body.taxSystem ?? serverFopConfig.taxSystem;
+      const isVat = nextTaxSystem === 'SINGLE_TAX_3_3_WITH_VAT';
+      const actor = authService.getEmployeeById(session.employeeId);
+      serverFopConfig = {
+        ...serverFopConfig,
+        taxSystem: nextTaxSystem,
+        vatRate: isVat ? 20 : 0,
+        singleTaxRate: isVat ? 3 : 5,
+        esvExempt: body.esvExempt ?? serverFopConfig.esvExempt,
+        acquiringFeeDefaultPct:
+          body.acquiringFeeDefaultPct !== undefined
+            ? round2(body.acquiringFeeDefaultPct)
+            : serverFopConfig.acquiringFeeDefaultPct,
+        priorYearToDateIncomeUah:
+          body.priorYearToDateIncomeUah !== undefined
+            ? round2(body.priorYearToDateIncomeUah)
+            : serverFopConfig.priorYearToDateIncomeUah,
+        updatedAtIso: new Date().toISOString(),
+        updatedBy: actor?.fullName ?? session.employeeId,
+      };
+      return res.json({ ok: true, data: serverFopConfig });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/erp/z-reports', requireAuthSession, (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      if (!['owner', 'manager', 'cashier'].includes(session.classId)) {
+        throw new AppSecurityError(
+          403,
+          'FORBIDDEN_ROLE',
+          'Закриття зміни та формування Z-звіту доступне лише Касиру, Керівнику або Власнику.'
+        );
+      }
+
+      const employee = authService.getEmployeeById(session.employeeId);
+      if (!employee) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Профіль співробітника не знайдено.');
+      }
+
+      const body = validateStrictObject<{
+        outlet: RetailOutlet;
+        shiftDateIso: string;
+        receiptsCount: number;
+        returnsCount?: number;
+        cashSalesGross: number;
+        cardTerminalGross: number;
+        returnsCashGross?: number;
+        returnsCardGross?: number;
+        exciseSalesGross: number;
+        exciseTax5Amount: number;
+        nonExciseSalesGross: number;
+        singleTaxIncomeBase: number;
+        vatAmount?: number;
+        serviceInCash?: number;
+        serviceOutCash?: number;
+        offlineHoursInShift?: number;
+      }>(req.body, {
+        outlet: {
+          type: 'enum',
+          required: true,
+          values: ['Точка «Центр»', 'Точка «Таїрова»', 'Точка «Привоз»'],
+        },
+        shiftDateIso: { type: 'string', required: true, minLength: 10, maxLength: 10 },
+        receiptsCount: { type: 'number', required: true, min: 0, max: 10_000 },
+        returnsCount: { type: 'number', required: false, min: 0, max: 1_000 },
+        cashSalesGross: { type: 'number', required: true, min: 0, max: 10_000_000 },
+        cardTerminalGross: { type: 'number', required: true, min: 0, max: 10_000_000 },
+        returnsCashGross: { type: 'number', required: false, min: 0, max: 10_000_000 },
+        returnsCardGross: { type: 'number', required: false, min: 0, max: 10_000_000 },
+        exciseSalesGross: { type: 'number', required: true, min: 0, max: 10_000_000 },
+        exciseTax5Amount: { type: 'number', required: true, min: 0, max: 1_000_000 },
+        nonExciseSalesGross: { type: 'number', required: true, min: 0, max: 10_000_000 },
+        singleTaxIncomeBase: { type: 'number', required: true, min: 0, max: 10_000_000 },
+        vatAmount: { type: 'number', required: false, min: 0, max: 5_000_000 },
+        serviceInCash: { type: 'number', required: false, min: 0, max: 1_000_000 },
+        serviceOutCash: { type: 'number', required: false, min: 0, max: 1_000_000 },
+        offlineHoursInShift: { type: 'number', required: false, min: 0, max: 36 },
+      });
+
+      const resolvedOutlet = resolvePosOutletForUser(employee, body.outlet);
+      const loc =
+        SEED_TRADE_LOCATIONS.find((l) => l.outletName === resolvedOutlet) ??
+        SEED_TRADE_LOCATIONS[0];
+      const nowIso = new Date().toISOString();
+      const seq = serverZReports.length + 143;
+      const fiscalZNumber = `Z-${body.shiftDateIso.replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
+      const totalSalesGross = round2(body.cashSalesGross + body.cardTerminalGross);
+      const totalReturnsGross = round2((body.returnsCashGross ?? 0) + (body.returnsCardGross ?? 0));
+      const exciseBaseAmount = round2(Math.max(0, body.exciseSalesGross - body.exciseTax5Amount));
+
+      const corePayload = {
+        fiscalZNumber,
+        prroFiscalNumber: loc.prroFiscalNumber,
+        fopRnokpp: serverFopConfig.rnokpp,
+        katottgCode: loc.katottgCode,
+        shiftDateIso: body.shiftDateIso,
+        totalSalesGross,
+        totalReturnsGross,
+        exciseTax5Amount: round2(body.exciseTax5Amount),
+        singleTaxIncomeBase: round2(body.singleTaxIncomeBase),
+        closedAtIso: nowIso,
+      };
+
+      const record: ZReportRecord = {
+        id: `zrep-${Date.now()}-${seq}`,
+        outlet: resolvedOutlet,
+        fopRnokpp: serverFopConfig.rnokpp,
+        katottgCode: loc.katottgCode,
+        prroFiscalNumber: loc.prroFiscalNumber,
+        fiscalZNumber,
+        shiftDateIso: body.shiftDateIso,
+        openedAtIso: `${body.shiftDateIso}T09:00:00.000Z`,
+        closedAtIso: nowIso,
+        closedByEmployeeId: employee.employeeId,
+        closedByName: employee.fullName,
+        receiptsCount: Math.trunc(body.receiptsCount),
+        returnsCount: Math.trunc(body.returnsCount ?? 0),
+        cashSalesGross: round2(body.cashSalesGross),
+        cardTerminalGross: round2(body.cardTerminalGross),
+        totalSalesGross,
+        returnsCashGross: round2(body.returnsCashGross ?? 0),
+        returnsCardGross: round2(body.returnsCardGross ?? 0),
+        totalReturnsGross,
+        exciseSalesGross: round2(body.exciseSalesGross),
+        exciseBaseAmount,
+        exciseTax5Amount: round2(body.exciseTax5Amount),
+        nonExciseSalesGross: round2(body.nonExciseSalesGross),
+        singleTaxIncomeBase: round2(body.singleTaxIncomeBase),
+        vatAmount: round2(body.vatAmount ?? 0),
+        serviceInCash: round2(body.serviceInCash ?? 2000),
+        serviceOutCash: round2(body.serviceOutCash ?? 0),
+        offlineModeUsed: (body.offlineHoursInShift ?? 0) > 0,
+        offlineHoursInShift: round2(body.offlineHoursInShift ?? 0),
+        reconciliationStatus: body.cardTerminalGross === 0 ? 'reconciled' : 'pending',
+        bankNetCreditedAmount: body.cardTerminalGross === 0 ? 0 : undefined,
+        acquiringFeeAmount: body.cardTerminalGross === 0 ? 0 : undefined,
+        reconciliationDiffUah: body.cardTerminalGross === 0 ? 0 : undefined,
+        payloadSha256: computeDeterministicPayloadHash(corePayload),
+        retentionUntilIso: addDaysToIso(
+          body.shiftDateIso,
+          FOP3_2026_CONSTANTS.WORM_RETENTION_DAYS
+        ),
+        immutable: true,
+      };
+
+      serverZReports.unshift(record);
+      return res.status(201).json({ ok: true, data: record });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post(
+    '/api/erp/z-reports/:id/reconcile',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (session.classId !== 'accountant' && session.classId !== 'owner') {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_ROLE',
+            '3-стороння звірка Z-звіту з банківською випискою IBAN доступна лише Бухгалтеру або Власнику.'
+          );
+        }
+        const zId = String(req.params.id ?? '').trim();
+        const idx = serverZReports.findIndex((z) => z.id === zId);
+        if (idx === -1) {
+          throw new AppSecurityError(404, 'Z_REPORT_NOT_FOUND', 'Z-звіт не знайдено.');
+        }
+
+        const body = validateStrictObject<{
+          bankNetCreditedAmount: number;
+          acquiringFeeAmount: number;
+          bankStatementDateIso: string;
+        }>(req.body, {
+          bankNetCreditedAmount: { type: 'number', required: true, min: 0, max: 10_000_000 },
+          acquiringFeeAmount: { type: 'number', required: true, min: 0, max: 1_000_000 },
+          bankStatementDateIso: { type: 'string', required: true, minLength: 10, maxLength: 10 },
+        });
+
+        const actor = authService.getEmployeeById(session.employeeId);
+        const updated = reconcileZReportWithBank(serverZReports[idx], {
+          bankNetCreditedAmount: body.bankNetCreditedAmount,
+          acquiringFeeAmount: body.acquiringFeeAmount,
+          bankStatementDateIso: body.bankStatementDateIso,
+          reconciledBy: actor?.fullName ?? session.employeeId,
+        });
+        serverZReports[idx] = updated;
+        return res.json({ ok: true, data: updated });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // WORM immutability guard: deleting fiscal Z-reports is strictly forbidden even for Owner (1,825 days retention)
+  app.delete(
+    '/api/erp/z-reports/:id',
+    requireAuthSession,
+    (_req: AuthenticatedRequest, _res, next) => {
+      next(
+        new AppSecurityError(
+          403,
+          'IMMUTABLE_FISCAL_RECORD',
+          'Видалення фіскального Z-звіту ЗАБОРОНЕНО (WORM-захист, обов’язкове зберігання 1 825 днів за ст. 44 ПКУ та Законом про РРО).'
+        )
+      );
+    }
+  );
+
+  app.post(
+    '/api/erp/tech-loss/:id/approve',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (session.classId !== 'owner' && session.classId !== 'manager') {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_ROLE',
+            'Погодження актів технологічних втрат доступне лише Керівнику (≤ 3%) або Власнику (> 3%).'
+          );
+        }
+        const actId = String(req.params.id ?? '').trim();
+        const idx = serverTechLossActs.findIndex((a) => a.id === actId);
+        if (idx === -1) {
+          throw new AppSecurityError(404, 'TECH_LOSS_NOT_FOUND', 'Акт технологічних втрат не знайдено.');
+        }
+        const target = serverTechLossActs[idx];
+        if (
+          target.lossPct > FOP3_2026_CONSTANTS.BEER_TECH_LOSS_NORM_MAX_PCT &&
+          session.classId !== 'owner'
+        ) {
+          throw new AppSecurityError(
+            403,
+            'OWNER_APPROVAL_REQUIRED',
+            `Втрати ${target.lossPct}% перевищують норму 3,0%. Погодження доступне виключно Власнику.`
+          );
+        }
+        const actor = authService.getEmployeeById(session.employeeId);
+        const cls = authService.getClassDefinition(session.classId);
+        serverTechLossActs[idx] = {
+          ...target,
+          status: 'APPROVED',
+          approvedBy: `${actor?.fullName ?? session.employeeId} (${cls.shortName})`,
+        };
+        return res.json({ ok: true, data: serverTechLossActs[idx] });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   // Статус каталогу PostgreSQL, читання та синхронізація (керівник)
   app.get('/api/catalog/status', async (_req, res) => {

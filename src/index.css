@@ -314,3 +314,436 @@
     transform: scale(1) translateX(0);
   }
 }
+
+/* ==========================================================================
+   @chatscope/chat-ui-kit-react — ERP Theme ("Пивна Кают Компанія")
+   Matches .emerald-main-window light (#FFFFFF / #F4F6F9) & dark (#0D1522)
+   with Marine Blue (#004B9B) and Nautical Cyan (#1FA4DC) accents.
+   ========================================================================== */
+.pinta-chatscope {
+  font-family: 'Plus Jakarta Sans', 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.pinta-chatscope .cs-main-container {
+  border: 1px solid #E3E8EF;
+  border-radius: 22px;
+  background-color: #FFFFFF;
+  color: #12141A;
+  font-family: inherit;
+  font-size: 14px;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.dark .pinta-chatscope .cs-main-container {
+  border-color: rgba(255, 255, 255, 0.10);
+  background-color: #0D1522;
+  color: #F2F5FA;
+}
+
+.pinta-chatscope .cs-sidebar--left {
+  background-color: #F4F6F9;
+  border-right: 1px solid #E3E8EF;
+  flex-basis: 316px;
+  min-width: 272px;
+  max-width: 340px;
+}
+
+.dark .pinta-chatscope .cs-sidebar--left {
+  background-color: rgba(255, 255, 255, 0.035);
+  border-right-color: rgba(255, 255, 255, 0.10);
+}
+
+.pinta-chatscope .cs-sidebar--right {
+  background-color: #F8FAFC;
+  border-left: 1px solid #E3E8EF;
+  flex-basis: 272px;
+  min-width: 248px;
+  max-width: 300px;
+}
+
+.dark .pinta-chatscope .cs-sidebar--right {
+  background-color: rgba(255, 255, 255, 0.03);
+  border-left-color: rgba(255, 255, 255, 0.10);
+}
+
+.pinta-chatscope .cs-search {
+  background-color: #FFFFFF;
+  border: 1px solid #DCE4EE;
+  border-radius: 999px;
+  padding: 0.45em 0.85em;
+  font-size: 13px;
+}
+
+.dark .pinta-chatscope .cs-search {
+  background-color: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.pinta-chatscope .cs-search__input {
+  background-color: transparent;
+  color: #12141A;
+  font-size: 13px;
+}
+
+.pinta-chatscope .cs-search__input::placeholder {
+  color: #8A91A3;
+}
+
+.dark .pinta-chatscope .cs-search__input {
+  color: #F2F5FA;
+}
+
+.pinta-chatscope .cs-search__search-icon,
+.pinta-chatscope .cs-search__clear-icon {
+  color: #6C788C;
+}
+
+.dark .pinta-chatscope .cs-search__search-icon,
+.dark .pinta-chatscope .cs-search__clear-icon {
+  color: #94A3B8;
+}
+
+.pinta-chatscope .cs-conversation-list {
+  background-color: transparent;
+  padding: 4px 8px 8px;
+}
+
+.pinta-chatscope .cs-conversation {
+  background-color: transparent;
+  border-radius: 14px;
+  margin-bottom: 3px;
+  padding: 9px 10px;
+  color: #12141A;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.dark .pinta-chatscope .cs-conversation {
+  color: #F2F5FA;
+}
+
+.pinta-chatscope .cs-conversation:hover {
+  background-color: rgba(0, 75, 155, 0.06);
+}
+
+.dark .pinta-chatscope .cs-conversation:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+.pinta-chatscope .cs-conversation.cs-conversation--active,
+.dark .pinta-chatscope .cs-conversation.cs-conversation--active {
+  background-color: #004B9B;
+  color: #FFFFFF;
+}
+
+.pinta-chatscope .cs-conversation.cs-conversation--active:hover,
+.dark .pinta-chatscope .cs-conversation.cs-conversation--active:hover {
+  background-color: #00428A;
+}
+
+.pinta-chatscope .cs-conversation .cs-conversation__name {
+  color: #12141A;
+  font-weight: 700;
+  font-size: 13.5px;
+}
+
+.dark .pinta-chatscope .cs-conversation .cs-conversation__name {
+  color: #F2F5FA;
+}
+
+.pinta-chatscope .cs-conversation .cs-conversation__info,
+.pinta-chatscope .cs-conversation .cs-conversation__info-content,
+.pinta-chatscope .cs-conversation .cs-conversation__last-sender-name {
+  color: #5D6475;
+  font-size: 12px;
+}
+
+.dark .pinta-chatscope .cs-conversation .cs-conversation__info,
+.dark .pinta-chatscope .cs-conversation .cs-conversation__info-content,
+.dark .pinta-chatscope .cs-conversation .cs-conversation__last-sender-name {
+  color: #94A3B8;
+}
+
+.pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__name,
+.dark .pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__name {
+  color: #FFFFFF;
+}
+
+.pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__info,
+.pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__info-content,
+.pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__last-sender-name,
+.pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__last-activity-time,
+.dark .pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__info,
+.dark .pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__info-content,
+.dark .pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__last-sender-name,
+.dark .pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__last-activity-time {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.pinta-chatscope .cs-conversation .cs-conversation__last-activity-time {
+  color: #6C788C;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dark .pinta-chatscope .cs-conversation .cs-conversation__last-activity-time {
+  color: #94A3B8;
+}
+
+.pinta-chatscope .cs-conversation__unread {
+  background-color: #004B9B;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border-radius: 999px;
+}
+
+.pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__unread,
+.dark .pinta-chatscope .cs-conversation.cs-conversation--active .cs-conversation__unread {
+  background-color: #FFFFFF;
+  color: #004B9B;
+}
+
+.pinta-chatscope .cs-chat-container {
+  background-color: #FFFFFF;
+}
+
+.dark .pinta-chatscope .cs-chat-container {
+  background-color: #0D1522;
+}
+
+.pinta-chatscope .cs-conversation-header {
+  background-color: #FFFFFF;
+  border-bottom: 1px solid #E3E8EF;
+  padding: 10px 16px;
+  color: #12141A;
+}
+
+.dark .pinta-chatscope .cs-conversation-header {
+  background-color: #0D1522;
+  border-bottom-color: rgba(255, 255, 255, 0.10);
+  color: #F2F5FA;
+}
+
+.pinta-chatscope .cs-conversation-header__content .cs-conversation-header__user-name {
+  background-color: transparent;
+  color: #12141A;
+  font-weight: 700;
+  font-size: 14.5px;
+}
+
+.dark .pinta-chatscope .cs-conversation-header__content .cs-conversation-header__user-name {
+  background-color: transparent;
+  color: #F2F5FA;
+}
+
+.pinta-chatscope .cs-conversation-header__content .cs-conversation-header__info {
+  background-color: transparent;
+  color: #5D6475;
+  font-size: 12px;
+}
+
+.dark .pinta-chatscope .cs-conversation-header__content .cs-conversation-header__info {
+  background-color: transparent;
+  color: #94A3B8;
+}
+
+.pinta-chatscope .cs-message-list {
+  background-color: #FAFBFD;
+  color: #12141A;
+  padding: 0 12px;
+}
+
+.dark .pinta-chatscope .cs-message-list {
+  background-color: #0B121E;
+  color: #F2F5FA;
+}
+
+.pinta-chatscope .cs-message-list__scroll-wrapper {
+  background-color: transparent;
+}
+
+.pinta-chatscope .cs-message-separator {
+  background-color: transparent;
+  color: #6C788C;
+  font-size: 11.5px;
+  font-weight: 600;
+  margin: 14px 0 10px;
+}
+
+.dark .pinta-chatscope .cs-message-separator {
+  color: #94A3B8;
+}
+
+.pinta-chatscope .cs-message-separator::before,
+.pinta-chatscope .cs-message-separator::after {
+  background-color: #E3E8EF;
+}
+
+.dark .pinta-chatscope .cs-message-separator::before,
+.dark .pinta-chatscope .cs-message-separator::after {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+
+.pinta-chatscope .cs-message--incoming .cs-message__content,
+.pinta-chatscope .cs-message--incoming.cs-message--single .cs-message__content,
+.pinta-chatscope .cs-message--incoming.cs-message--first .cs-message__content,
+.pinta-chatscope .cs-message--incoming.cs-message--normal .cs-message__content,
+.pinta-chatscope .cs-message--incoming.cs-message--last .cs-message__content {
+  background-color: #FFFFFF;
+  color: #12141A;
+  border: 1px solid #E3E8EF;
+  padding: 9px 13px;
+}
+
+.pinta-chatscope .cs-message--incoming.cs-message--single .cs-message__content,
+.pinta-chatscope .cs-message--incoming.cs-message--last .cs-message__content {
+  border-radius: 16px 16px 16px 4px;
+}
+
+.pinta-chatscope .cs-message--incoming.cs-message--first .cs-message__content,
+.pinta-chatscope .cs-message--incoming.cs-message--normal .cs-message__content {
+  border-radius: 16px 16px 16px 8px;
+}
+
+.dark .pinta-chatscope .cs-message--incoming .cs-message__content,
+.dark .pinta-chatscope .cs-message--incoming.cs-message--single .cs-message__content,
+.dark .pinta-chatscope .cs-message--incoming.cs-message--first .cs-message__content,
+.dark .pinta-chatscope .cs-message--incoming.cs-message--normal .cs-message__content,
+.dark .pinta-chatscope .cs-message--incoming.cs-message--last .cs-message__content {
+  background-color: rgba(255, 255, 255, 0.07);
+  color: #F2F5FA;
+  border-color: rgba(255, 255, 255, 0.10);
+}
+
+.pinta-chatscope .cs-message--outgoing .cs-message__content,
+.pinta-chatscope .cs-message--outgoing.cs-message--single .cs-message__content,
+.pinta-chatscope .cs-message--outgoing.cs-message--first .cs-message__content,
+.pinta-chatscope .cs-message--outgoing.cs-message--normal .cs-message__content,
+.pinta-chatscope .cs-message--outgoing.cs-message--last .cs-message__content {
+  background-color: #DFF2FC;
+  color: #0B2545;
+  border: 1px solid #C4E5F9;
+  padding: 9px 13px;
+}
+
+.pinta-chatscope .cs-message--outgoing.cs-message--single .cs-message__content,
+.pinta-chatscope .cs-message--outgoing.cs-message--last .cs-message__content {
+  border-radius: 16px 16px 4px 16px;
+}
+
+.pinta-chatscope .cs-message--outgoing.cs-message--first .cs-message__content,
+.pinta-chatscope .cs-message--outgoing.cs-message--normal .cs-message__content {
+  border-radius: 16px 16px 8px 16px;
+}
+
+.dark .pinta-chatscope .cs-message--outgoing .cs-message__content,
+.dark .pinta-chatscope .cs-message--outgoing.cs-message--single .cs-message__content,
+.dark .pinta-chatscope .cs-message--outgoing.cs-message--first .cs-message__content,
+.dark .pinta-chatscope .cs-message--outgoing.cs-message--normal .cs-message__content,
+.dark .pinta-chatscope .cs-message--outgoing.cs-message--last .cs-message__content {
+  background-color: #004B9B;
+  color: #FFFFFF;
+  border-color: rgba(124, 212, 248, 0.28);
+}
+
+.pinta-chatscope .cs-input-toolbox,
+.dark .pinta-chatscope .cs-input-toolbox {
+  background-color: transparent;
+  padding: 0;
+  margin: 0;
+}
+
+.pinta-chatscope .cs-message-input {
+  background-color: #FFFFFF;
+  border-top: 1px solid #E3E8EF;
+  padding: 10px 14px;
+}
+
+.dark .pinta-chatscope .cs-message-input {
+  background-color: #0D1522;
+  border-top-color: rgba(255, 255, 255, 0.10);
+}
+
+.pinta-chatscope .cs-message-input__content-editor-wrapper {
+  background-color: #F4F6F9;
+  border: 1px solid #DCE4EE;
+  border-radius: 18px;
+  padding: 8px 14px;
+}
+
+.dark .pinta-chatscope .cs-message-input__content-editor-wrapper {
+  background-color: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.pinta-chatscope .cs-message-input__content-editor-container,
+.dark .pinta-chatscope .cs-message-input__content-editor-container {
+  background-color: transparent;
+}
+
+.pinta-chatscope .cs-message-input__content-editor {
+  background-color: transparent;
+  color: #12141A;
+  font-size: 13.5px;
+}
+
+.dark .pinta-chatscope .cs-message-input__content-editor {
+  background-color: transparent;
+  color: #F2F5FA;
+}
+
+.pinta-chatscope .cs-message-input__content-editor[data-placeholder]:empty::before {
+  color: #8A91A3;
+}
+
+.dark .pinta-chatscope .cs-message-input__content-editor[data-placeholder]:empty::before {
+  color: #7E90A8;
+}
+
+.pinta-chatscope .cs-message-input__tools {
+  background-color: transparent;
+}
+
+.pinta-chatscope .cs-button--send {
+  color: #004B9B;
+  background-color: #EAF4FE;
+  border-radius: 999px;
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.pinta-chatscope .cs-button--send:hover:not(:disabled) {
+  background-color: #004B9B;
+  color: #FFFFFF;
+  opacity: 1;
+}
+
+.dark .pinta-chatscope .cs-button--send {
+  color: #7CD4F8;
+  background-color: rgba(31, 164, 220, 0.18);
+}
+
+.dark .pinta-chatscope .cs-button--send:hover:not(:disabled) {
+  background-color: #1FA4DC;
+  color: #08182C;
+}
+
+.pinta-chatscope .cs-status--available .cs-status__bullet {
+  background-color: #3F9B5B;
+}
+
+.pinta-chatscope .ps__thumb-y {
+  background-color: rgba(108, 120, 140, 0.35);
+}
+
+.dark .pinta-chatscope .ps__thumb-y {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+

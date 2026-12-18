@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowUpRight,
   BarChart2,
   Calendar,
@@ -13,7 +14,6 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
-  Target,
   Users,
 } from 'lucide-react';
 import type {
@@ -22,12 +22,12 @@ import type {
   EmployeeClassDefinition,
   EmployeeClassId,
   FinanceOperation,
-  Lead,
   NavScreenId,
   Order,
   PosReceipt,
   Product,
   RetailOutlet,
+  StoreTransfer,
   UserProfile,
   WarehouseReceipt,
   WarehouseShipment,
@@ -62,7 +62,7 @@ interface HomeScreenProps {
   tasks: CrmTask[];
   posReceipts: PosReceipt[];
   shipments: WarehouseShipment[];
-  leads: Lead[];
+  transfers: StoreTransfer[];
   financeOps?: FinanceOperation[];
   warehouseReceipts?: WarehouseReceipt[];
   onNavigate: (screen: NavScreenId) => void;
@@ -89,7 +89,7 @@ const KPI_ICONS = [
   Check,
   AlertTriangle,
   Users,
-  Target,
+  ArrowLeftRight,
 ];
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -103,7 +103,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   tasks,
   posReceipts,
   shipments,
-  leads,
+  transfers,
   financeOps = [],
   warehouseReceipts = [],
   onNavigate,
@@ -134,7 +134,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     tasks,
     posReceipts,
     shipments,
-    leads,
+    transfers,
     financeOps,
     receipts: warehouseReceipts,
     userOutlet: userProfile.assignedOutlet,
@@ -173,7 +173,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     orders,
     posReceipts,
     operations: financeOps,
-    leads,
+    transfers,
     products,
     fromIso: periodBounds.fromIso,
     toIso: periodBounds.toIso,

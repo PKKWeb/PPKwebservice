@@ -212,14 +212,28 @@ export function getAllowedOrigins(req: Request): Set<string> {
     allowed.add(`http://${rawHost}`.toLowerCase());
   }
 
-  const appUrl = process.env.APP_URL?.trim();
-  if (appUrl) {
+  const addUrlOriginWithPair = (rawUrl: string | undefined) => {
+    const trimmed = rawUrl?.trim();
+    if (!trimmed) return;
     try {
-      allowed.add(new URL(appUrl).origin.toLowerCase());
+      const parsed = new URL(trimmed);
+      allowed.add(parsed.origin.toLowerCase());
+      if (parsed.hostname.startsWith('ais-dev-')) {
+        const paired = new URL(parsed.origin);
+        paired.hostname = parsed.hostname.replace(/^ais-dev-/, 'ais-pre-');
+        allowed.add(paired.origin.toLowerCase());
+      } else if (parsed.hostname.startsWith('ais-pre-')) {
+        const paired = new URL(parsed.origin);
+        paired.hostname = parsed.hostname.replace(/^ais-pre-/, 'ais-dev-');
+        allowed.add(paired.origin.toLowerCase());
+      }
     } catch {
-      // Ignore malformed APP_URL
+      // Ignore malformed URL
     }
-  }
+  };
+
+  addUrlOriginWithPair(process.env.APP_URL);
+  addUrlOriginWithPair(process.env.SHARED_APP_URL);
 
   return allowed;
 }
@@ -280,7 +294,18 @@ export function validateOriginAndCsrf(req: Request, _res: Response, next: NextFu
   next();
 }
 
+export function readBearerTokenFromHeader(authHeader: string | undefined): string | null {
+  if (!authHeader || typeof authHeader !== 'string') return null;
+  const match = authHeader.trim().match(/^Bearer\s+([A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+)$/);
+  return match ? match[1] : null;
+}
+
 export function readSessionFromRequest(req: Request): SessionTokenPayload | null {
+  const bearerToken = readBearerTokenFromHeader(req.headers.authorization);
+  if (bearerToken) {
+    const verified = verifySignedSessionToken(bearerToken);
+    if (verified) return verified;
+  }
   const cookies = parseCookieHeader(req.headers.cookie);
   const rawToken = cookies[SESSION_COOKIE_NAME];
   if (!rawToken) return null;

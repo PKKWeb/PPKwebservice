@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { Search, X, FileText, Users, Package, Target } from 'lucide-react';
-import type { Client, Lead, NavScreenId, Order, Product } from '../types/crm';
+import { Search, X, FileText, Users, Package, ArrowLeftRight } from 'lucide-react';
+import type { Client, NavScreenId, Order, Product, StoreTransfer } from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
 
 interface GlobalSearchModalProps {
@@ -10,7 +10,7 @@ interface GlobalSearchModalProps {
   orders: Order[];
   clients: Client[];
   products: Product[];
-  leads: Lead[];
+  transfers: StoreTransfer[];
   onSelectOrder: (orderId: string) => void;
   onNavigate: (screen: NavScreenId) => void;
 }
@@ -22,7 +22,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   orders,
   clients,
   products,
-  leads,
+  transfers,
   onSelectOrder,
   onNavigate,
 }) => {
@@ -33,7 +33,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   const canClients = allowedScreens.includes('clients');
   const canWarehouse = allowedScreens.includes('warehouse');
   const canProducts = allowedScreens.includes('products');
-  const canLeads = allowedScreens.includes('leads');
+  const canTransfers = allowedScreens.includes('transfers');
 
   useEffect(() => {
     if (open) {
@@ -81,19 +81,21 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             .slice(0, 3)
         : [];
 
-    const matchedLeads = canLeads
-      ? leads
+    const matchedTransfers = canTransfers
+      ? transfers
           .filter(
-            (l) =>
+            (t) =>
               !q ||
-              l.clientName.toLowerCase().includes(q) ||
-              l.need.toLowerCase().includes(q)
+              t.number.toLowerCase().includes(q) ||
+              t.fromOutlet.toLowerCase().includes(q) ||
+              t.toOutlet.toLowerCase().includes(q) ||
+              t.items.some((it) => it.productName.toLowerCase().includes(q))
           )
           .slice(0, 3)
       : [];
 
-    return { matchedOrders, matchedClients, matchedProducts, matchedLeads };
-  }, [query, orders, clients, products, leads, canOrders, canClients, canWarehouse, canProducts, canLeads]);
+    return { matchedOrders, matchedClients, matchedProducts, matchedTransfers };
+  }, [query, orders, clients, products, transfers, canOrders, canClients, canWarehouse, canProducts, canTransfers]);
 
   if (!open) return null;
 
@@ -215,29 +217,29 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             </div>
           )}
 
-          {results.matchedLeads.length > 0 && (
+          {results.matchedTransfers.length > 0 && (
             <div>
               <div className="text-[11px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE] px-2 mb-1">
-                Ліди
+                Переміщення між точками
               </div>
-              {results.matchedLeads.map((l) => (
+              {results.matchedTransfers.map((t) => (
                 <button
-                  key={l.id}
+                  key={t.id}
                   type="button"
                   onClick={() => {
-                    onNavigate('leads');
+                    onNavigate('transfers');
                     onClose();
                   }}
                   className="w-full flex items-center justify-between px-3 py-2 rounded-[12px] hover:bg-white/75 dark:hover:bg-white/10 text-left transition-colors cursor-pointer"
                 >
-                  <span className="flex items-center gap-2.5">
-                    <Target className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8]" />
-                    <span className="text-[13.5px] font-medium text-[#12141A] dark:text-white">
-                      {l.clientName}
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <ArrowLeftRight className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
+                    <span className="text-[13.5px] font-medium text-[#12141A] dark:text-white truncate">
+                      {t.number} · {t.fromOutlet.replace('Точка ', '')} → {t.toOutlet.replace('Точка ', '')}
                     </span>
                   </span>
-                  <span className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] truncate max-w-[220px]">
-                    {l.need}
+                  <span className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] truncate max-w-[200px]">
+                    {t.items.map((it) => it.productName).join(', ')}
                   </span>
                 </button>
               ))}

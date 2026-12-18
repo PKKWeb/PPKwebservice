@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { formatCurrencyUk, formatNumberUk, formatQtyUk } from './formatters';
 import {
   applyShipmentStockTransfer,
+  applyStoreTransferStock,
   buildUserProfileFromLogin,
   calculatePosCartTotal,
   canAccessScreen,
@@ -20,23 +21,34 @@ import {
   getDefaultScreenForUser,
   getLocationComparisonStats,
   getOrderedMainNavIds,
+  RETAIL_OUTLETS,
   resolveLoginUser,
   resolvePosOutletForUser,
+  validateStoreTransfer,
   validateUserProfileDraft,
 } from './businessLogic';
 import { EMPLOYEE_CLASSES, SEED_EMPLOYEES } from '../data/employeesData';
 import {
   SEED_FINANCE_OPS,
-  SEED_LEADS,
   SEED_ORDERS,
   SEED_POS_RECEIPTS,
   SEED_PRODUCTS,
   SEED_RECEIPTS,
   SEED_SHIPMENTS,
+  SEED_STORE_TRANSFERS,
   SEED_TASKS,
 } from '../data/seedData';
 import { getTodayIso } from './dateUtils';
-import type { CrmTask, FinanceOperation, Lead, Order, PosReceipt, Product, WarehouseShipment } from '../types/crm';
+import type {
+  CrmTask,
+  FinanceOperation,
+  Lead,
+  Order,
+  PosReceipt,
+  Product,
+  StoreTransfer,
+  WarehouseShipment,
+} from '../types/crm';
 
 test('Ukrainian number and currency formatting uses thin space and comma decimal', () => {
   assert.equal(formatCurrencyUk(1810635), '1\u2009810\u2009635 грн');
@@ -45,15 +57,25 @@ test('Ukrainian number and currency formatting uses thin space and comma decimal
   assert.equal(formatQtyUk(0.8, 'кг'), '0,8 кг');
 });
 
-test('All initial ERP operational seeds and metrics start strictly at zero', () => {
-  assert.equal(SEED_ORDERS.length, 0);
+test('Kanban boards are populated with valid demo data while POS/finance ledger seeds stay clean', () => {
   assert.equal(SEED_POS_RECEIPTS.length, 0);
   assert.equal(SEED_FINANCE_OPS.length, 0);
-  assert.equal(SEED_TASKS.length, 0);
-  assert.equal(SEED_LEADS.length, 0);
-  assert.equal(SEED_SHIPMENTS.length, 0);
   assert.equal(SEED_RECEIPTS.length, 0);
 
+  assert.ok(SEED_ORDERS.length >= 8);
+  assert.ok(SEED_STORE_TRANSFERS.length >= 6);
+  assert.ok(SEED_SHIPMENTS.length >= 4);
+  assert.ok(SEED_TASKS.length >= 8);
+
+  // Every seeded inter-store transfer strictly moves between two different retail shops (no warehouse)
+  for (const tr of SEED_STORE_TRANSFERS) {
+    assert.ok(RETAIL_OUTLETS.includes(tr.fromOutlet));
+    assert.ok(RETAIL_OUTLETS.includes(tr.toOutlet));
+    assert.notEqual(tr.fromOutlet, tr.toOutlet);
+    assert.ok(tr.items.length > 0);
+  }
+
+  // Pure dashboard metrics with empty context remain strictly zero
   const quarter = getDashboardMetricsForPeriod('quarter');
   assert.equal(quarter.revenue, 0);
   assert.equal(quarter.ordersCount, 0);
@@ -62,12 +84,79 @@ test('All initial ERP operational seeds and metrics start strictly at zero', () 
   assert.ok(quarter.weeklyBars.every((b) => b.value === 0));
 
   const zeroHome = getClassHomeStats('owner', 'quarter', {
-    orders: SEED_ORDERS,
+    orders: [],
     products: SEED_PRODUCTS,
-    tasks: SEED_TASKS,
-    posReceipts: SEED_POS_RECEIPTS,
+    tasks: [],
+    posReceipts: [],
+    transfers: [],
   });
   assert.equal(zeroHome.kpis[0].valueText, '0 грн');
+});
+
+test('Inter-store transfers move stock strictly between retail outlets without touching main warehouse', () => {
+  const products: Product[] = [
+    {
+      id: 'p-1',
+      name: 'Крафтовий IPA (розлив)',
+      category: 'Пиво розливне',
+      unit: 'л',
+      packDescription: 'Кега 30 л',
+      packSize: 30,
+      price: 96,
+      costPrice: 58,
+      code1C: 'ПВ-003',
+      barcode: '482000112203',
+      zone: 'Холодна зона A',
+      minStock: 15,
+      stockWarehouse: 240,
+      stockCenter: 25,
+      stockPrivoz: 30,
+      stockTairova: 10,
+    },
+  ];
+
+  // Validation rejects same outlet and warehouse as sender/receiver
+  assert.equal(
+    validateStoreTransfer({
+      fromOutlet: 'Точка «Центр»',
+      toOutlet: 'Точка «Центр»',
+      items: [{ productId: 'p-1', qty: 5 }],
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateStoreTransfer({
+      fromOutlet: 'Головний склад',
+      toOutlet: 'Точка «Таїрова»',
+      items: [{ productId: 'p-1', qty: 5 }],
+    }).ok,
+    false
+  );
+
+  const transfer: StoreTransfer = {
+    id: 'tr-test',
+    number: 'ПМ-999',
+    date: getTodayIso(),
+    isoDate: getTodayIso(),
+    fromOutlet: 'Точка «Привоз»',
+    toOutlet: 'Точка «Таїрова»',
+    stage: 'in_transit',
+    requestedBy: 'Тетяна Мороз',
+    courier: 'Кур’єр Олег',
+    items: [{ id: 'ti-1', productId: 'p-1', productName: 'Крафтовий IPA (розлив)', qty: 10, unit: 'л' }],
+    stockApplied: false,
+  };
+
+  const afterMove = applyStoreTransferStock(products, transfer);
+  assert.equal(afterMove[0].stockWarehouse, 240); // Warehouse untouched!
+  assert.equal(afterMove[0].stockCenter, 25); // Unrelated shop untouched!
+  assert.equal(afterMove[0].stockPrivoz, 20); // Subtracted 10
+  assert.equal(afterMove[0].stockTairova, 20); // Added 10
+
+  // Idempotent when stockApplied === true
+  const afterSecondApply = applyStoreTransferStock(afterMove, { ...transfer, stockApplied: true });
+  assert.equal(afterSecondApply[0].stockPrivoz, 20);
+  assert.equal(afterSecondApply[0].stockTairova, 20);
 });
 
 test('computeFinanceAnalytics aggregates approved operations and excludes DECLINED terminal transactions from revenue', () => {
@@ -299,8 +388,11 @@ test('User profile login mapping resolves roster employees and custom emails acc
 test('Employee classes enforce distinct screen access permissions and cashier tab order', () => {
   assert.equal(canAccessScreen('owner', 'finance'), true);
   assert.equal(canAccessScreen('owner', 'settings'), true);
+  assert.equal(canAccessScreen('owner', 'transfers'), true);
   assert.equal(canAccessScreen('warehouse_keeper', 'finance'), false);
+  assert.equal(canAccessScreen('warehouse_keeper', 'transfers'), true);
   assert.equal(canAccessScreen('cashier', 'pos'), true);
+  assert.equal(canAccessScreen('cashier', 'transfers'), true);
   assert.equal(canAccessScreen('cashier', 'orders'), false);
   assert.equal(canAccessScreen('accountant', 'finance'), true);
   assert.equal(canAccessScreen('accountant', 'pos'), false);
@@ -308,6 +400,7 @@ test('Employee classes enforce distinct screen access permissions and cashier ta
   const cashierNav = getOrderedMainNavIds('cashier', EMPLOYEE_CLASSES.cashier.allowedScreens);
   assert.equal(cashierNav[0], 'pos');
   assert.equal(cashierNav[1], 'home');
+  assert.equal(cashierNav[2], 'transfers');
 
   const cashier = SEED_EMPLOYEES.find((e) => e.employeeId === 'emp-6')!;
   assert.equal(getDefaultScreenForUser(cashier), 'pos');
@@ -455,7 +548,7 @@ test('Live sales, orders, and tasks vary strictly by location and update KPI spa
 
   const ownerStats = getClassHomeStats('owner', 'quarter', ctx);
   assert.equal(ownerStats.kpis[0].valueText, '3\u2009350 грн');
-  assert.equal(getAllClassesSummaryStats('quarter', ctx).length, 4);
+  assert.equal(getAllClassesSummaryStats('quarter', ctx).length, 5);
   for (const s of [ownerStats, centerStats, tairovaStats]) {
     assert.equal(s.kpis.length, 8);
     assert.equal(canAccessScreen(s.classId, s.chartTargetScreen), true);

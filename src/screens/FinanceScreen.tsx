@@ -13,35 +13,73 @@ import {
   Filter,
   Send,
   Activity,
+  Scale,
+  ShieldCheck,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type {
+  BeerTechLossAct,
+  EmployeeClassId,
   ErpActivityLogEntry,
   FinanceOperation,
-  Lead,
+  FopEntityConfig,
   Order,
+  PayrollMonthlyCompliance,
   PosReceipt,
+  PrimaryInventoryDocument496,
   Product,
+  StoreTransfer,
+  TradeLocationRegistry,
+  ZReportRecord,
 } from '../types/crm';
 import { computeFinanceAnalytics } from '../utils/businessLogic';
+import {
+  computeFop3TaxSummary,
+  exportForm496Csv,
+  generateExciseAnnex5Xml,
+  generateFop3DeclarationXml,
+  runLegislativeComplianceAudit,
+} from '../utils/fop3Accounting';
 import {
   formatDateUkFromIso,
   formatShortUkFromIso,
   formatTimeUk,
   formatTodayShortUk,
   getPeriodBounds,
+  getTodayIso,
   type CalendarRangePreset,
 } from '../utils/dateUtils';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import { FinanceDailyChart } from '../components/Charts';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { ZReportsReconciliationTab } from '../components/fop3/ZReportsReconciliationTab';
+import { TaxComplianceAuditTab } from '../components/fop3/TaxComplianceAuditTab';
+import { Form496RegistryTab } from '../components/fop3/Form496RegistryTab';
 
 interface FinanceScreenProps {
+  userClassId: EmployeeClassId;
   orders: Order[];
   posReceipts: PosReceipt[];
   operations: FinanceOperation[];
-  leads: Lead[];
+  transfers: StoreTransfer[];
   products: Product[];
   activityLogs: ErpActivityLogEntry[];
+  fopConfig: FopEntityConfig;
+  zReports: ZReportRecord[];
+  locations: TradeLocationRegistry[];
+  payrolls: PayrollMonthlyCompliance[];
+  form496Docs: PrimaryInventoryDocument496[];
+  techLossActs: BeerTechLossAct[];
+  onUpdateFopConfig: (patch: Partial<FopEntityConfig>) => Promise<void> | void;
+  onReconcileZReport: (
+    zId: string,
+    payload: {
+      bankNetCreditedAmount: number;
+      acquiringFeeAmount: number;
+      bankStatementDateIso: string;
+    }
+  ) => Promise<void> | void;
+  onApproveTechLoss: (actId: string) => Promise<void> | void;
   onExport1C: () => void;
   onOpenMobileMenu: () => void;
 }
@@ -56,18 +94,28 @@ const PRESET_TABS: { id: CalendarRangePreset; label: string }[] = [
 ];
 
 export const FinanceScreen: React.FC<FinanceScreenProps> = ({
+  userClassId,
   orders,
   posReceipts,
   operations,
-  leads,
+  transfers,
   products,
   activityLogs,
+  fopConfig,
+  zReports,
+  locations,
+  payrolls,
+  form496Docs,
+  techLossActs,
+  onUpdateFopConfig,
+  onReconcileZReport,
+  onApproveTechLoss,
   onExport1C,
   onOpenMobileMenu,
 }) => {
-  const [subView, setSubView] = useState<'analytics' | 'transactions' | 'receipts' | 'logs'>(
-    'analytics'
-  );
+  const [subView, setSubView] = useState<
+    'analytics' | 'zreports' | 'taxes' | 'form496' | 'transactions' | 'receipts' | 'logs'
+  >('analytics');
   const [preset, setPreset] = useState<CalendarRangePreset | 'custom'>('month');
   const initialBounds = useMemo(() => getPeriodBounds('month'), []);
   const [fromIso, setFromIso] = useState(initialBounds.fromIso);
@@ -85,13 +133,85 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
         orders,
         posReceipts,
         operations,
-        leads,
+        transfers,
         products,
         fromIso: safeFromIso,
         toIso: safeToIso,
       }),
-    [orders, posReceipts, operations, leads, products, safeFromIso, safeToIso]
+    [orders, posReceipts, operations, transfers, products, safeFromIso, safeToIso]
   );
+
+  const fop3Summary = useMemo(
+    () =>
+      computeFop3TaxSummary({
+        fopConfig,
+        zReports,
+        orders,
+        products,
+        locations,
+        payrolls,
+        techLossActs,
+      }),
+    [fopConfig, zReports, orders, products, locations, payrolls, techLossActs]
+  );
+
+  const auditReport = useMemo(
+    () =>
+      runLegislativeComplianceAudit({
+        fopConfig,
+        products,
+        zReports,
+        locations,
+        payrolls,
+        transfers,
+        form496Docs,
+        techLossActs,
+        orders,
+      }),
+    [fopConfig, products, zReports, locations, payrolls, transfers, form496Docs, techLossActs, orders]
+  );
+
+  const handleDownloadXml = (kind: 'excise' | 'ep') => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const quarter = (Math.floor(now.getMonth() / 3) + 1) as 1 | 2 | 3 | 4;
+    const xml =
+      kind === 'excise'
+        ? generateExciseAnnex5Xml({
+            fopConfig,
+            periodMonth: month,
+            periodYear: year,
+            katottgRows: fop3Summary.katottgBreakdown,
+          })
+        : generateFop3DeclarationXml({
+            fopConfig,
+            quarter,
+            year,
+            summary: fop3Summary,
+          });
+    const blob = new Blob([xml], { type: 'application/xml;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download =
+      kind === 'excise'
+        ? `F0209510-excise-annex5-${year}-${String(month).padStart(2, '0')}.xml`
+        : `F0103309-fop3-q${quarter}-${year}.xml`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportForm496 = () => {
+    const csv = exportForm496Csv(form496Docs);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pinta-form496-inventory-${getTodayIso()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const filteredOps = useMemo(
     () =>
@@ -145,7 +265,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
       pct: report.revenue > 0 ? Math.round((report.cogs / report.revenue) * 1000) / 10 : 0,
     },
     {
-      label: 'Єдиний податок (6%)',
+      label: `Податки ФОП-3 (${fopConfig.singleTaxRate}% ЄП + 1% ВЗ)`,
       amt: report.taxAmount,
       pct: report.revenue > 0 ? Math.round((report.taxAmount / report.revenue) * 1000) / 10 : 0,
     },
@@ -160,14 +280,20 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
     clientRevTotal > 0 ? Math.round((report.newClientsRevenue / clientRevTotal) * 100) : 0;
 
   return (
-    <div className="space-y-4 pb-16">
+    <div className="space-y-4 pb-24">
       {/* Header */}
       <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <MobileHeaderButton onOpen={onOpenMobileMenu} />
-          <h1 className="text-[28px] md:text-[42px] font-bold tracking-[-0.02em] leading-none text-[#12141A] dark:text-white">
+          <h1 className="text-[28px] md:text-[36px] font-bold tracking-[-0.02em] leading-none text-[#12141A] dark:text-white whitespace-nowrap">
             {subView === 'analytics'
               ? 'Фінанси'
+              : subView === 'zreports'
+              ? 'Z-звіти та IBAN'
+              : subView === 'taxes'
+              ? 'Податки й Аудит 2026'
+              : subView === 'form496'
+              ? 'Реєстр № 496'
               : subView === 'transactions'
               ? 'Транзакції'
               : subView === 'receipts'
@@ -180,6 +306,15 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
           <div className="glass-card rounded-full p-1 flex items-center overflow-x-auto no-scrollbar max-w-full">
             {[
               { id: 'analytics', label: 'Аналітика' },
+              {
+                id: 'zreports',
+                label: `Z-звіти (${zReports.length})`,
+              },
+              {
+                id: 'taxes',
+                label: `Податки й Аудит (${auditReport.complianceScorePct}%)`,
+              },
+              { id: 'form496', label: 'Реєстр № 496' },
               { id: 'transactions', label: `Транзакції (${operations.length})` },
               { id: 'receipts', label: `Чеки (${posReceipts.length})` },
               { id: 'logs', label: `Логи (${activityLogs.length})` },
@@ -187,8 +322,9 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
               <button
                 key={tab.id}
                 type="button"
+                data-testid={`finance-tab-${tab.id}`}
                 onClick={() => setSubView(tab.id as typeof subView)}
-                className={`px-3.5 h-8 rounded-full text-[13px] font-medium inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                className={`px-3 h-8 rounded-full text-[12.5px] font-medium inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   subView === tab.id
                     ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
                     : 'text-[#5D6475] dark:text-[#B5BDCE]'
@@ -211,7 +347,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                 </div>
               </div>
             </div>
-          ) : (
+          ) : subView === 'zreports' || subView === 'taxes' || subView === 'form496' ? null : (
             <div className="flex items-center gap-2">
               {subView === 'transactions' && (
                 <button
@@ -394,6 +530,128 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
               </div>
               <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
                 виручка ÷ документи
+              </div>
+            </div>
+          </div>
+
+          {/* Dual-Contour FOP-3 2026 Summary Strip */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            {/* Contour 1: Tax (PKU) */}
+            <div className="glass-card rounded-[24px] p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[#004B9B] dark:text-[#7CD4F8]">
+                    Контур 1 · Податковий облік (ПКУ 2026)
+                  </div>
+                  <div className="text-[14.5px] font-bold text-[#12141A] dark:text-white mt-0.5">
+                    {fop3Summary.taxSystemLabel}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubView('taxes')}
+                  className="h-8 px-3 rounded-[10px] bg-[#004B9B]/10 hover:bg-[#004B9B]/15 text-[#004B9B] dark:text-[#7CD4F8] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Аудит {auditReport.complianceScorePct}%
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[12px] tabular-nums">
+                <div className="rounded-[12px] bg-white/75 dark:bg-white/5 p-2.5">
+                  <div className="text-[#6C788C] dark:text-[#A8B7CE]">ЄП ({fopConfig.singleTaxRate}%)</div>
+                  <div className="text-[15px] font-bold text-[#12141A] dark:text-white">
+                    {formatCurrencyUk(fop3Summary.singleTaxAmountUah, 2)}
+                  </div>
+                </div>
+                <div className="rounded-[12px] bg-white/75 dark:bg-white/5 p-2.5">
+                  <div className="text-[#6C788C] dark:text-[#A8B7CE]">ВЗ ФОП (1%)</div>
+                  <div className="text-[15px] font-bold text-[#12141A] dark:text-white">
+                    {formatCurrencyUk(fop3Summary.militaryLevyAmountUah, 2)}
+                  </div>
+                </div>
+                <div className="rounded-[12px] bg-white/75 dark:bg-white/5 p-2.5">
+                  <div className="text-[#6C788C] dark:text-[#A8B7CE]">Акциз 5%</div>
+                  <div className="text-[15px] font-bold text-[#004B9B] dark:text-[#7CD4F8]">
+                    {formatCurrencyUk(fop3Summary.retailExcise5AmountUah, 2)}
+                  </div>
+                </div>
+                <div className="rounded-[12px] bg-white/75 dark:bg-white/5 p-2.5">
+                  <div className="text-[#6C788C] dark:text-[#A8B7CE]">Ліміт 2026</div>
+                  <div className="text-[15px] font-bold text-[#16A34A] dark:text-[#6EE091]">
+                    {String(fop3Summary.annualLimitUsagePct).replace('.', ',')}%
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5D6475] dark:text-[#B8C5D9] pt-1">
+                <span className="tabular-nums">
+                  Z-звітів: <strong>{fop3Summary.zReportsTotalCount}</strong> · Очікують IBAN:{' '}
+                  <strong>{fop3Summary.zReportsPendingCount}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSubView('zreports')}
+                  className="font-semibold text-[#004B9B] dark:text-[#7CD4F8] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Scale className="w-3.5 h-3.5" />
+                  Відкрити Z-звіти →
+                </button>
+              </div>
+            </div>
+
+            {/* Contour 2: Management P&L */}
+            <div className="glass-card rounded-[24px] p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[#16A34A] dark:text-[#6EE091]">
+                    Контур 2 · Управлінський P&amp;L (без транзитних податків)
+                  </div>
+                  <div className="text-[14.5px] font-bold text-[#12141A] dark:text-white mt-0.5">
+                    {userClassId === 'manager'
+                      ? 'Операційний P&L магазинів (без дивідендів власника)'
+                      : 'Чиста економіка мережі після акцизу, еквайрингу та техвтрат'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubView('form496')}
+                  className="h-8 px-3 rounded-[10px] bg-black/5 dark:bg-white/10 text-[#12141A] dark:text-white text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Реєстр № 496
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[12px] tabular-nums">
+                <div className="rounded-[12px] bg-white/75 dark:bg-white/5 p-2.5">
+                  <div className="text-[#6C788C] dark:text-[#A8B7CE]">Чиста виручка</div>
+                  <div className="text-[15px] font-bold text-[#12141A] dark:text-white">
+                    {formatCurrencyUk(fop3Summary.managementNetRevenueUah, 0)}
+                  </div>
+                </div>
+                <div className="rounded-[12px] bg-white/75 dark:bg-white/5 p-2.5">
+                  <div className="text-[#6C788C] dark:text-[#A8B7CE]">Еквайринг</div>
+                  <div className="text-[15px] font-bold text-[#12141A] dark:text-white">
+                    {formatCurrencyUk(fop3Summary.acquiringFeesTotalUah, 2)}
+                  </div>
+                </div>
+                <div className="rounded-[12px] bg-white/75 dark:bg-white/5 p-2.5">
+                  <div className="text-[#6C788C] dark:text-[#A8B7CE]">Техвтрати пива</div>
+                  <div className="text-[15px] font-bold text-[#D97706] dark:text-[#FCD36A]">
+                    {formatCurrencyUk(fop3Summary.techLossCostUah, 2)}
+                  </div>
+                </div>
+                <div className="rounded-[12px] bg-white/75 dark:bg-white/5 p-2.5">
+                  <div className="text-[#6C788C] dark:text-[#A8B7CE]">P&amp;L Маржа</div>
+                  <div className="text-[15px] font-bold text-[#16A34A] dark:text-[#6EE091]">
+                    {String(fop3Summary.managementMarginPct).replace('.', ',')}%
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9]">
+                Управлінська виручка очищена від 5% роздрібного акцизу ({formatCurrencyUk(fop3Summary.retailExcise5AmountUah, 2)}){fop3Summary.vatAmountUah > 0 ? ` та ПДВ (${formatCurrencyUk(fop3Summary.vatAmountUah, 2)})` : ''}.
               </div>
             </div>
           </div>
@@ -665,35 +923,68 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
             <div className="glass-card rounded-[24px] p-5 space-y-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-baseline gap-2">
-                  <h3 className="text-[15px] font-bold text-[#12141A] dark:text-white">Ліди → замовлення</h3>
+                  <h3 className="text-[15px] font-bold text-[#12141A] dark:text-white">Переміщення між точками</h3>
                 </div>
                 <ArrowUpRight className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE]" />
               </div>
               <div className="flex items-baseline gap-2 pt-1">
                 <span className="text-[32px] font-bold text-[#12141A] dark:text-white tabular-nums">
-                  {report.leadsConversionPct}%
+                  {report.transfersCompletionPct}%
                 </span>
                 <span className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
-                  лідів стали замовленнями
+                  прийнято точками
                 </span>
               </div>
               <div className="text-[13px] text-[#5D6475] dark:text-[#B8C5D9] space-y-1 pt-2">
                 <div className="flex justify-between">
-                  <span>Нових лідів</span>
+                  <span>Усього переміщень</span>
                   <span className="font-semibold text-[#12141A] dark:text-white tabular-nums">
-                    {report.leadsTotal}
+                    {report.transfersTotal}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Стали замовленнями</span>
+                  <span>Прийнято магазинами</span>
                   <span className="font-semibold text-[#12141A] dark:text-white tabular-nums">
-                    {report.leadsWon}
+                    {report.transfersReceived}
                   </span>
                 </div>
               </div>
             </div>
           </div>
         </>
+      )}
+
+      {subView === 'zreports' && (
+        <ZReportsReconciliationTab
+          zReports={zReports}
+          fopConfig={fopConfig}
+          userClassId={userClassId}
+          onReconcileZReport={onReconcileZReport}
+        />
+      )}
+
+      {subView === 'taxes' && (
+        <TaxComplianceAuditTab
+          userClassId={userClassId}
+          fopConfig={fopConfig}
+          summary={fop3Summary}
+          auditReport={auditReport}
+          locations={locations}
+          payrolls={payrolls}
+          onUpdateFopConfig={onUpdateFopConfig}
+          onDownloadXml={handleDownloadXml}
+        />
+      )}
+
+      {subView === 'form496' && (
+        <Form496RegistryTab
+          userClassId={userClassId}
+          form496Docs={form496Docs}
+          transfers={transfers}
+          techLossActs={techLossActs}
+          onApproveTechLoss={onApproveTechLoss}
+          onExportForm496={handleExportForm496}
+        />
       )}
 
       {subView === 'transactions' && (

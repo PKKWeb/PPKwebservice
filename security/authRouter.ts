@@ -74,7 +74,7 @@ export function createAuthRouter(authService: EmployeeAuthService): express.Rout
         })
       );
 
-      res.status(201).json({ ok: true, ...result.sessionInfo });
+      res.status(201).json({ ok: true, accessToken: result.token, ...result.sessionInfo });
     } catch (err) {
       next(err);
     }
@@ -122,7 +122,7 @@ export function createAuthRouter(authService: EmployeeAuthService): express.Rout
         })
       );
 
-      res.json({ ok: true, ...result.sessionInfo });
+      res.json({ ok: true, accessToken: result.token, ...result.sessionInfo });
     } catch (err) {
       next(err);
     }
@@ -177,7 +177,7 @@ export function createAuthRouter(authService: EmployeeAuthService): express.Rout
           maxAgeSeconds: switched.maxAgeSeconds,
         })
       );
-      res.json({ ok: true, ...switched.sessionInfo });
+      res.json({ ok: true, accessToken: switched.token, ...switched.sessionInfo });
     } catch (err) {
       next(err);
     }

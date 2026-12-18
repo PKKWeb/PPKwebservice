@@ -1,11 +1,19 @@
 import type {
   AssistantEnvironmentContextSnapshot,
   AssistantMessage,
+  BeerTechLossAct,
   EmployeeClassId,
   ErpActivityLogEntry,
   FinanceOperation,
+  FopEntityConfig,
+  FopTaxSystem,
+  PayrollMonthlyCompliance,
   PosReceipt,
+  PrimaryInventoryDocument496,
+  RetailOutlet,
+  TradeLocationRegistry,
   UserProfile,
+  ZReportRecord,
 } from '../src/types/crm';
 import { sanitizePlainText, sanitizeSafeUrl, escapeHtml } from './xss';
 import {
@@ -50,10 +58,30 @@ export interface ErpDbLedgerPayload {
   databaseConfigured: boolean;
 }
 
-const DEFAULT_JSON_HEADERS: Record<string, string> = {
-  'Content-Type': 'application/json',
-  'X-Requested-With': 'XMLHttpRequest',
-};
+// Held strictly in JS memory (never persisted to localStorage/sessionStorage)
+// so authentication stays reliable inside cross-site iframes that block 3P cookies.
+let inMemoryAccessToken: string | null = null;
+
+export function getInMemoryAccessToken(): string | null {
+  return inMemoryAccessToken;
+}
+
+export function clearInMemoryAccessToken(): void {
+  inMemoryAccessToken = null;
+}
+
+export function getAuthHeaders(includeJsonContentType = false): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (includeJsonContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (inMemoryAccessToken) {
+    headers.Authorization = `Bearer ${inMemoryAccessToken}`;
+  }
+  return headers;
+}
 
 async function safeParseJson<T>(res: Response): Promise<T | null> {
   try {
@@ -67,9 +95,7 @@ export async function fetchAuthSession(): Promise<ClientAuthSessionInfo> {
   const res = await fetch('/api/auth/session', {
     method: 'GET',
     credentials: 'same-origin',
-    headers: {
-      'X-Requested-With': 'XMLHttpRequest',
-    },
+    headers: getAuthHeaders(false),
   });
 
   const data = await safeParseJson<ClientAuthSessionInfo & { ok?: boolean }>(res);
@@ -117,11 +143,13 @@ export async function authenticateEmployee(payload: {
   const res = await fetch(endpoint, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: DEFAULT_JSON_HEADERS,
+    headers: getAuthHeaders(true),
     body: JSON.stringify(body),
   });
 
-  const data = await safeParseJson<ClientAuthSessionInfo & ApiErrorResponse>(res);
+  const data = await safeParseJson<
+    ClientAuthSessionInfo & ApiErrorResponse & { accessToken?: string }
+  >(res);
   if (!res.ok || !data || data.ok === false || !data.user) {
     return {
       ok: false,
@@ -129,6 +157,10 @@ export async function authenticateEmployee(payload: {
       errorCode: data?.error,
       retryAfterSeconds: data?.retryAfterSeconds,
     };
+  }
+
+  if (typeof data.accessToken === 'string' && data.accessToken.includes('.')) {
+    inMemoryAccessToken = data.accessToken;
   }
 
   return {
@@ -146,10 +178,12 @@ export async function authenticateEmployee(payload: {
 }
 
 export async function logoutSession(): Promise<void> {
+  const headers = getAuthHeaders(true);
+  inMemoryAccessToken = null;
   await fetch('/api/auth/logout', {
     method: 'POST',
     credentials: 'same-origin',
-    headers: DEFAULT_JSON_HEADERS,
+    headers,
     body: JSON.stringify({}),
   });
 }
@@ -161,16 +195,22 @@ export async function switchEmployeeOnServer(employeeId: string): Promise<
   const res = await fetch('/api/auth/switch-employee', {
     method: 'POST',
     credentials: 'same-origin',
-    headers: DEFAULT_JSON_HEADERS,
+    headers: getAuthHeaders(true),
     body: JSON.stringify({ employeeId }),
   });
 
-  const data = await safeParseJson<ClientAuthSessionInfo & ApiErrorResponse>(res);
+  const data = await safeParseJson<
+    ClientAuthSessionInfo & ApiErrorResponse & { accessToken?: string }
+  >(res);
   if (!res.ok || !data || data.ok === false || !data.user) {
     return {
       ok: false,
       message: data?.message || 'Не вдалося перемкнути профіль співробітника.',
     };
+  }
+
+  if (typeof data.accessToken === 'string' && data.accessToken.includes('.')) {
+    inMemoryAccessToken = data.accessToken;
   }
 
   return {
@@ -194,7 +234,7 @@ export async function changePasswordOnServer(
   const res = await fetch('/api/auth/change-password', {
     method: 'POST',
     credentials: 'same-origin',
-    headers: DEFAULT_JSON_HEADERS,
+    headers: getAuthHeaders(true),
     body: JSON.stringify({ currentPassword, newPassword }),
   });
 
@@ -217,7 +257,7 @@ export async function fetchAssistantContext(): Promise<AssistantEnvironmentConte
     const res = await fetch('/api/assistant/context', {
       method: 'GET',
       credentials: 'same-origin',
-      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      headers: getAuthHeaders(false),
     });
     const json = await safeParseJson<{ ok?: boolean; data?: AssistantEnvironmentContextSnapshot }>(res);
     if (!res.ok || !json?.ok || !json.data) return null;
@@ -239,7 +279,7 @@ export async function sendAssistantChatRequest(payload: {
   const res = await fetch('/api/assistant/chat', {
     method: 'POST',
     credentials: 'same-origin',
-    headers: DEFAULT_JSON_HEADERS,
+    headers: getAuthHeaders(true),
     body: JSON.stringify({
       prompt: payload.prompt,
       mode: payload.mode,
@@ -307,7 +347,7 @@ export async function fetchErpLedgerState(): Promise<ErpDbLedgerPayload | null> 
     const res = await fetch('/api/erp/state', {
       method: 'GET',
       credentials: 'same-origin',
-      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      headers: getAuthHeaders(false),
     });
     const json = await safeParseJson<{
       ok?: boolean;
@@ -394,7 +434,7 @@ export async function recordPosSaleOnServer(payload: {
     const res = await fetch('/api/erp/pos/sale', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: DEFAULT_JSON_HEADERS,
+      headers: getAuthHeaders(true),
       body: JSON.stringify(payload),
     });
     const json = await safeParseJson<{
@@ -413,7 +453,7 @@ export async function exportLedgerTo1COnServer(): Promise<void> {
     await fetch('/api/erp/1c/export', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: DEFAULT_JSON_HEADERS,
+      headers: getAuthHeaders(true),
       body: JSON.stringify({}),
     });
   } catch {
@@ -432,7 +472,7 @@ export async function logErpActivityOnServer(payload: {
     await fetch('/api/erp/log', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: DEFAULT_JSON_HEADERS,
+      headers: getAuthHeaders(true),
       body: JSON.stringify(payload),
     });
   } catch {
@@ -445,7 +485,7 @@ export async function resetErpOperationalDataOnServer(): Promise<boolean> {
     const res = await fetch('/api/erp/reset', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: DEFAULT_JSON_HEADERS,
+      headers: getAuthHeaders(true),
       body: JSON.stringify({}),
     });
     const json = await safeParseJson<{ ok?: boolean }>(res);
@@ -454,3 +494,131 @@ export async function resetErpOperationalDataOnServer(): Promise<boolean> {
     return false;
   }
 }
+
+export interface Fop3ServerStatePayload {
+  fopConfig: FopEntityConfig;
+  zReports: ZReportRecord[];
+  locations: TradeLocationRegistry[];
+  payrolls: PayrollMonthlyCompliance[];
+  form496Docs: PrimaryInventoryDocument496[];
+  techLossActs: BeerTechLossAct[];
+}
+
+export async function fetchFop3StateFromServer(): Promise<Fop3ServerStatePayload | null> {
+  try {
+    const res = await fetch('/api/erp/fop3/state', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: Fop3ServerStatePayload }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateFopConfigOnServer(payload: {
+  taxSystem?: FopTaxSystem;
+  esvExempt?: boolean;
+  acquiringFeeDefaultPct?: number;
+  priorYearToDateIncomeUah?: number;
+}): Promise<{ ok: true; data: FopEntityConfig } | { ok: false; message: string }> {
+  try {
+    const res = await fetch('/api/erp/fop3/config', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: FopEntityConfig; message?: string }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося оновити конфігурацію ФОП.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при збереженні конфігурації ФОП.' };
+  }
+}
+
+export async function createZReportOnServer(payload: {
+  outlet: RetailOutlet;
+  shiftDateIso: string;
+  receiptsCount: number;
+  returnsCount?: number;
+  cashSalesGross: number;
+  cardTerminalGross: number;
+  returnsCashGross?: number;
+  returnsCardGross?: number;
+  exciseSalesGross: number;
+  exciseTax5Amount: number;
+  nonExciseSalesGross: number;
+  singleTaxIncomeBase: number;
+  vatAmount?: number;
+  serviceInCash?: number;
+  serviceOutCash?: number;
+  offlineHoursInShift?: number;
+}): Promise<{ ok: true; data: ZReportRecord } | { ok: false; message: string }> {
+  try {
+    const res = await fetch('/api/erp/z-reports', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: ZReportRecord; message?: string }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося зафіксувати Z-звіт.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при закритті зміни ПРРО.' };
+  }
+}
+
+export async function reconcileZReportOnServer(
+  zReportId: string,
+  payload: {
+    bankNetCreditedAmount: number;
+    acquiringFeeAmount: number;
+    bankStatementDateIso: string;
+  }
+): Promise<{ ok: true; data: ZReportRecord } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/erp/z-reports/${encodeURIComponent(zReportId)}/reconcile`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: ZReportRecord; message?: string }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося виконати звірку Z-звіту.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при звірці Z-звіту.' };
+  }
+}
+
+export async function approveTechLossOnServer(
+  actId: string
+): Promise<{ ok: true; data: BeerTechLossAct } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/erp/tech-loss/${encodeURIComponent(actId)}/approve`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({}),
+    });
+    const json = await safeParseJson<{ ok?: boolean; data?: BeerTechLossAct; message?: string }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося погодити акт втрат.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при погодженні акта втрат.' };
+  }
+}
+

@@ -11,13 +11,17 @@ import {
   Package,
   Lock,
   X,
+  FileCheck2,
+  ShieldAlert,
 } from 'lucide-react';
 import type {
+  FopEntityConfig,
   PosCartItem,
   PosReceipt,
   Product,
   ProductCategory,
   RetailOutlet,
+  TradeLocationRegistry,
 } from '../types/crm';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import {
@@ -26,11 +30,19 @@ import {
   getProductStockForOutlet,
   RETAIL_OUTLETS,
 } from '../utils/businessLogic';
+import {
+  calculateFiscalReceiptBreakdown,
+  round2,
+  validateFop3SaleCompliance,
+} from '../utils/fop3Accounting';
+import { getTodayIso } from '../utils/dateUtils';
 import { MobileHeaderButton } from '../components/Sidebar';
 
 interface PosScreenProps {
   products: Product[];
   receipts: PosReceipt[];
+  fopConfig: FopEntityConfig;
+  locations: TradeLocationRegistry[];
   lockedOutlet?: RetailOutlet;
   cashierName?: string;
   onRecordSale: (
@@ -38,6 +50,11 @@ interface PosScreenProps {
     items: PosCartItem[],
     paymentMethod: 'Готівка' | 'Картка'
   ) => void;
+  onCloseShiftZReport: (
+    outlet: RetailOutlet,
+    shiftReceipts: PosReceipt[],
+    options?: { serviceInCash?: number; serviceOutCash?: number }
+  ) => Promise<void> | void;
   onExport1C: () => void;
   onOpenMobileMenu: () => void;
 }
@@ -55,9 +72,12 @@ const POS_CATEGORIES: ('Усі' | ProductCategory)[] = [
 export const PosScreen: React.FC<PosScreenProps> = ({
   products,
   receipts,
+  fopConfig,
+  locations,
   lockedOutlet,
   cashierName,
   onRecordSale,
+  onCloseShiftZReport,
   onExport1C,
   onOpenMobileMenu,
 }) => {
@@ -72,6 +92,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [category, setCategory] = useState<'Усі' | ProductCategory>('Усі');
   const [paymentMethod, setPaymentMethod] = useState<'Готівка' | 'Картка'>('Готівка');
   const [cart, setCart] = useState<PosCartItem[]>([]);
+  const [complianceError, setComplianceError] = useState<string | null>(null);
+  const [closeShiftOpen, setCloseShiftOpen] = useState(false);
+  const [serviceInInput, setServiceInInput] = useState('2000');
+  const [serviceOutInput, setServiceOutInput] = useState('0');
+  const [closingShift, setClosingShift] = useState(false);
 
   // Volume / Weight bottom sheet state
   const [sheetProduct, setSheetProduct] = useState<Product | null>(null);
@@ -115,8 +140,45 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   }, [products, search, category]);
 
   const cartTotal = calculatePosCartTotal(cart);
+  const cartBreakdown = useMemo(
+    () => calculateFiscalReceiptBreakdown(cart, products, fopConfig),
+    [cart, products, fopConfig]
+  );
+
+  const activeLocation = useMemo(
+    () => locations.find((l) => l.outletName === effectiveOutlet) ?? locations[0],
+    [locations, effectiveOutlet]
+  );
+
+  const todayIso = getTodayIso();
+  const shiftPreview = useMemo(() => {
+    const todayOutletReceipts = outletReceipts.filter(
+      (r) => (r.isoDate ?? todayIso) === todayIso
+    );
+    const sourceReceipts = todayOutletReceipts.length > 0 ? todayOutletReceipts : outletReceipts;
+    let cash = 0;
+    let card = 0;
+    let excise = 0;
+    for (const r of sourceReceipts) {
+      const bd = calculateFiscalReceiptBreakdown(r.items, products, fopConfig, {
+        isReturn: r.isReturn,
+      });
+      if (r.paymentMethod === 'Готівка') cash += bd.totalGross;
+      else card += bd.totalGross;
+      excise += bd.exciseTax5Amount;
+    }
+    return {
+      receipts: sourceReceipts,
+      count: sourceReceipts.length,
+      cash: round2(cash),
+      card: round2(card),
+      total: round2(cash + card),
+      excise: round2(excise),
+    };
+  }, [outletReceipts, products, fopConfig, todayIso]);
 
   const addItemToCart = (product: Product, qtyToAdd: number) => {
+    setComplianceError(null);
     setCart((prev) => {
       const existing = prev.find((i) => i.productId === product.id);
       if (existing) {
@@ -163,9 +225,30 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   const handleCompleteSale = () => {
     if (cart.length === 0) return;
+    const compliance = validateFop3SaleCompliance(cart, products, 'retail_pos');
+    if (!compliance.allowed) {
+      setComplianceError(
+        `${compliance.blockReason ?? 'Операція заборонена'} (${compliance.legalBasis ?? 'ПКУ'})`
+      );
+      return;
+    }
+    setComplianceError(null);
     onRecordSale(effectiveOutlet, cart, paymentMethod);
     setCart([]);
     setIsMobileCartOpen(false);
+  };
+
+  const handleConfirmCloseShift = async () => {
+    setClosingShift(true);
+    try {
+      await onCloseShiftZReport(effectiveOutlet, shiftPreview.receipts, {
+        serviceInCash: Number(serviceInInput.replace(',', '.')) || 0,
+        serviceOutCash: Number(serviceOutInput.replace(',', '.')) || 0,
+      });
+      setCloseShiftOpen(false);
+    } finally {
+      setClosingShift(false);
+    }
   };
 
   const handleDownload1CCsv = () => {
@@ -228,6 +311,16 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               ))}
             </select>
           )}
+
+          <button
+            type="button"
+            data-testid="open-close-shift-btn"
+            onClick={() => setCloseShiftOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FileCheck2 className="w-4 h-4 shrink-0" />
+            Закрити зміну (Z-звіт)
+          </button>
 
           <button
             type="button"
@@ -308,6 +401,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   </div>
 
                   <div className="space-y-1 pt-2 w-full min-w-0">
+                    {p.isExcise && p.uktzedCode && (
+                      <div className="font-mono text-[10.5px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] truncate tabular-nums">
+                        УКТ ЗЕД {p.uktzedCode} · Акциз 5%
+                      </div>
+                    )}
                     <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums truncate">
                       На точці: {formatQtyUk(stock, p.unit)}
                     </div>
@@ -390,6 +488,37 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               </span>
             </div>
 
+            {cart.length > 0 && (
+              <div
+                data-testid="pos-fiscal-breakdown"
+                className="rounded-[12px] bg-[#F4F7FB] dark:bg-white/5 border border-black/6 dark:border-white/10 px-3 py-2 text-[11.5px] text-[#4B5263] dark:text-[#C5D2E6] space-y-0.5 tabular-nums"
+              >
+                <div className="flex justify-between gap-2">
+                  <span>У т.ч. роздрібний акциз 5%:</span>
+                  <strong className="text-[#004B9B] dark:text-[#7CD4F8]">
+                    {formatCurrencyUk(cartBreakdown.exciseTax5Amount, 2)}
+                  </strong>
+                </div>
+                {cartBreakdown.vatAmount > 0 && (
+                  <div className="flex justify-between gap-2">
+                    <span>ПДВ (20%):</span>
+                    <strong>{formatCurrencyUk(cartBreakdown.vatAmount, 2)}</strong>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span>База ЄП ({fopConfig.singleTaxRate}%) + ВЗ 1%:</span>
+                  <strong>{formatCurrencyUk(cartBreakdown.singleTaxIncomeBase, 2)}</strong>
+                </div>
+              </div>
+            )}
+
+            {complianceError && (
+              <div className="rounded-[12px] bg-[#DC2626]/10 border border-[#DC2626]/25 px-3 py-2 text-[12px] text-[#DC2626] dark:text-[#FF8C82] flex items-start gap-1.5">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{complianceError}</span>
+              </div>
+            )}
+
             <div className="glass-card rounded-full p-1 grid grid-cols-2">
               {(['Готівка', 'Картка'] as const).map((m) => (
                 <button
@@ -410,6 +539,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             <button
               type="button"
               disabled={cart.length === 0}
+              data-testid="pos-complete-sale-btn"
               onClick={handleCompleteSale}
               className="w-full h-12 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[14.5px] font-semibold inline-flex items-center justify-center disabled:opacity-40 cursor-pointer hover:opacity-90 transition-opacity whitespace-nowrap"
             >
@@ -841,6 +971,138 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               >
                 Додати в чек
               </button>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Close Shift WORM Z-Report Modal */}
+      {closeShiftOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[82] flex items-center justify-center p-4 bg-[#12141A]/45 dark:bg-black/65 backdrop-blur-sm"
+            onClick={() => setCloseShiftOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Закриття зміни та формування Z-звіту"
+              data-testid="close-shift-zreport-modal"
+              onClick={(e) => e.stopPropagation()}
+              className="glass-card w-full max-w-[470px] rounded-[24px] p-6 space-y-4 shadow-2xl bg-white dark:bg-[#162235]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[#004B9B] dark:text-[#7CD4F8]">
+                    Фіскальне закриття зміни ПРРО (WORM 5 років)
+                  </div>
+                  <h3 className="text-[19px] font-bold text-[#12141A] dark:text-white mt-0.5">
+                    {effectiveOutlet}
+                  </h3>
+                  {activeLocation && (
+                    <div className="text-[11.5px] font-mono text-[#6C788C] dark:text-[#A8B7CE] tabular-nums">
+                      ФН {activeLocation.prroFiscalNumber} · КАТОТТГ {activeLocation.katottgCode}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCloseShiftOpen(false)}
+                  aria-label="Закрити вікно Z-звіту"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-[16px] bg-[#F4F7FB] dark:bg-white/5 border border-black/8 dark:border-white/10 p-4 space-y-2 text-[13px] tabular-nums">
+                <div className="flex justify-between">
+                  <span className="text-[#6C788C] dark:text-[#A8B7CE]">Кількість чеків за зміну</span>
+                  <strong className="text-[#12141A] dark:text-white">{shiftPreview.count}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6C788C] dark:text-[#A8B7CE]">Готівка (брутто)</span>
+                  <strong className="text-[#12141A] dark:text-white">
+                    {formatCurrencyUk(shiftPreview.cash, 2)}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6C788C] dark:text-[#A8B7CE]">Картка термінал (брутто)</span>
+                  <strong className="text-[#004B9B] dark:text-[#7CD4F8]">
+                    {formatCurrencyUk(shiftPreview.card, 2)}
+                  </strong>
+                </div>
+                <div className="flex justify-between pt-2 border-t border-black/6 dark:border-white/10">
+                  <span className="text-[#6C788C] dark:text-[#A8B7CE]">Роздрібний акциз 5% (Дод. 5)</span>
+                  <strong className="text-[#004B9B] dark:text-[#7CD4F8]">
+                    {formatCurrencyUk(shiftPreview.excise, 2)}
+                  </strong>
+                </div>
+                <div className="flex justify-between font-bold text-[15px] text-[#12141A] dark:text-white">
+                  <span>Разом виторг зміни</span>
+                  <span>{formatCurrencyUk(shiftPreview.total, 2)}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="z-service-in"
+                    className="text-[12px] font-medium text-[#5D6475] dark:text-[#B8C5D9]"
+                  >
+                    Службове внесення (грн)
+                  </label>
+                  <input
+                    id="z-service-in"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={serviceInInput}
+                    onChange={(e) => setServiceInInput(e.target.value)}
+                    className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/15 dark:border-white/15 text-[13.5px] font-semibold tabular-nums text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="z-service-out"
+                    className="text-[12px] font-medium text-[#5D6475] dark:text-[#B8C5D9]"
+                  >
+                    Службова видача / інкасація
+                  </label>
+                  <input
+                    id="z-service-out"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={serviceOutInput}
+                    onChange={(e) => setServiceOutInput(e.target.value)}
+                    className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/15 dark:border-white/15 text-[13.5px] font-semibold tabular-nums text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="text-[11.5px] text-[#6C788C] dark:text-[#A8B7CE]">
+                Після збереження Z-звіт фіксується з SHA-256 підписом у незмінному реєстрі WORM (ст. 44 ПКУ, видалення заборонено для всіх ролей) та передається Бухгалтеру на звірку з IBAN.
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCloseShiftOpen(false)}
+                  className="h-10 px-4 rounded-full bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white cursor-pointer"
+                >
+                  Скасувати
+                </button>
+                <button
+                  type="button"
+                  disabled={closingShift}
+                  data-testid="confirm-close-shift-btn"
+                  onClick={() => void handleConfirmCloseShift()}
+                  className="h-10 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {closingShift ? 'Фіксація…' : 'Сформувати WORM Z-звіт'}
+                </button>
+              </div>
             </div>
           </div>,
           document.body

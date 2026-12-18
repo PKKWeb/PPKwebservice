@@ -15,6 +15,7 @@ import {
 import type { Client, Product } from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { getAuthHeaders } from '../../security/clientAuth';
 
 interface FullCatalogRow {
   code: string;
@@ -161,6 +162,7 @@ export const ProductsScreen: React.FC<{
     try {
       const res = await fetch('/api/catalog/products?limit=1000', {
         credentials: 'same-origin',
+        headers: getAuthHeaders(false),
       });
       const json = (await res.json()) as CatalogProductsResponse & { error?: { message?: string } };
       if (!res.ok || !json.ok) {
@@ -190,7 +192,7 @@ export const ProductsScreen: React.FC<{
       const res = await fetch('/api/catalog/upload', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({}),
       });
       const json = (await res.json()) as {

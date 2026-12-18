@@ -428,11 +428,61 @@ test('Demo mode allows empty-password login with HttpOnly cookie while strict mo
       user: { employeeId: string; classId: string };
       canSwitchEmployees: boolean;
       passwordRequired: boolean;
+      accessToken?: string;
     };
     assert.equal(demoBody.user.employeeId, 'emp-4');
     assert.equal(demoBody.user.classId, 'cashier');
     assert.equal(demoBody.canSwitchEmployees, false);
     assert.equal(demoBody.passwordRequired, false);
+    assert.ok(demoBody.accessToken && demoBody.accessToken.includes('.'));
+
+    // In-memory Bearer token authenticates protected session even when 3P iframe cookies are blocked
+    const bearerSessionRes = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: {
+        Authorization: `Bearer ${demoBody.accessToken}`,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+    assert.equal(bearerSessionRes.status, 200);
+    const bearerSessionData = (await bearerSessionRes.json()) as {
+      authenticated: boolean;
+      user?: { employeeId: string; classId: string };
+    };
+    assert.equal(bearerSessionData.authenticated, true);
+    assert.equal(bearerSessionData.user?.employeeId, 'emp-4');
+
+    // Paired ais-pre preview origin is accepted when APP_URL is ais-dev, while unknown origins stay blocked
+    const prevAppUrl = process.env.APP_URL;
+    process.env.APP_URL = 'https://ais-dev-sample123.europe-west2.run.app';
+    try {
+      const pairedOriginRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          Origin: 'https://ais-pre-sample123.europe-west2.run.app',
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ selectedEmployeeId: 'emp-1', password: '' }),
+      });
+      assert.equal(pairedOriginRes.status, 200);
+
+      const evilOriginRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          Origin: 'https://evil-attacker.example',
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ selectedEmployeeId: 'emp-1', password: '' }),
+      });
+      assert.equal(evilOriginRes.status, 403);
+    } finally {
+      if (prevAppUrl === undefined) {
+        delete process.env.APP_URL;
+      } else {
+        process.env.APP_URL = prevAppUrl;
+      }
+    }
 
     // Role spoofing is still blocked even in demo mode
     const spoofDemo = await fetch(`${baseUrl}/api/auth/login`, {
@@ -460,4 +510,116 @@ test('Demo mode allows empty-password login with HttpOnly cookie while strict mo
     /не активовано/i
   );
 });
+
+test('FOP-3 RBAC separation of duties and WORM Z-report immutability enforced server-side', async () => {
+  await withTestServer(async (baseUrl) => {
+    const baseHeaders = {
+      Origin: baseUrl,
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+
+    const loginAs = async (employeeId: string): Promise<string> => {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({ selectedEmployeeId: employeeId, password: '' }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { accessToken: string };
+      return body.accessToken;
+    };
+
+    const ownerToken = await loginAs('emp-1'); // Власник
+    const managerToken = await loginAs('emp-2'); // Керівник
+    const accountantToken = await loginAs('emp-5'); // Бухгалтер
+
+    const stateRes = await fetch(`${baseUrl}/api/erp/fop3/state`, {
+      headers: { ...baseHeaders, Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(stateRes.status, 200);
+    const stateJson = (await stateRes.json()) as {
+      data: {
+        zReports: Array<{ id: string; reconciliationStatus: string; cardTerminalGross: number }>;
+        techLossActs: Array<{ id: string; lossPct: number }>;
+      };
+    };
+    const pendingZ = stateJson.data.zReports.find((z) => z.reconciliationStatus === 'pending')!;
+    assert.ok(pendingZ, 'Expected a pending seed Z-report');
+    const overNormLoss = stateJson.data.techLossActs.find((a) => a.lossPct > 3.0)!;
+    assert.ok(overNormLoss, 'Expected a >3% seed tech-loss act');
+
+    // 1. WORM Z-report deletion is strictly blocked (403) even for Owner
+    const deleteZRes = await fetch(`${baseUrl}/api/erp/z-reports/${pendingZ.id}`, {
+      method: 'DELETE',
+      headers: { ...baseHeaders, Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(deleteZRes.status, 403);
+    const deleteZBody = (await deleteZRes.json()) as { code?: string; error?: string; message?: string };
+    assert.match(String(deleteZBody.message ?? deleteZBody.error ?? ''), /WORM/i);
+
+    // 2. Legal FOP tax system mutation is restricted strictly to Owner (403 for Manager & Accountant)
+    const managerCfgRes = await fetch(`${baseUrl}/api/erp/fop3/config`, {
+      method: 'PUT',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({ taxSystem: 'SINGLE_TAX_3_3_WITH_VAT' }),
+    });
+    assert.equal(managerCfgRes.status, 403);
+
+    const accCfgRes = await fetch(`${baseUrl}/api/erp/fop3/config`, {
+      method: 'PUT',
+      headers: { ...baseHeaders, Authorization: `Bearer ${accountantToken}` },
+      body: JSON.stringify({ taxSystem: 'SINGLE_TAX_3_3_WITH_VAT' }),
+    });
+    assert.equal(accCfgRes.status, 403);
+
+    const ownerCfgRes = await fetch(`${baseUrl}/api/erp/fop3/config`, {
+      method: 'PUT',
+      headers: { ...baseHeaders, Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({ taxSystem: 'SINGLE_TAX_3_3_WITH_VAT' }),
+    });
+    assert.equal(ownerCfgRes.status, 200);
+
+    // 3. Z-report IBAN reconciliation is allowed for Accountant, blocked for Manager
+    const mgrReconRes = await fetch(`${baseUrl}/api/erp/z-reports/${pendingZ.id}/reconcile`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({
+        bankNetCreditedAmount: 9850,
+        acquiringFeeAmount: 150,
+        bankStatementDateIso: '2026-03-10',
+      }),
+    });
+    assert.equal(mgrReconRes.status, 403);
+
+    const expectedFee = Math.round(pendingZ.cardTerminalGross * 1.5) / 100;
+    const expectedNet = Math.round((pendingZ.cardTerminalGross - expectedFee) * 100) / 100;
+    const accReconRes = await fetch(`${baseUrl}/api/erp/z-reports/${pendingZ.id}/reconcile`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${accountantToken}` },
+      body: JSON.stringify({
+        bankNetCreditedAmount: expectedNet,
+        acquiringFeeAmount: expectedFee,
+        bankStatementDateIso: '2026-03-10',
+      }),
+    });
+    assert.equal(accReconRes.status, 200);
+
+    // 4. Tech loss > 3.0% is blocked for Manager (403) and allowed for Owner (200)
+    const mgrLossRes = await fetch(`${baseUrl}/api/erp/tech-loss/${overNormLoss.id}/approve`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({}),
+    });
+    assert.equal(mgrLossRes.status, 403);
+
+    const ownerLossRes = await fetch(`${baseUrl}/api/erp/tech-loss/${overNormLoss.id}/approve`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({}),
+    });
+    assert.equal(ownerLossRes.status, 200);
+  });
+});
+
 

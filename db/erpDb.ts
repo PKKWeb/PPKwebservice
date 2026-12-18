@@ -33,6 +33,7 @@ export const ERP_OUTLET_SEEDS: OutletMasterSeed[] = [
 
 export const ERP_EMPLOYEE_SEEDS: EmployeeMasterSeed[] = [
   { employeeId: 'emp-1', fullName: 'Даніїл Коваленко', classId: 'owner', outletId: 'office-all' },
+  { employeeId: 'emp-2', fullName: 'Олексій Мельник', classId: 'manager', outletId: 'office-all' },
   { employeeId: 'emp-3', fullName: 'Максим Бойко', classId: 'warehouse_keeper', outletId: 'warehouse-main' },
   { employeeId: 'emp-4', fullName: 'Ірина Савченко', classId: 'cashier', outletId: 'outlet-center' },
   { employeeId: 'emp-6', fullName: 'Тетяна Мороз', classId: 'cashier', outletId: 'outlet-tairova' },

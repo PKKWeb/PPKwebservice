@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   TelegramDialogSummary,
   TelegramMessageItem,
+  TelegramScopeId,
   TelegramServerEvent,
   TelegramStatusSnapshot,
 } from '../types/telegram';
@@ -13,17 +14,24 @@ import {
   type TelegramClientState,
 } from '../utils/telegramChatState';
 
-const JSON_HEADERS: Record<string, string> = {
-  'Content-Type': 'application/json',
-  'X-Requested-With': 'XMLHttpRequest',
-};
+import {
+  getAuthHeaders,
+  getInMemoryAccessToken,
+} from '../../security/clientAuth';
 
 interface UseTelegramChatOptions {
   authenticated: boolean;
   currentEmployeeId: string;
+  selectedScopeId?: TelegramScopeId;
   activeDialogId: string | null;
   isChatsScreenOpen: boolean;
   onError?: (message: string) => void;
+}
+
+function appendScopeQuery(url: string, scopeId?: TelegramScopeId): string {
+  if (!scopeId) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}scope=${encodeURIComponent(scopeId)}`;
 }
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -38,6 +46,7 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
 export function useTelegramChat({
   authenticated,
   currentEmployeeId,
+  selectedScopeId,
   activeDialogId,
   isChatsScreenOpen,
   onError,
@@ -51,24 +60,28 @@ export function useTelegramChat({
 
   const activeDialogRef = useRef<string | null>(activeDialogId);
   const isChatsOpenRef = useRef<boolean>(isChatsScreenOpen);
+  const scopeRef = useRef<TelegramScopeId | undefined>(selectedScopeId);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
 
   activeDialogRef.current = activeDialogId;
   isChatsOpenRef.current = isChatsScreenOpen;
+  scopeRef.current = selectedScopeId;
 
   const fetchDialogs = useCallback(async () => {
     if (!authenticated) return;
+    const reqScope = scopeRef.current;
     setDialogsLoading(true);
     try {
-      const res = await fetch('/api/telegram/dialogs?limit=100', {
+      const res = await fetch(appendScopeQuery('/api/telegram/dialogs?limit=100', reqScope), {
         method: 'GET',
         credentials: 'same-origin',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        headers: getAuthHeaders(false),
       });
       if (!res.ok) return;
       const json = (await res.json()) as { ok?: boolean; data?: TelegramDialogSummary[] };
+      if (scopeRef.current !== reqScope) return;
       if (json.ok && Array.isArray(json.data)) {
         setState((prev) => ({
           ...prev,
@@ -84,15 +97,17 @@ export function useTelegramChat({
 
   const fetchStatus = useCallback(async () => {
     if (!authenticated) return;
+    const reqScope = scopeRef.current;
     setStatusLoading(true);
     try {
-      const res = await fetch('/api/telegram/status', {
+      const res = await fetch(appendScopeQuery('/api/telegram/status', reqScope), {
         method: 'GET',
         credentials: 'same-origin',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        headers: getAuthHeaders(false),
       });
       if (!res.ok) return;
       const json = (await res.json()) as { ok?: boolean; data?: TelegramStatusSnapshot };
+      if (scopeRef.current !== reqScope) return;
       if (json.ok && json.data) {
         setState((prev) => ({
           ...prev,
@@ -113,20 +128,23 @@ export function useTelegramChat({
   const fetchDialogMessages = useCallback(
     async (dialogId: string, offsetId?: number) => {
       if (!authenticated || !dialogId) return;
+      const reqScope = scopeRef.current;
       setMessagesLoading(true);
       try {
         const query = new URLSearchParams({ limit: '50' });
         if (offsetId && offsetId > 0) query.set('offsetId', String(offsetId));
+        if (reqScope) query.set('scope', reqScope);
         const res = await fetch(
           `/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages?${query.toString()}`,
           {
             method: 'GET',
             credentials: 'same-origin',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            headers: getAuthHeaders(false),
           }
         );
         if (!res.ok) return;
         const json = (await res.json()) as { ok?: boolean; data?: TelegramMessageItem[] };
+        if (scopeRef.current !== reqScope) return;
         if (json.ok && Array.isArray(json.data)) {
           setState((prev) => ({
             ...prev,
@@ -147,7 +165,7 @@ export function useTelegramChat({
     [authenticated]
   );
 
-  // Initial status & auto-restore on login or employee switch
+  // Initial status & reload on login, employee switch, or owner scope switch
   useEffect(() => {
     if (!authenticated) {
       setState(INITIAL_TELEGRAM_STATE);
@@ -155,18 +173,48 @@ export function useTelegramChat({
       return;
     }
     setAuthError(null);
+    setState((prev) => ({
+      ...prev,
+      status: {
+        ...prev.status,
+        status: 'disconnected',
+        account: null,
+      },
+      dialogs: [],
+      messagesByDialog: {},
+    }));
     void fetchStatus();
-  }, [authenticated, currentEmployeeId, fetchStatus]);
+  }, [authenticated, currentEmployeeId, selectedScopeId, fetchStatus]);
 
-  // Fetch messages when selecting an authorized dialog
+  // Fetch messages when selecting an authorized dialog belonging to the active scope
   useEffect(() => {
     if (!authenticated || state.status.status !== 'authorized' || !activeDialogId) return;
+    if (selectedScopeId && state.status.scopeId && state.status.scopeId !== selectedScopeId) return;
+    if (!state.dialogs.some((d) => d.id === activeDialogId)) return;
     if (!state.messagesByDialog[activeDialogId]) {
       void fetchDialogMessages(activeDialogId);
     }
-  }, [authenticated, state.status.status, activeDialogId, state.messagesByDialog, fetchDialogMessages]);
+  }, [
+    authenticated,
+    state.status.status,
+    state.status.scopeId,
+    selectedScopeId,
+    activeDialogId,
+    state.dialogs,
+    state.messagesByDialog,
+    fetchDialogMessages,
+  ]);
 
-  // Real-time WebSocket connection (/ws/telegram)
+  // Fallback status poll while waiting for QR scan (in case WS reconnects)
+  useEffect(() => {
+    if (!authenticated || state.status.status !== 'awaiting_qr') return;
+    const timer = window.setInterval(() => {
+      void fetchStatus();
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [authenticated, state.status.status, fetchStatus]);
+
+  // Real-time WebSocket connection (/ws/telegram?scope=...)
   useEffect(() => {
     if (!authenticated || typeof window === 'undefined') return;
     let disposed = false;
@@ -174,7 +222,12 @@ export function useTelegramChat({
     const connect = () => {
       if (disposed) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/telegram`);
+      let wsPath = appendScopeQuery('/ws/telegram', selectedScopeId);
+      const token = getInMemoryAccessToken();
+      if (token) {
+        wsPath += `${wsPath.includes('?') ? '&' : '?'}authToken=${encodeURIComponent(token)}`;
+      }
+      const ws = new WebSocket(`${protocol}//${window.location.host}${wsPath}`);
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -193,12 +246,16 @@ export function useTelegramChat({
             void fetchDialogs();
             return;
           }
+          if (parsed.type === 'tg:status' && parsed.snapshot.authError) {
+            setAuthError(parsed.snapshot.authError);
+          } else if (parsed.type === 'tg:status' && parsed.snapshot.status === 'authorized') {
+            setAuthError(null);
+          }
           setState((prev) => {
             const next = applyTelegramServerEvent(prev, parsed, {
               activeDialogId: activeDialogRef.current,
               isChatsScreenOpen: isChatsOpenRef.current,
             });
-            // If workspace Telegram just became authorized (e.g. owner connected while staff is viewing), load dialogs
             if (
               parsed.type === 'tg:status' &&
               parsed.snapshot.status === 'authorized' &&
@@ -206,7 +263,6 @@ export function useTelegramChat({
             ) {
               void fetchDialogs();
             }
-            // If an incoming message belongs to a new dialog not yet in our list, refresh dialogs
             if (
               parsed.type === 'tg:message:created' &&
               !prev.dialogs.some((d) => d.id === parsed.dialogId)
@@ -262,50 +318,55 @@ export function useTelegramChat({
         wsRef.current = null;
       }
     };
-  }, [authenticated, currentEmployeeId, fetchStatus, fetchDialogs]);
+  }, [authenticated, currentEmployeeId, selectedScopeId, fetchStatus, fetchDialogs]);
 
-  const sendCode = useCallback(
-    async (phoneNumber: string): Promise<boolean> => {
-      setAuthSubmitting(true);
-      setAuthError(null);
-      try {
-        const res = await fetch('/api/telegram/auth/send-code', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: JSON_HEADERS,
-          body: JSON.stringify({ phoneNumber }),
-        });
-        if (!res.ok) {
-          const msg = await parseErrorMessage(res, 'Не вдалося надіслати код у Telegram.');
-          setAuthError(msg);
-          return false;
-        }
-        const json = (await res.json()) as { ok?: boolean; data?: TelegramStatusSnapshot };
-        if (json.ok && json.data) {
-          setState((prev) => ({ ...prev, status: json.data! }));
-          return true;
-        }
+  const sendCode = useCallback(async (phoneNumber: string): Promise<boolean> => {
+    setAuthSubmitting(true);
+    setAuthError(null);
+    const reqScope = scopeRef.current;
+    try {
+      const res = await fetch('/api/telegram/auth/send-code', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          phoneNumber,
+          ...(reqScope ? { scope: reqScope } : {}),
+        }),
+      });
+      if (!res.ok) {
+        const msg = await parseErrorMessage(res, 'Не вдалося надіслати код у Telegram.');
+        setAuthError(msg);
         return false;
-      } catch {
-        setAuthError('Помилка зв’язку із сервером.');
-        return false;
-      } finally {
-        setAuthSubmitting(false);
       }
-    },
-    []
-  );
+      const json = (await res.json()) as { ok?: boolean; data?: TelegramStatusSnapshot };
+      if (json.ok && json.data) {
+        setState((prev) => ({ ...prev, status: json.data! }));
+        return true;
+      }
+      return false;
+    } catch {
+      setAuthError('Помилка зв’язку із сервером.');
+      return false;
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }, []);
 
   const verifyCode = useCallback(
     async (code: string): Promise<boolean> => {
       setAuthSubmitting(true);
       setAuthError(null);
+      const reqScope = scopeRef.current;
       try {
         const res = await fetch('/api/telegram/auth/verify-code', {
           method: 'POST',
           credentials: 'same-origin',
-          headers: JSON_HEADERS,
-          body: JSON.stringify({ code }),
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({
+            code,
+            ...(reqScope ? { scope: reqScope } : {}),
+          }),
         });
         if (!res.ok) {
           const msg = await parseErrorMessage(res, 'Невірний код підтвердження.');
@@ -331,14 +392,48 @@ export function useTelegramChat({
     [fetchDialogs]
   );
 
+  const startQrLogin = useCallback(async (): Promise<boolean> => {
+    setAuthSubmitting(true);
+    setAuthError(null);
+    const reqScope = scopeRef.current;
+    try {
+      const res = await fetch('/api/telegram/auth/qr/start', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(reqScope ? { scope: reqScope } : {}),
+      });
+      if (!res.ok) {
+        const msg = await parseErrorMessage(res, 'Не вдалося згенерувати QR-код для входу.');
+        setAuthError(msg);
+        return false;
+      }
+      const json = (await res.json()) as { ok?: boolean; data?: TelegramStatusSnapshot };
+      if (json.ok && json.data) {
+        setState((prev) => ({ ...prev, status: json.data! }));
+        if (json.data.status === 'authorized') {
+          void fetchDialogs();
+        }
+        return true;
+      }
+      return false;
+    } catch {
+      setAuthError('Помилка зв’язку із сервером.');
+      return false;
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }, [fetchDialogs]);
+
   const cancelLogin = useCallback(async () => {
     setAuthError(null);
+    const reqScope = scopeRef.current;
     try {
       const res = await fetch('/api/telegram/auth/cancel', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: JSON_HEADERS,
-        body: '{}',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(reqScope ? { scope: reqScope } : {}),
       });
       if (res.ok) {
         const json = (await res.json()) as { ok?: boolean; data?: TelegramStatusSnapshot };
@@ -353,21 +448,22 @@ export function useTelegramChat({
 
   const logoutTelegram = useCallback(async () => {
     setAuthError(null);
+    const reqScope = scopeRef.current;
     try {
       const res = await fetch('/api/telegram/auth/logout', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: JSON_HEADERS,
-        body: '{}',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(reqScope ? { scope: reqScope } : {}),
       });
       if (res.ok) {
         const json = (await res.json()) as { ok?: boolean; data?: TelegramStatusSnapshot };
         setState((prev) => ({
           status: json.data ?? {
+            ...prev.status,
             configured: true,
             status: 'disconnected',
             account: null,
-            canManageConnection: prev.status.canManageConnection,
           },
           dialogs: [],
           messagesByDialog: {},
@@ -380,16 +476,21 @@ export function useTelegramChat({
 
   const sendMessage = useCallback(
     async (dialogId: string, text: string, replyToMsgId?: number): Promise<boolean> => {
+      const reqScope = scopeRef.current;
       try {
-        const res = await fetch(`/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages`, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: JSON_HEADERS,
-          body: JSON.stringify({
-            text,
-            ...(replyToMsgId ? { replyToMsgId } : {}),
-          }),
-        });
+        const res = await fetch(
+          appendScopeQuery(`/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages`, reqScope),
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: getAuthHeaders(true),
+            body: JSON.stringify({
+              text,
+              ...(replyToMsgId ? { replyToMsgId } : {}),
+              ...(reqScope ? { scope: reqScope } : {}),
+            }),
+          }
+        );
         if (!res.ok) {
           const msg = await parseErrorMessage(res, 'Не вдалося надіслати повідомлення у Telegram.');
           onError?.(msg);
@@ -420,14 +521,21 @@ export function useTelegramChat({
 
   const editMessage = useCallback(
     async (dialogId: string, messageId: number, text: string): Promise<boolean> => {
+      const reqScope = scopeRef.current;
       try {
         const res = await fetch(
-          `/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages/${messageId}`,
+          appendScopeQuery(
+            `/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages/${messageId}`,
+            reqScope
+          ),
           {
             method: 'PATCH',
             credentials: 'same-origin',
-            headers: JSON_HEADERS,
-            body: JSON.stringify({ text }),
+            headers: getAuthHeaders(true),
+            body: JSON.stringify({
+              text,
+              ...(reqScope ? { scope: reqScope } : {}),
+            }),
           }
         );
         if (!res.ok) {
@@ -460,14 +568,18 @@ export function useTelegramChat({
 
   const deleteMessage = useCallback(
     async (dialogId: string, messageId: number): Promise<boolean> => {
+      const reqScope = scopeRef.current;
       try {
         const res = await fetch(
-          `/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages/${messageId}`,
+          appendScopeQuery(
+            `/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages/${messageId}`,
+            reqScope
+          ),
           {
             method: 'DELETE',
             credentials: 'same-origin',
-            headers: JSON_HEADERS,
-            body: '{}',
+            headers: getAuthHeaders(true),
+            body: JSON.stringify(reqScope ? { scope: reqScope } : {}),
           }
         );
         if (!res.ok) {
@@ -494,29 +606,38 @@ export function useTelegramChat({
     [onError]
   );
 
-  const markDialogRead = useCallback(async (dialogId: string) => {
-    if (!dialogId) return;
-    setState((prev) =>
-      applyTelegramServerEvent(
-        prev,
-        { type: 'tg:dialog:read', dialogId },
-        {
-          activeDialogId: activeDialogRef.current,
-          isChatsScreenOpen: isChatsOpenRef.current,
-        }
-      )
-    );
-    try {
-      await fetch(`/api/telegram/dialogs/${encodeURIComponent(dialogId)}/read`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: JSON_HEADERS,
-        body: '{}',
-      });
-    } catch {
-      // Ignore transient failure
-    }
-  }, []);
+  const markDialogRead = useCallback(
+    async (dialogId: string) => {
+      if (!dialogId) return;
+      if (state.status.status !== 'authorized') return;
+      const reqScope = scopeRef.current;
+      if (reqScope && state.status.scopeId && state.status.scopeId !== reqScope) return;
+      setState((prev) =>
+        applyTelegramServerEvent(
+          prev,
+          { type: 'tg:dialog:read', dialogId },
+          {
+            activeDialogId: activeDialogRef.current,
+            isChatsScreenOpen: isChatsOpenRef.current,
+          }
+        )
+      );
+      try {
+        await fetch(
+          appendScopeQuery(`/api/telegram/dialogs/${encodeURIComponent(dialogId)}/read`, reqScope),
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: getAuthHeaders(true),
+            body: JSON.stringify(reqScope ? { scope: reqScope } : {}),
+          }
+        );
+      } catch {
+        // Ignore transient failure
+      }
+    },
+    [state.status.status, state.status.scopeId]
+  );
 
   return {
     status: state.status,
@@ -533,6 +654,7 @@ export function useTelegramChat({
     fetchDialogMessages,
     sendCode,
     verifyCode,
+    startQrLogin,
     cancelLogin,
     logoutTelegram,
     sendMessage,

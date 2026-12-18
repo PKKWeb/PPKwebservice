@@ -91,18 +91,49 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     return 'login';
   }, [manualMode, matchedEmployee, passwordRequired, passwordStatus]);
 
-  const handleSelectEmployeePreset = (emp: UserProfile) => {
+  const getDefaultWorkspaceForEmployee = (emp: UserProfile): NavScreenId => {
+    if (emp.classId === 'warehouse_keeper') return 'warehouse';
+    if (emp.classId === 'cashier') return 'pos';
+    return 'home';
+  };
+
+  const handleQuickDemoLogin = async (emp: UserProfile) => {
+    if (submitting) return;
     setSelectedEmployeeId(emp.employeeId);
     setLogin(emp.email);
     setErrorMessage(null);
     setManualMode('auto');
-    if (emp.classId === 'warehouse_keeper') {
-      setWorkspace('warehouse');
-    } else if (emp.classId === 'cashier') {
-      setWorkspace('pos');
-    } else {
-      setWorkspace('home');
+    const targetWorkspace = getDefaultWorkspaceForEmployee(emp);
+    setWorkspace(targetWorkspace);
+
+    setSubmitting(true);
+    try {
+      const result = await onLogin({
+        mode: 'login',
+        login: emp.email,
+        password: '',
+        rememberSession,
+        initialScreen: targetWorkspace,
+        selectedEmployeeId: emp.employeeId,
+      });
+      if (!result.ok) {
+        setErrorMessage(result.errorMessage || 'Не вдалося виконати демо-вхід.');
+      }
+    } finally {
+      setSubmitting(false);
     }
+  };
+
+  const handleSelectEmployeePreset = (emp: UserProfile) => {
+    if (!passwordRequired && effectiveMode === 'login') {
+      void handleQuickDemoLogin(emp);
+      return;
+    }
+    setSelectedEmployeeId(emp.employeeId);
+    setLogin(emp.email);
+    setErrorMessage(null);
+    setManualMode('auto');
+    setWorkspace(getDefaultWorkspaceForEmployee(emp));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -206,7 +237,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </span>
                 <div className="min-w-0">
                   <p className="text-[13.5px] font-semibold text-white">
-                    Замовлення, ліди та чати в Telegram
+                    Замовлення, переміщення та чати в Telegram
                   </p>
                   <p className="text-[12.5px] text-[#BDD7F3] mt-0.5 leading-snug">
                     Профіль Telegram і персональний асистент для кожного співробітника
@@ -313,10 +344,34 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </p>
             </div>
 
+            {/* Instant 1-Click Demo Entry Banner */}
+            {!passwordRequired && effectiveMode === 'login' && employees[0] && (
+              <div className="mb-4">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  data-testid="demo-quick-login-btn"
+                  onClick={() => void handleQuickDemoLogin(employees[0])}
+                  className="w-full h-11 px-4 rounded-full bg-[#004B9B] hover:bg-[#053A75] dark:bg-[#1FA4DC] dark:hover:bg-[#36B6EC] text-white dark:text-[#041324] text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer shadow-[0_8px_20px_-6px_rgba(0,75,155,0.45)] dark:shadow-[0_8px_22px_-6px_rgba(31,164,220,0.40)] disabled:opacity-65 disabled:cursor-not-allowed"
+                >
+                  <span>
+                    {submitting
+                      ? 'Вхід у демо…'
+                      : `Демо-вхід в 1 клік (${employees[0].displayName} · Власник)`}
+                  </span>
+                  <ArrowRight className="w-4 h-4 shrink-0" strokeWidth={2} />
+                </button>
+              </div>
+            )}
+
             {/* Quick Class / Employee Grid Selector */}
             <div className="mb-4 space-y-1.5 sm:space-y-2">
-              <div className="text-[12px] font-semibold text-[#5D6475] dark:text-[#9FB2CC]">
-                Оберіть обліковий запис співробітника
+              <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[#5D6475] dark:text-[#9FB2CC]">
+                <span>
+                  {!passwordRequired && effectiveMode === 'login'
+                    ? 'Або миттєвий демо-вхід за роллю (1 клік)'
+                    : 'Оберіть обліковий запис співробітника'}
+                </span>
               </div>
               <div className="flex sm:grid sm:grid-cols-2 gap-2 overflow-x-auto sm:overflow-visible no-scrollbar pb-0.5 sm:pb-0">
                 {employees.map((emp, idx) => {
@@ -327,14 +382,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     : cls?.shortName;
                   const spanLast = idx === employees.length - 1 && employees.length % 2 === 1;
                   const isActivated = passwordStatus[emp.employeeId] === true;
+                  const isDemoQuickClick = !passwordRequired && effectiveMode === 'login';
 
                   return (
                     <button
                       key={emp.employeeId}
                       type="button"
+                      disabled={submitting}
                       data-testid={`login-emp-${emp.employeeId}`}
                       onClick={() => handleSelectEmployeePreset(emp)}
-                      className={`h-10 px-2.5 rounded-full border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer shrink-0 sm:shrink min-w-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1FA4DC] ${
+                      className={`h-10 px-2.5 rounded-full border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer shrink-0 sm:shrink min-w-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1FA4DC] disabled:opacity-60 ${
                         spanLast ? 'sm:col-span-2' : ''
                       } ${
                         active
@@ -371,6 +428,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                           className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#F4C44E] shrink-0"
                           strokeWidth={2.4}
                         />
+                      ) : isDemoQuickClick ? (
+                        <ArrowRight className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
                       ) : isActivated ? (
                         <Lock className="w-3 h-3 text-[#3F9B5B] shrink-0" />
                       ) : (

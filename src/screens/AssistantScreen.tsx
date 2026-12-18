@@ -19,10 +19,10 @@ import type {
   CrmTask,
   EmployeeClassDefinition,
   EmployeeClassId,
-  Lead,
   Order,
   PosReceipt,
   Product,
+  StoreTransfer,
   UserProfile,
 } from '../types/crm';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
@@ -39,7 +39,7 @@ interface AssistantScreenProps {
   products: Product[];
   orders?: Order[];
   posReceipts?: PosReceipt[];
-  leads?: Lead[];
+  transfers?: StoreTransfer[];
   tasks?: CrmTask[];
   clients?: Client[];
   dbRefreshKey?: number;
@@ -52,9 +52,15 @@ interface AssistantScreenProps {
 const CLASS_QUICK_PROMPTS: Record<EmployeeClassId, string[]> = {
   owner: [
     'Зведення по класах',
-    'Набір до вихідних',
+    'Ліміт ФОП 3-ї групи 2026',
     'Чого бракує на складі',
     'Виторг і прибуток',
+  ],
+  manager: [
+    'Операційний P&L точок',
+    'Активні переміщення',
+    'Чого бракує на складі',
+    'Набір до вихідних',
   ],
   warehouse_keeper: [
     'Чого бракує на складі',
@@ -69,10 +75,10 @@ const CLASS_QUICK_PROMPTS: Record<EmployeeClassId, string[]> = {
     'Набір до вихідних',
   ],
   accountant: [
-    'Звірка кас POS',
-    'Податок ФОП 6%',
-    'Готовність до 1С',
-    'Маржинальність',
+    'Звірка Z-звітів з IBAN',
+    'ЄП 5% + ВЗ 1% + Акциз 5%',
+    'Критерій 2 МЗП (17 294 грн)',
+    'Реєстр Форми № 496',
   ],
 };
 
@@ -83,7 +89,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
   products,
   orders = [],
   posReceipts = [],
-  leads = [],
+  transfers = [],
   tasks = [],
   clients = [],
   dbRefreshKey = 0,
@@ -242,7 +248,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
         rows: [
           ['Продажі', 'Чеків / Замовлень', `${receiptsCount} / ${orders.length}`],
           ['Виручка', 'Фактично проведено', formatCurrencyUk(totalRevenue, 2)],
-          ['Клієнти / Ліди / Задачі', 'Активні записи', `${clients.length} / ${leads.length} / ${tasks.filter((t) => !t.completed).length}`],
+          ['Клієнти / Переміщення / Задачі', 'Активні записи', `${clients.length} / ${transfers.length} / ${tasks.filter((t) => !t.completed).length}`],
           ['Каталог / Склад', 'Номенклатура БД / CRM', `${envContext?.catalogTotalSkus ?? 0} / ${products.length}`],
         ],
       },
@@ -270,7 +276,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
         conversationHistory: history,
         workspaceContext: {
           ordersCount: orders.length,
-          leadsCount: leads.length,
+          leadsCount: transfers.length,
           tasksOpenCount: tasks.filter((t) => !t.completed).length,
           lowStockCount: lowStockList.length,
           productsCount: products.length,

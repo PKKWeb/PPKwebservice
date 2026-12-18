@@ -2,7 +2,7 @@ import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   Home,
   FileText,
-  Target,
+  ArrowLeftRight,
   MessageCircle,
   Users,
   Package,
@@ -36,7 +36,7 @@ interface SidebarProps {
   allowedScreens: NavScreenId[];
   onSelectScreen: (screen: NavScreenId) => void;
   onOpenShipments?: () => void;
-  leadsBadge: number;
+  transfersBadge: number;
   chatsBadge: number;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -67,7 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   allowedScreens,
   onSelectScreen,
   onOpenShipments,
-  leadsBadge,
+  transfersBadge,
   chatsBadge,
   collapsed,
   onToggleCollapse,
@@ -85,7 +85,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const mainNavMap: Record<NavScreenId, Omit<MainNavItem, 'key' | 'screenId'>> = {
     home: { label: 'Головна', icon: Home },
     orders: { label: 'Замовлення', icon: FileText },
-    leads: { label: 'Ліди', icon: Target, badge: leadsBadge },
+    transfers: { label: 'Переміщення', icon: ArrowLeftRight, badge: transfersBadge },
     chats: { label: 'Чати', icon: MessageCircle, badge: chatsBadge },
     clients: { label: 'Клієнти', icon: Users },
     products: { label: 'Товари', icon: Package },

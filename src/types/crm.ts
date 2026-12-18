@@ -1,7 +1,7 @@
 export type NavScreenId =
   | 'home'
   | 'orders'
-  | 'leads'
+  | 'transfers'
   | 'chats'
   | 'clients'
   | 'products'
@@ -42,6 +42,13 @@ export type ProductCategory =
   | 'Риба'
   | 'Горіхи та сухарики';
 
+export type ProductTaxCategory =
+  | 'excise_beer'
+  | 'excise_cider'
+  | 'non_excise_snacks'
+  | 'non_excise_tare'
+  | 'prohibited_strong_alcohol';
+
 export interface Product {
   id: string;
   name: string;
@@ -53,6 +60,11 @@ export interface Product {
   costPrice: number;
   code1C: string;
   barcode: string;
+  /** 10-значний код УКТ ЗЕД (обов’язковий у фіскальному чеку для підакцизних товарів) */
+  uktzedCode?: string;
+  /** Чи підлягає товар 5% роздрібному акцизу (пиво 2203, сидр 2206) */
+  isExcise?: boolean;
+  taxCategory?: ProductTaxCategory;
   zone: string;
   minStock: number;
   stockWarehouse: number;
@@ -124,6 +136,44 @@ export interface Lead {
   overdueTasksCount?: number;
   callbackDate?: string;
   estimatedAmount: number;
+}
+
+export type StoreTransferStage = 'requested' | 'packing' | 'in_transit' | 'received';
+
+export interface StoreTransferItem {
+  id: string;
+  productId: string;
+  productName: string;
+  qty: number;
+  unit: ProductUnit;
+  uktzedCode?: string;
+  isExcise?: boolean;
+  costPriceUnit?: number;
+}
+
+export interface StoreTransfer {
+  id: string;
+  number: string;
+  date: string;
+  isoDate?: string;
+  fromOutlet: RetailOutlet;
+  toOutlet: RetailOutlet;
+  stage: StoreTransferStage;
+  requestedBy: string;
+  courier: string;
+  items: StoreTransferItem[];
+  note?: string;
+  urgent?: boolean;
+  stockApplied?: boolean;
+  /** Юридичний контур ФОП (має збігатися для внутрішнього переміщення) */
+  fopRnokpp?: string;
+  /** Посилання на первинну видаткову накладну постачальника (Наказ Мінфіну № 496) */
+  originSupplierDocRef?: string;
+  /** Підтвердження бухгалтером для Реєстру № 496 */
+  accountantVerified?: boolean;
+  accountantVerifiedBy?: string;
+  accountantVerifiedAtIso?: string;
+  discrepancyNote?: string;
 }
 
 export type ChatMessageDeliveryStatus = 'sent' | 'delivered' | 'read';
@@ -256,6 +306,14 @@ export interface PosReceipt {
   paymentMethod: 'Готівка' | 'Картка';
   exportedTo1C: boolean;
   offlineSaved: boolean;
+  /** Фіскальний номер чека ПРРО */
+  fiscalNumber?: string;
+  /** Виділений 5% роздрібний акциз у чеку */
+  exciseTax5Amount?: number;
+  /** Чи є операцією повернення */
+  isReturn?: boolean;
+  /** Ознака наявності акта про повернення (> 100 грн) */
+  returnActNumber?: string;
 }
 
 export interface FinanceOperation {
@@ -384,6 +442,7 @@ export interface AutomationRule {
 
 export type EmployeeClassId =
   | 'owner'
+  | 'manager'
   | 'warehouse_keeper'
   | 'cashier'
   | 'accountant';
@@ -466,5 +525,184 @@ export interface ClassHomeStats {
   panelSummaryText: string;
   breakdown: ClassHomeBreakdownItem[];
 }
+
+// ============================================================================
+// FOP Group 3 (2026 Ukrainian Tax, PRRO Z-Reports, Licenses, Payroll & Audit)
+// ============================================================================
+
+export type FopTaxSystem = 'SINGLE_TAX_3_5_NO_VAT' | 'SINGLE_TAX_3_3_WITH_VAT';
+
+export interface FopEntityConfig {
+  id: string;
+  legalName: string;
+  rnokpp: string;
+  taxSystem: FopTaxSystem;
+  vatRate: number; // 0 | 20
+  singleTaxRate: number; // 5 | 3
+  militaryLevyRate: number; // 1
+  retailExciseRate: number; // 5
+  annualIncomeLimit2026: number; // 10_091_049
+  priorYearToDateIncomeUah: number; // накопичений дохід попередніх місяців року для реалістичного прогресу ліміту
+  esvMonthly2026: number; // 1_902.34
+  esvExempt: boolean;
+  acquiringFeeDefaultPct: number; // 1.5
+  kvedCodes: string[];
+  updatedAtIso?: string;
+  updatedBy?: string;
+}
+
+export interface TradeLocationRegistry {
+  id: string;
+  outletName: RetailOutlet;
+  address: string;
+  katottgCode: string; // 19-значний КАТОТТГ для Додатка 5 акцизу
+  communityName: string;
+  form20OppId: string;
+  areaSqm: number;
+  isRemoteVillage: boolean;
+  prroFiscalNumber: string;
+  prroProvider: 'Checkbox' | 'Вчасно.Каса' | 'Cashalot';
+  prroStatus: 'ONLINE' | 'OFFLINE' | 'SHIFT_OPEN';
+  offlineHoursUsedMonth: number; // ліміт 168 год/міс
+  offlineHoursCurrentSession: number; // ліміт 36 год поспіль
+  alcoholLicenseNumber: string;
+  alcoholLicenseValidFrom: string;
+  alcoholLicenseValidTo: string;
+  alcoholLicenseQuarterlyFeeUah: number; // 3 242.63 (місто) або 172.94 (село)
+  alcoholLicenseNextPaymentDue: string;
+  alcoholLicenseStatus: 'ACTIVE' | 'PAYMENT_DUE' | 'SUSPENDED';
+}
+
+export type ZReportReconciliationStatus = 'pending' | 'reconciled' | 'mismatch';
+
+export interface ZReportRecord {
+  id: string;
+  outlet: RetailOutlet;
+  fopRnokpp: string;
+  katottgCode: string;
+  prroFiscalNumber: string;
+  fiscalZNumber: string;
+  shiftDateIso: string; // YYYY-MM-DD
+  openedAtIso: string;
+  closedAtIso: string;
+  closedByEmployeeId: string;
+  closedByName: string;
+  receiptsCount: number;
+  returnsCount: number;
+  cashSalesGross: number;
+  cardTerminalGross: number;
+  totalSalesGross: number;
+  returnsCashGross: number;
+  returnsCardGross: number;
+  totalReturnsGross: number;
+  /** Виторг підакцизних товарів (пиво 2203, сидр 2206) з урахуванням акцизу */
+  exciseSalesGross: number;
+  /** База акцизу (exciseSalesGross / 1.05) */
+  exciseBaseAmount: number;
+  /** Сума 5% роздрібного акцизу (exciseSalesGross - exciseSalesGross / 1.05) */
+  exciseTax5Amount: number;
+  /** Непідакцизні товари (снеки, риба, ПЕТ-тара) */
+  nonExciseSalesGross: number;
+  /** База єдиного податку та ВЗ 1% (брутто з 5% акцизом, без ПДВ якщо 3%+ПДВ) */
+  singleTaxIncomeBase: number;
+  vatAmount: number;
+  serviceInCash: number;
+  serviceOutCash: number;
+  offlineModeUsed: boolean;
+  offlineHoursInShift: number;
+  /** 3-стороння звірка Z-звіт картка ↔ POS Batch ↔ IBAN виписка */
+  reconciliationStatus: ZReportReconciliationStatus;
+  bankNetCreditedAmount?: number;
+  acquiringFeeAmount?: number;
+  bankStatementDateIso?: string;
+  reconciliationDiffUah?: number;
+  reconciledBy?: string;
+  reconciledAtIso?: string;
+  /** WORM-захист (незмінність 5 років / 1 825 днів) */
+  payloadSha256: string;
+  retentionUntilIso: string;
+  immutable: true;
+}
+
+export interface PayrollMonthlyCompliance {
+  id: string;
+  monthIso: string; // YYYY-MM
+  monthLabel: string;
+  employeesCount: number;
+  grossPayrollTotalUah: number;
+  averageSalaryUah: number;
+  requiredMinAvgUah: number; // 17 294 грн (2 МЗП) або 12 970.50 (1.5 МЗП)
+  pdfo18Uah: number;
+  militaryLevy5Uah: number;
+  esv22Uah: number;
+  netPaidUah: number;
+  compliant: boolean;
+  unifiedReportSubmitted: boolean;
+  unifiedReportDueIso: string;
+}
+
+export interface PrimaryInventoryDocument496 {
+  id: string;
+  docNumber: string;
+  docDateIso: string;
+  docType: 'SUPPLIER_INVOICE' | 'INTERNAL_TRANSFER' | 'TECH_LOSS_ACT' | 'WRITE_OFF_ACT';
+  supplierOrRoute: string;
+  supplierEdrpou?: string;
+  outlet: string;
+  hasExciseGoods: boolean;
+  uktzedSummary: string;
+  totalCostUah: number;
+  verifiedByAccountant: boolean;
+  verifiedByName?: string;
+  paymentStatus: 'PAID' | 'DEFERRED' | 'INTERNAL';
+  linkedTransferId?: string;
+  storageKeyHint?: string;
+}
+
+export interface BeerTechLossAct {
+  id: string;
+  actNumber: string;
+  dateIso: string;
+  outlet: RetailOutlet;
+  productId: string;
+  productName: string;
+  uktzedCode: string;
+  soldLitresPeriod: number;
+  lossLitres: number;
+  lossPct: number;
+  costAmountUah: number;
+  reason: 'Промивка пивних ліній' | 'Піногасіння та заміна кег' | 'Списання прострочки';
+  status: 'APPROVED' | 'PENDING_OWNER' | 'REJECTED';
+  approvedBy?: string;
+}
+
+export type AuditSeverity = 'PASS' | 'WARNING' | 'CRITICAL';
+
+export interface LegislativeAuditFinding {
+  id: string;
+  code: string;
+  category:
+    | 'УКТ ЗЕД та чеки'
+    | 'Податковий ліміт ФОП'
+    | 'ПРРО та Z-звіти'
+    | 'Ліцензії та 20-ОПП'
+    | 'Зарплата (2 МЗП)'
+    | 'Облік № 496 та переміщення';
+  severity: AuditSeverity;
+  title: string;
+  details: string;
+  legalBasis: string;
+  recommendation: string;
+}
+
+export interface LegislativeAuditReport {
+  generatedAtIso: string;
+  criticalCount: number;
+  warningCount: number;
+  passCount: number;
+  complianceScorePct: number;
+  findings: LegislativeAuditFinding[];
+}
+
 
 

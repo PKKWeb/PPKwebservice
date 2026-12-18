@@ -10,7 +10,7 @@ const DOCUMENT_CSP = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob: https:",
-  IS_PRODUCTION ? "connect-src 'self' https:" : "connect-src 'self' https: ws: wss:",
+  IS_PRODUCTION ? "connect-src 'self' https: wss:" : "connect-src 'self' https: ws: wss:",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

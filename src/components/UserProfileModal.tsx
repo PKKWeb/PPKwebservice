@@ -35,7 +35,7 @@ import { sanitizePlainText } from '../../security/clientAuth';
 const SCREEN_LABELS: Record<NavScreenId, string> = {
   home: 'Головна',
   orders: 'Замовлення',
-  leads: 'Ліди',
+  transfers: 'Переміщення',
   chats: 'Чати',
   clients: 'Клієнти',
   products: 'Товари',
