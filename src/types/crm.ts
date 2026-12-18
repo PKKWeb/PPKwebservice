@@ -9,6 +9,7 @@ export type NavScreenId =
   | 'pos'
   | 'finance'
   | 'staff'
+  | 'vault'
   | 'tasks'
   | 'assistant'
   | 'errors'
@@ -809,6 +810,135 @@ export interface EmployeeSalaryHistoryPoint {
   isCurrent: boolean;
 }
 
+// ============================================================================
+// Company Document Vault (Cloudflare R2 WORM + PostgreSQL Catalog)
+// ============================================================================
 
+export type VaultDocCategory =
+  | 'license'
+  | 'z_report'
+  | 'tax_report'
+  | 'primary_496'
+  | 'transfer'
+  | 'bank'
+  | 'hr'
+  | 'operational';
 
+export type VaultLocationId = 'office' | 'warehouse' | 'center' | 'tairova' | 'privoz';
 
+export type VaultVerificationStatus =
+  | 'uploaded'
+  | 'verified_by_accountant'
+  | 'approved_by_owner'
+  | 'rejected';
+
+export type VaultOcrStatus = 'not_required' | 'pending' | 'completed' | 'failed';
+
+export type VaultAuditAction =
+  | 'upload'
+  | 'view_presigned'
+  | 'download'
+  | 'verify'
+  | 'ocr_extract'
+  | 'bundle_export'
+  | 'retention_extend';
+
+export interface VaultEntityLink {
+  entityType:
+    | 'z_report'
+    | 'transfer'
+    | 'shipment'
+    | 'order'
+    | 'license'
+    | 'employee'
+    | 'tax_period';
+  entityId: string;
+  relationRole: 'primary' | 'origin_supplier_invoice' | 'kep_signature' | 'discrepancy_photo';
+}
+
+export interface VaultOcrExtractedData {
+  documentNumber?: string;
+  documentDateIso?: string;
+  counterpartyName?: string;
+  counterpartyEdrpou?: string;
+  amountUah?: number;
+  uktzedCodes: string[];
+  hasExciseGoods: boolean;
+  confidencePct: number;
+  engine: 'gemini_vision' | 'xml_parser' | 'filename_heuristic';
+  extractedAtIso: string;
+  rawSummary: string;
+}
+
+export interface VaultDocumentRecord {
+  id: string;
+  docCategory: VaultDocCategory;
+  docSubtype: string;
+  title: string;
+  documentNumber?: string;
+  documentDateIso: string;
+  fopRnokpp?: string;
+  locationId: VaultLocationId;
+  counterpartyName?: string;
+  counterpartyEdrpou?: string;
+  amountUah?: number;
+  storageBucket: string;
+  storageKey: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256Checksum: string;
+  isWormLocked: boolean;
+  wormLockMode: 'COMPLIANCE' | 'GOVERNANCE' | 'NONE';
+  retentionUntilIso: string;
+  verificationStatus: VaultVerificationStatus;
+  ocrStatus: VaultOcrStatus;
+  ocrText?: string;
+  ocrExtracted?: VaultOcrExtractedData;
+  tags: string[];
+  uploadedByEmpId: string;
+  uploadedByName?: string;
+  verifiedByEmpId?: string;
+  verifiedByName?: string;
+  entityLinks: VaultEntityLink[];
+  createdAtIso: string;
+  archivedAtIso?: string;
+}
+
+export interface VaultAuditLogEntry {
+  id: string;
+  documentId: string;
+  actorEmployeeId: string;
+  actorName?: string;
+  actorClassId: EmployeeClassId;
+  action: VaultAuditAction;
+  ipAddress?: string;
+  details?: string;
+  createdAtIso: string;
+}
+
+export interface VaultStatusInfo {
+  storageMode: 'cloudflare_r2' | 'local_preview';
+  r2Configured: boolean;
+  r2Reachable: boolean;
+  wormBucket: string;
+  operationalBucket: string;
+  wormLockMode: string;
+  postgresConfigured: boolean;
+  postgresReachable: boolean;
+  totalDocuments: number;
+  wormLockedCount: number;
+  verifiedCount: number;
+  ocrCompletedCount: number;
+  stage1Ready: boolean;
+  stage2PrepReady: boolean;
+  ocrAiEnabled: boolean;
+  lastError?: string;
+}
+
+export interface DpsBundleChecklistItem {
+  category: VaultDocCategory;
+  label: string;
+  requiredCount: number;
+  foundCount: number;
+  ready: boolean;
+}

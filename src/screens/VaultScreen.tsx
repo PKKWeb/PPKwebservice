@@ -1,0 +1,1461 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Archive,
+  CheckCircle2,
+  Cloud,
+  Database,
+  Download,
+  ExternalLink,
+  FileCheck2,
+  FileSpreadsheet,
+  FileText,
+  FolderArchive,
+  History,
+  Lock,
+  RefreshCw,
+  ScanText,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Upload,
+  X,
+  AlertTriangle,
+} from 'lucide-react';
+import type {
+  DpsBundleChecklistItem,
+  UserProfile,
+  VaultAuditLogEntry,
+  VaultDocCategory,
+  VaultDocumentRecord,
+  VaultLocationId,
+  VaultStatusInfo,
+} from '../types/crm';
+import {
+  buildDpsBundleChecklist,
+  canAccessVaultCategory,
+  canAccessVaultDocument,
+  resolveLocationLabelFromVaultId,
+  resolveVaultLocationId,
+  VAULT_ALLOWED_MIME_TYPES,
+  VAULT_CATEGORY_META,
+  VAULT_MAX_FILE_BYTES,
+} from '../utils/documentVaultLogic';
+import { formatDateUkFromIso, getTodayIso, addDaysIso } from '../utils/dateUtils';
+import { formatCurrencyUk } from '../utils/formatters';
+import {
+  buildDpsBundleOnServer,
+  fetchVaultAuditLogsFromServer,
+  fetchVaultDocumentsFromServer,
+  fetchVaultStatusFromServer,
+  requestVaultPresignedDownload,
+  runVaultOcrOnServer,
+  uploadVaultDocumentOnServer,
+  verifyVaultDocumentOnServer,
+} from '../../security/clientAuth';
+import { MobileHeaderButton } from '../components/Sidebar';
+
+interface VaultScreenProps {
+  currentUser: UserProfile;
+  onOpenMobileMenu: () => void;
+  onNotify: (message: string) => void;
+}
+
+const ALL_VAULT_CATEGORIES: VaultDocCategory[] = [
+  'z_report',
+  'primary_496',
+  'transfer',
+  'license',
+  'tax_report',
+  'bank',
+  'hr',
+  'operational',
+];
+
+const SUBTYPE_SUGGESTIONS: Record<VaultDocCategory, { value: string; label: string }[]> = {
+  license: [
+    { value: 'alcohol_license', label: 'Алколіцензія роздрібна' },
+    { value: 'form_20_opp', label: 'Форма 20-ОПП' },
+    { value: 'prro_registration', label: 'Реєстрація ПРРО' },
+    { value: 'lease_contract', label: 'Договір оренди точки' },
+  ],
+  z_report: [
+    { value: 'prro_z_report', label: 'Z-звіт ПРРО (XML/PDF)' },
+    { value: 'pos_terminal_batch', label: 'Звіт POS-термінала (Z-batch)' },
+  ],
+  tax_report: [
+    { value: 'single_tax_quarterly', label: 'Декларація ЄП (F0103309)' },
+    { value: 'excise_monthly', label: 'Декларація акцизу (F0209510 + Дод. 5)' },
+    { value: 'payroll_monthly', label: 'Об’єднаний звіт ЄСВ/ПДФО/ВЗ' },
+  ],
+  primary_496: [
+    { value: 'supplier_invoice', label: 'Видаткова накладна постачальника' },
+    { value: 'ttn_alcohol', label: 'ТТН на алкоголь' },
+    { value: 'quality_certificate', label: 'Сертифікат якості пива' },
+  ],
+  transfer: [
+    { value: 'outlet_to_outlet', label: 'Накладна переміщення між точками' },
+    { value: 'warehouse_to_outlet', label: 'Відвантаження зі складу' },
+    { value: 'beer_loss_act', label: 'Акт технологічних втрат пива' },
+  ],
+  bank: [
+    { value: 'iban_statement', label: 'Банківська виписка IBAN' },
+    { value: 'acquiring_registry', label: 'Реєстр зарахувань еквайрингу' },
+    { value: 'tax_payment_order', label: 'Платіжне доручення сплати податків' },
+  ],
+  hr: [
+    { value: 'employment_contract', label: 'Трудовий договір / Наказ про прийняття' },
+    { value: 'payroll_monthly_sheet', label: 'Відомість нарахування ЗП' },
+  ],
+  operational: [
+    { value: 'shift_photo', label: 'Фото чек-листа / зміни точки' },
+    { value: 'export_1c', label: 'Вивантаження 1С / P&L (CSV/XLSX)' },
+  ],
+};
+
+function formatFileBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 Б';
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Не вдалося прочитати файл'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatVerificationLabel(status: VaultDocumentRecord['verificationStatus']): string {
+  switch (status) {
+    case 'approved_by_owner':
+      return 'Затверджено власником';
+    case 'verified_by_accountant':
+      return 'Перевірено бухгалтером';
+    case 'rejected':
+      return 'Відхилено';
+    case 'uploaded':
+    default:
+      return 'Завантажено';
+  }
+}
+
+function formatAuditActionLabel(action: VaultAuditLogEntry['action']): string {
+  switch (action) {
+    case 'upload':
+      return 'Завантаження в архів';
+    case 'view_presigned':
+      return 'Генерація Presigned URL';
+    case 'download':
+      return 'Завантаження файлу';
+    case 'verify':
+      return 'Верифікація документа';
+    case 'ocr_extract':
+      return 'OCR-розпізнавання';
+    case 'bundle_export':
+      return 'Експорт у ZIP для ДПС';
+    case 'retention_extend':
+      return 'Продовження WORM-ретеншну';
+    default:
+      return action;
+  }
+}
+
+export const VaultScreen: React.FC<VaultScreenProps> = ({
+  currentUser,
+  onOpenMobileMenu,
+  onNotify,
+}) => {
+  const actor = useMemo(
+    () => ({
+      employeeId: currentUser.employeeId,
+      classId: currentUser.classId,
+      assignedOutlet: currentUser.assignedOutlet,
+    }),
+    [currentUser.employeeId, currentUser.classId, currentUser.assignedOutlet]
+  );
+
+  const readableCategories = useMemo(
+    () => ALL_VAULT_CATEGORIES.filter((c) => canAccessVaultCategory(actor, c, 'read')),
+    [actor]
+  );
+  const uploadableCategories = useMemo(
+    () => ALL_VAULT_CATEGORIES.filter((c) => canAccessVaultCategory(actor, c, 'upload')),
+    [actor]
+  );
+
+  const canExportDps =
+    currentUser.classId === 'owner' ||
+    currentUser.classId === 'accountant' ||
+    currentUser.classId === 'cashier';
+
+  const cashierLocationId: VaultLocationId | null =
+    currentUser.classId === 'cashier'
+      ? resolveVaultLocationId(currentUser.assignedOutlet)
+      : null;
+
+  const [statusInfo, setStatusInfo] = useState<VaultStatusInfo | null>(null);
+  const [docs, setDocs] = useState<VaultDocumentRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [activeCategory, setActiveCategory] = useState<VaultDocCategory | 'all'>('all');
+  const [locationFilter, setLocationFilter] = useState<VaultLocationId | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Upload modal state
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadCategory, setUploadCategory] = useState<VaultDocCategory>(
+    uploadableCategories[0] ?? 'primary_496'
+  );
+  const [uploadSubtype, setUploadSubtype] = useState(
+    SUBTYPE_SUGGESTIONS[uploadableCategories[0] ?? 'primary_496'][0].value
+  );
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadDocNumber, setUploadDocNumber] = useState('');
+  const [uploadDateIso, setUploadDateIso] = useState(() => getTodayIso());
+  const [uploadLocationId, setUploadLocationId] = useState<VaultLocationId>(
+    cashierLocationId ?? 'center'
+  );
+  const [uploadCounterparty, setUploadCounterparty] = useState('');
+  const [uploadEdrpou, setUploadEdrpou] = useState('');
+  const [uploadAmount, setUploadAmount] = useState('');
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadRunOcr, setUploadRunOcr] = useState(true);
+  const [uploadSubmitting, setUploadSubmitting] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  // DPS 10-second Bundle Modal
+  const [dpsOpen, setDpsOpen] = useState(false);
+  const [dpsLocationId, setDpsLocationId] = useState<VaultLocationId>(
+    cashierLocationId ?? 'center'
+  );
+  const todayIso = useMemo(() => getTodayIso(), []);
+  const [dpsFromIso, setDpsFromIso] = useState(() => addDaysIso(getTodayIso(), -30));
+  const [dpsToIso, setDpsToIso] = useState(() => todayIso);
+  const [dpsLoading, setDpsLoading] = useState(false);
+  const [dpsError, setDpsError] = useState<string | null>(null);
+  const [dpsResult, setDpsResult] = useState<{
+    fileName: string;
+    downloadUrl: string;
+    expiresInSeconds: number;
+    docsIncluded: number;
+    totalBytes: number;
+    bundleSha256: string;
+    checklist: DpsBundleChecklistItem[];
+  } | null>(null);
+
+  // Audit & OCR Inspection Modal
+  const [inspectDoc, setInspectDoc] = useState<VaultDocumentRecord | null>(null);
+  const [inspectAuditLogs, setInspectAuditLogs] = useState<VaultAuditLogEntry[]>([]);
+  const [inspectLoading, setInspectLoading] = useState(false);
+
+  // Active row actions loading
+  const [busyDocId, setBusyDocId] = useState<string | null>(null);
+
+  const loadVaultData = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    const [status, list] = await Promise.all([
+      fetchVaultStatusFromServer(),
+      fetchVaultDocumentsFromServer(),
+    ]);
+    if (!status && !list) {
+      setLoadError('Не вдалося завантажити каталог Е-Архіву. Перевірте підключення до сервера.');
+    }
+    if (status) setStatusInfo(status);
+    if (list) setDocs(list);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadVaultData();
+  }, [loadVaultData]);
+
+  useEffect(() => {
+    if (uploadableCategories.length > 0 && !uploadableCategories.includes(uploadCategory)) {
+      const next = uploadableCategories[0];
+      setUploadCategory(next);
+      setUploadSubtype(SUBTYPE_SUGGESTIONS[next][0].value);
+    }
+  }, [uploadableCategories, uploadCategory]);
+
+  useEffect(() => {
+    if (cashierLocationId) {
+      setUploadLocationId(cashierLocationId);
+      setDpsLocationId(cashierLocationId);
+    }
+  }, [cashierLocationId]);
+
+  const filteredDocs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return docs.filter((d) => {
+      if (!canAccessVaultDocument(actor, d, 'read')) return false;
+      if (activeCategory !== 'all' && d.docCategory !== activeCategory) return false;
+      if (locationFilter !== 'all' && d.locationId !== locationFilter) return false;
+      if (!q) return true;
+      return (
+        d.title.toLowerCase().includes(q) ||
+        (d.documentNumber ?? '').toLowerCase().includes(q) ||
+        (d.counterpartyName ?? '').toLowerCase().includes(q) ||
+        (d.counterpartyEdrpou ?? '').toLowerCase().includes(q) ||
+        d.storageKey.toLowerCase().includes(q) ||
+        (d.ocrText ?? '').toLowerCase().includes(q) ||
+        d.sha256Checksum.toLowerCase().includes(q)
+      );
+    });
+  }, [docs, actor, activeCategory, locationFilter, searchQuery]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: 0 };
+    for (const d of docs) {
+      if (!canAccessVaultDocument(actor, d, 'read')) continue;
+      counts.all += 1;
+      counts[d.docCategory] = (counts[d.docCategory] ?? 0) + 1;
+    }
+    return counts;
+  }, [docs, actor]);
+
+  const dpsLiveChecklist = useMemo(
+    () =>
+      buildDpsBundleChecklist({
+        locationId: dpsLocationId,
+        fromIso: dpsFromIso,
+        toIso: dpsToIso,
+        docs,
+      }),
+    [dpsLocationId, dpsFromIso, dpsToIso, docs]
+  );
+
+  const handleOpenPresigned = async (doc: VaultDocumentRecord) => {
+    setBusyDocId(doc.id);
+    const res = await requestVaultPresignedDownload(doc.id, 120);
+    setBusyDocId(null);
+    if (!res.ok) {
+      onNotify(res.message);
+      return;
+    }
+    const anchor = document.createElement('a');
+    anchor.href = res.data.url;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.download = res.data.fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    onNotify(`Видано Presigned URL (діє ${res.data.expiresInSeconds} с) · аудит зафіксовано`);
+  };
+
+  const handleVerifyDoc = async (doc: VaultDocumentRecord) => {
+    setBusyDocId(doc.id);
+    const targetStatus =
+      currentUser.classId === 'owner' ? 'approved_by_owner' : 'verified_by_accountant';
+    const res = await verifyVaultDocumentOnServer(doc.id, targetStatus);
+    setBusyDocId(null);
+    if (!res.ok) {
+      onNotify(res.message);
+      return;
+    }
+    setDocs((prev) => prev.map((d) => (d.id === doc.id ? res.data : d)));
+    if (inspectDoc?.id === doc.id) setInspectDoc(res.data);
+    onNotify(`Документ «${doc.title}» верифіковано`);
+    void loadVaultData();
+  };
+
+  const handleRunOcr = async (doc: VaultDocumentRecord) => {
+    setBusyDocId(doc.id);
+    const res = await runVaultOcrOnServer(doc.id);
+    setBusyDocId(null);
+    if (!res.ok) {
+      onNotify(res.message);
+      return;
+    }
+    setDocs((prev) => prev.map((d) => (d.id === doc.id ? res.data : d)));
+    setInspectDoc(res.data);
+    const audit = await fetchVaultAuditLogsFromServer(doc.id);
+    if (audit) setInspectAuditLogs(audit);
+    onNotify(`OCR-екстракцію завершено (${res.data.ocrExtracted?.engine ?? 'xml'})`);
+  };
+
+  const handleOpenInspect = async (doc: VaultDocumentRecord) => {
+    setInspectDoc(doc);
+    setInspectLoading(true);
+    const logs = await fetchVaultAuditLogsFromServer(doc.id);
+    setInspectAuditLogs(logs ?? []);
+    setInspectLoading(false);
+  };
+
+  const handleUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUploadError(null);
+    if (!uploadTitle.trim()) {
+      setUploadError('Вкажіть назву документа.');
+      return;
+    }
+    if (!uploadFile) {
+      setUploadError('Оберіть файл для завантаження в сховище.');
+      return;
+    }
+    if (uploadFile.size > VAULT_MAX_FILE_BYTES) {
+      setUploadError('Розмір файлу перевищує ліміт 25 МБ.');
+      return;
+    }
+    const inferredMime =
+      uploadFile.type ||
+      (uploadFile.name.endsWith('.xml')
+        ? 'application/xml'
+        : uploadFile.name.endsWith('.csv')
+        ? 'text/csv'
+        : uploadFile.name.endsWith('.p7s')
+        ? 'application/pkcs7-signature'
+        : 'application/pdf');
+    if (!VAULT_ALLOWED_MIME_TYPES.has(inferredMime)) {
+      setUploadError(
+        'Недозволений формат файлу. Дозволено: PDF, XML, JPG, PNG, WEBP, CSV, XLSX, P7S.'
+      );
+      return;
+    }
+
+    setUploadSubmitting(true);
+    try {
+      const fileBase64 = await fileToBase64(uploadFile);
+      const parsedAmt = uploadAmount.trim() ? Number(uploadAmount.replace(',', '.')) : undefined;
+      const res = await uploadVaultDocumentOnServer({
+        docCategory: uploadCategory,
+        docSubtype: uploadSubtype,
+        title: uploadTitle.trim(),
+        documentNumber: uploadDocNumber.trim() || undefined,
+        documentDateIso: uploadDateIso,
+        locationId: uploadLocationId,
+        counterpartyName: uploadCounterparty.trim() || undefined,
+        counterpartyEdrpou: uploadEdrpou.trim() || undefined,
+        amountUah: parsedAmt && Number.isFinite(parsedAmt) ? parsedAmt : undefined,
+        fileName: uploadFile.name,
+        mimeType: inferredMime,
+        fileBase64,
+        runOcr: uploadRunOcr,
+      });
+      if (!res.ok) {
+        setUploadError(res.message);
+        setUploadSubmitting(false);
+        return;
+      }
+      setDocs((prev) => [res.data, ...prev]);
+      setUploadOpen(false);
+      setUploadTitle('');
+      setUploadDocNumber('');
+      setUploadCounterparty('');
+      setUploadEdrpou('');
+      setUploadAmount('');
+      setUploadFile(null);
+      onNotify(`Файл заархівовано в ${res.data.storageKey} (SHA-256 підтверджено)`);
+      void loadVaultData();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Помилка читання файлу.');
+    } finally {
+      setUploadSubmitting(false);
+    }
+  };
+
+  const handleBuildDpsBundle = async () => {
+    setDpsLoading(true);
+    setDpsError(null);
+    const res = await buildDpsBundleOnServer({
+      locationId: dpsLocationId,
+      fromIso: dpsFromIso,
+      toIso: dpsToIso,
+    });
+    setDpsLoading(false);
+    if (!res.ok) {
+      setDpsError(res.message);
+      return;
+    }
+    setDpsResult(res.data);
+    onNotify(`Пакет для перевірки ДПС сформовано (${res.data.docsIncluded} док.)`);
+  };
+
+  return (
+    <div className="space-y-5 pb-16">
+      {/* Page Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex items-center gap-3">
+            <MobileHeaderButton onOpen={onOpenMobileMenu} />
+            <h1 className="text-[32px] md:text-[42px] font-bold tracking-[-0.02em] leading-none text-[#12141A] dark:text-white">
+              Е-Архів документів
+            </h1>
+          </div>
+          <p className="text-[13px] text-[#5D6475] dark:text-[#B8C5D9]">
+            Єдина файлова база компанії (Cloudflare R2 WORM + каталог PostgreSQL) · ретеншн 5–75 років і пакет перевірки ДПС
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => void loadVaultData()}
+            className="h-10 px-3.5 rounded-full glass-card text-[13px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1.5 cursor-pointer hover:bg-white/90 dark:hover:bg-white/15"
+            title="Оновити статус R2 та перелік файлів"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Оновити
+          </button>
+
+          {canExportDps && (
+            <button
+              type="button"
+              data-testid="vault-open-dps-bundle-btn"
+              onClick={() => {
+                setDpsResult(null);
+                setDpsError(null);
+                setDpsOpen(true);
+              }}
+              className="h-10 px-4 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
+            >
+              <FolderArchive className="w-4 h-4 shrink-0" />
+              Перевірка ДПС за 10 с (ZIP)
+            </button>
+          )}
+
+          {uploadableCategories.length > 0 && (
+            <button
+              type="button"
+              data-testid="vault-open-upload-btn"
+              onClick={() => {
+                setUploadError(null);
+                setUploadOpen(true);
+              }}
+              className="h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-4 h-4 shrink-0" />
+              Завантажити файл
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Infrastructure Readiness & Metrics Strip (Stage 1 + Stage 2 Prep) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+        <div className="glass-card rounded-[20px] p-4 space-y-1.5 min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[#5D6475] dark:text-[#A8B7CE]">
+            <span>Об’єктне сховище R2</span>
+            <Cloud className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8]" />
+          </div>
+          <div className="text-[16px] font-bold text-[#12141A] dark:text-white truncate">
+            {statusInfo?.r2Configured
+              ? statusInfo.r2Reachable
+                ? 'Cloudflare R2 підключено'
+                : 'R2 налаштовано (перевірка)'
+              : 'Режим локального прев’ю'}
+          </div>
+          <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] font-mono truncate">
+            Бакет: {statusInfo?.wormBucket ?? 'pinta-docs-worm'}
+          </div>
+        </div>
+
+        <div className="glass-card rounded-[20px] p-4 space-y-1.5 min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[#5D6475] dark:text-[#A8B7CE]">
+            <span>Каталог PostgreSQL</span>
+            <Database className="w-4 h-4 text-[#3F9B5B]" />
+          </div>
+          <div className="text-[16px] font-bold text-[#12141A] dark:text-white truncate">
+            {statusInfo?.postgresConfigured
+              ? statusInfo.postgresReachable
+                ? '4 таблиці активні'
+                : 'Очікує міграцію БД'
+              : 'Готовий до підключення БД'}
+          </div>
+          <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
+            Документів у каталозі: {statusInfo?.totalDocuments ?? docs.length}
+          </div>
+        </div>
+
+        <div className="glass-card rounded-[20px] p-4 space-y-1.5 min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[#5D6475] dark:text-[#A8B7CE]">
+            <span>Незмінність WORM</span>
+            <Lock className="w-4 h-4 text-[#7C3AED] dark:text-[#C4B5FD]" />
+          </div>
+          <div className="text-[16px] font-bold text-[#12141A] dark:text-white tabular-nums">
+            {statusInfo?.wormLockedCount ?? docs.filter((d) => d.isWormLocked).length} захищених файлів
+          </div>
+          <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9]">
+            Object Lock ({statusInfo?.wormLockMode ?? 'COMPLIANCE'}) · заборона видалення
+          </div>
+        </div>
+
+        <div className="glass-card rounded-[20px] p-4 space-y-1.5 min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[#5D6475] dark:text-[#A8B7CE]">
+            <span>Етап 2 · OCR та ДПС ZIP</span>
+            <Sparkles className="w-4 h-4 text-[#E5A924]" />
+          </div>
+          <div className="text-[16px] font-bold text-[#12141A] dark:text-white tabular-nums">
+            {statusInfo?.ocrCompletedCount ?? docs.filter((d) => d.ocrStatus === 'completed').length}{' '}
+            розпізнано
+          </div>
+          <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9]">
+            {statusInfo?.ocrAiEnabled ? 'Gemini Vision + XML-парсер' : 'XML-парсер + ДПС-пакувальник'}
+          </div>
+        </div>
+      </div>
+
+      {/* Cashier location scope notice */}
+      {cashierLocationId && (
+        <div
+          data-testid="vault-cashier-scope-banner"
+          className="rounded-[16px] bg-[#EAF3FF] dark:bg-[#004B9B]/25 border border-[#004B9B]/20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[#004B9B] dark:text-[#8CD9FA]"
+        >
+          <span className="inline-flex items-center gap-2 font-medium">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            Доступ за точкою «{currentUser.assignedOutlet}»: показані ліцензії/20-ОПП, ваші Z-звіти, накладні переміщень, прихід та ваш трудовий договір.
+          </span>
+        </div>
+      )}
+
+      {/* Filter Tabs + Search */}
+      <div className="glass-card rounded-[24px] p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveCategory('all')}
+            className={`h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              activeCategory === 'all'
+                ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                : 'bg-black/5 dark:bg-white/10 text-[#5D6475] dark:text-[#C5D2E6] hover:bg-black/10 dark:hover:bg-white/15'
+            }`}
+          >
+            <span>Усі розділи</span>
+            <span className="tabular-nums opacity-80">{categoryCounts.all ?? 0}</span>
+          </button>
+
+          {readableCategories.map((cat) => {
+            const meta = VAULT_CATEGORY_META[cat];
+            const active = activeCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                data-testid={`vault-cat-${cat}`}
+                onClick={() => setActiveCategory(cat)}
+                className={`h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                    : 'bg-black/5 dark:bg-white/10 text-[#5D6475] dark:text-[#C5D2E6] hover:bg-black/10 dark:hover:bg-white/15'
+                }`}
+              >
+                <span>{meta.shortLabel}</span>
+                <span className="tabular-nums opacity-80">{categoryCounts[cat] ?? 0}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex-1 min-w-[240px] h-10 px-3.5 rounded-full bg-white/85 dark:bg-white/10 border border-black/8 dark:border-white/15 flex items-center gap-2">
+            <Search className="w-4 h-4 text-[#8A91A3] shrink-0" />
+            <input
+              type="text"
+              data-testid="vault-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Пошук за назвою, номером, ЄДРПОУ, R2-ключем, SHA-256 або OCR-текстом…"
+              className="w-full bg-transparent text-[13px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none"
+            />
+          </div>
+
+          {!cashierLocationId && (
+            <select
+              aria-label="Фільтр за локацією"
+              value={locationFilter}
+              onChange={(e) => setLocationFilter(e.target.value as VaultLocationId | 'all')}
+              className="h-10 px-3.5 rounded-full bg-white/85 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                Усі локації компанії
+              </option>
+              <option value="center" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                Точка «Центр»
+              </option>
+              <option value="tairova" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                Точка «Таїрова»
+              </option>
+              <option value="privoz" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                Точка «Привоз»
+              </option>
+              <option value="warehouse" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                Головний склад
+              </option>
+              <option value="office" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                Офіс · Усі точки
+              </option>
+            </select>
+          )}
+        </div>
+      </div>
+
+      {/* Main Catalog Table */}
+      <div className="glass-card rounded-[24px] p-4 overflow-hidden">
+        {loadError && (
+          <div className="mb-3 rounded-[14px] bg-[#FDE8E6] dark:bg-[#D93829]/20 px-4 py-3 text-[13px] text-[#A82419] dark:text-[#FF8C82] flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+        )}
+
+        {loading && docs.length === 0 ? (
+          <div className="py-12 text-center text-[13.5px] text-[#8A91A3]">
+            Завантаження каталогу Е-Архіву…
+          </div>
+        ) : filteredDocs.length === 0 ? (
+          <div className="py-12 text-center space-y-2">
+            <Archive className="w-8 h-8 text-[#8A91A3] mx-auto" />
+            <div className="text-[14px] font-semibold text-[#12141A] dark:text-white">
+              Документів за вибраними параметрами не знайдено
+            </div>
+            <div className="text-[12.5px] text-[#8A91A3]">
+              Змініть фільтр або завантажте новий первинний чи фіскальний документ у WORM-сховище.
+            </div>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[900px]">
+              <thead>
+                <tr className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/8 dark:border-white/10">
+                  <th className="py-3 px-3 font-semibold">Документ і ключ у R2</th>
+                  <th className="py-3 px-3 font-semibold">Дата / Локація</th>
+                  <th className="py-3 px-3 font-semibold">Ретеншн WORM</th>
+                  <th className="py-3 px-3 font-semibold">Статус та OCR</th>
+                  <th className="py-3 px-3 font-semibold text-right">Дії</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-black/6 dark:divide-white/10 text-[13px]">
+                {filteredDocs.map((doc) => {
+                  const canVerify =
+                    canAccessVaultDocument(actor, doc, 'verify') &&
+                    doc.verificationStatus !== 'approved_by_owner';
+                  const canRunOcr = canAccessVaultDocument(actor, doc, 'ocr');
+                  const isBusy = busyDocId === doc.id;
+                  const meta = VAULT_CATEGORY_META[doc.docCategory];
+
+                  return (
+                    <tr
+                      key={doc.id}
+                      data-testid={`vault-row-${doc.id}`}
+                      className="hover:bg-white/60 dark:hover:bg-white/5 transition-colors"
+                    >
+                      <td className="py-3.5 px-3 align-top max-w-[360px]">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="w-8 h-8 rounded-[10px] bg-[#004B9B]/10 dark:bg-[#1FA4DC]/20 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0 mt-0.5">
+                            {doc.mimeType.includes('xml') || doc.mimeType.includes('csv') ? (
+                              <FileSpreadsheet className="w-4 h-4" />
+                            ) : (
+                              <FileText className="w-4 h-4" />
+                            )}
+                          </span>
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="font-bold text-[#12141A] dark:text-white leading-snug">
+                              {doc.title}
+                            </div>
+                            <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9]">
+                              {meta.shortLabel}
+                              {doc.documentNumber ? ` · № ${doc.documentNumber}` : ''}
+                              {doc.counterpartyName ? ` · ${doc.counterpartyName}` : ''}
+                              {typeof doc.amountUah === 'number'
+                                ? ` · ${formatCurrencyUk(doc.amountUah, 2)}`
+                                : ''}
+                            </div>
+                            <div
+                              className="text-[11px] font-mono text-[#6C788C] dark:text-[#96A8C2] truncate max-w-[310px]"
+                              title={doc.storageKey}
+                            >
+                              {doc.storageKey}
+                            </div>
+                            <div className="text-[10.5px] font-mono text-[#8A91A3] tabular-nums">
+                              SHA-256: {doc.sha256Checksum.slice(0, 14)}… ·{' '}
+                              {formatFileBytes(doc.sizeBytes)}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-3 align-top whitespace-nowrap">
+                        <div className="font-semibold text-[#12141A] dark:text-white tabular-nums">
+                          {formatDateUkFromIso(doc.documentDateIso)}
+                        </div>
+                        <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9]">
+                          {resolveLocationLabelFromVaultId(doc.locationId)}
+                        </div>
+                        {doc.counterpartyEdrpou && (
+                          <div className="text-[11px] font-mono text-[#8A91A3] tabular-nums">
+                            ЄДРПОУ: {doc.counterpartyEdrpou}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-3 align-top whitespace-nowrap">
+                        {doc.isWormLocked ? (
+                          <div className="space-y-0.5">
+                            <div className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#7C3AED] dark:text-[#C4B5FD]">
+                              <Lock className="w-3.5 h-3.5 shrink-0" />
+                              <span>WORM · {doc.wormLockMode}</span>
+                            </div>
+                            <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
+                              До {formatDateUkFromIso(doc.retentionUntilIso)}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9]">
+                            Стандарт · до {formatDateUkFromIso(doc.retentionUntilIso)}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-3 align-top">
+                        <div className="space-y-1">
+                          <div
+                            className={`text-[12px] font-semibold inline-flex items-center gap-1 ${
+                              doc.verificationStatus === 'approved_by_owner' ||
+                              doc.verificationStatus === 'verified_by_accountant'
+                                ? 'text-[#2C7B45] dark:text-[#6EE091]'
+                                : doc.verificationStatus === 'rejected'
+                                ? 'text-[#D93829]'
+                                : 'text-[#5D6475] dark:text-[#B8C5D9]'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            {formatVerificationLabel(doc.verificationStatus)}
+                          </div>
+
+                          {doc.ocrStatus === 'completed' && doc.ocrExtracted ? (
+                            <div className="text-[11.5px] text-[#004B9B] dark:text-[#7CD4F8]">
+                              OCR OK
+                              {doc.ocrExtracted.uktzedCodes.length > 0
+                                ? ` · УКТ ЗЕД ${doc.ocrExtracted.uktzedCodes.join(', ')}`
+                                : ''}
+                            </div>
+                          ) : (
+                            <div className="text-[11.5px] text-[#8A91A3]">
+                              OCR: {doc.ocrStatus === 'pending' ? 'очікує' : 'не виконано'}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-3 align-top text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-testid={`vault-download-${doc.id}`}
+                            onClick={() => void handleOpenPresigned(doc)}
+                            className="h-8 px-2.5 rounded-[10px] bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-90 disabled:opacity-50"
+                            title="Отримати тимчасове Presigned посилання (120 с)"
+                          >
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                            Відкрити
+                          </button>
+
+                          {canVerify && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              data-testid={`vault-verify-${doc.id}`}
+                              onClick={() => void handleVerifyDoc(doc)}
+                              className="h-8 px-2.5 rounded-[10px] bg-[#004B9B] hover:bg-[#063B7A] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <FileCheck2 className="w-3 h-3 shrink-0" />
+                              Верифікувати
+                            </button>
+                          )}
+
+                          {canRunOcr && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              data-testid={`vault-ocr-${doc.id}`}
+                              onClick={() => void handleRunOcr(doc)}
+                              className="h-8 px-2.5 rounded-[10px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-white dark:hover:bg-white/15 disabled:opacity-50"
+                              title="Екстрагувати ЄДРПОУ, номер, суму та УКТ ЗЕД"
+                            >
+                              <ScanText className="w-3 h-3 shrink-0" />
+                              OCR
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            data-testid={`vault-audit-${doc.id}`}
+                            onClick={() => void handleOpenInspect(doc)}
+                            className="h-8 px-2.5 rounded-[10px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#5D6475] dark:text-[#C5D2E6] text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:text-[#12141A] dark:hover:text-white"
+                            title="Історія доступу та OCR-метадані"
+                          >
+                            <History className="w-3 h-3 shrink-0" />
+                            Аудит
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Upload Modal */}
+      {uploadOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#12141A]/45 dark:bg-black/65 backdrop-blur-sm"
+            onClick={() => setUploadOpen(false)}
+          >
+            <form
+              onSubmit={handleUploadSubmit}
+              onClick={(e) => e.stopPropagation()}
+              data-testid="vault-upload-modal"
+              className="glass-card w-full max-w-[540px] rounded-[24px] p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-[12px] bg-[#004B9B]/12 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center">
+                    <Upload className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h2 className="text-[18px] font-bold text-[#12141A] dark:text-white">
+                      Завантаження документа в R2 WORM
+                    </h2>
+                    <p className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9]">
+                      Валідація сигнатури файлу, SHA-256 та автоматичний ретеншн 5–75 років
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUploadOpen(false)}
+                  aria-label="Закрити"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Категорія архіву
+                  </label>
+                  <select
+                    value={uploadCategory}
+                    onChange={(e) => {
+                      const next = e.target.value as VaultDocCategory;
+                      setUploadCategory(next);
+                      setUploadSubtype(SUBTYPE_SUGGESTIONS[next][0].value);
+                    }}
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none"
+                  >
+                    {uploadableCategories.map((cat) => (
+                      <option
+                        key={cat}
+                        value={cat}
+                        className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white"
+                      >
+                        {VAULT_CATEGORY_META[cat].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Підтип документа
+                  </label>
+                  <select
+                    value={uploadSubtype}
+                    onChange={(e) => setUploadSubtype(e.target.value)}
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none"
+                  >
+                    {SUBTYPE_SUGGESTIONS[uploadCategory].map((sub) => (
+                      <option
+                        key={sub.value}
+                        value={sub.value}
+                        className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white"
+                      >
+                        {sub.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                  Назва документа *
+                </label>
+                <input
+                  type="text"
+                  data-testid="vault-upload-title"
+                  value={uploadTitle}
+                  onChange={(e) => setUploadTitle(e.target.value)}
+                  placeholder="Напр.: Видаткова накладна № ВН-8812 від пивоварні"
+                  className="w-full h-10 px-3.5 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Номер документа
+                  </label>
+                  <input
+                    type="text"
+                    value={uploadDocNumber}
+                    onChange={(e) => setUploadDocNumber(e.target.value)}
+                    placeholder="ВН-8812"
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Дата документа
+                  </label>
+                  <input
+                    type="date"
+                    value={uploadDateIso}
+                    onChange={(e) => setUploadDateIso(e.target.value)}
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Локація / Точка
+                  </label>
+                  <select
+                    value={uploadLocationId}
+                    disabled={Boolean(cashierLocationId)}
+                    onChange={(e) => setUploadLocationId(e.target.value as VaultLocationId)}
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none disabled:opacity-75"
+                  >
+                    <option value="center" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                      Точка «Центр»
+                    </option>
+                    <option value="tairova" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                      Точка «Таїрова»
+                    </option>
+                    <option value="privoz" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                      Точка «Привоз»
+                    </option>
+                    <option value="warehouse" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                      Головний склад
+                    </option>
+                    <option value="office" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                      Офіс · Усі точки
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Контрагент
+                  </label>
+                  <input
+                    type="text"
+                    value={uploadCounterparty}
+                    onChange={(e) => setUploadCounterparty(e.target.value)}
+                    placeholder="ТОВ «Одеська Пивоварня»"
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    ЄДРПОУ / РНОКПП
+                  </label>
+                  <input
+                    type="text"
+                    value={uploadEdrpou}
+                    onChange={(e) => setUploadEdrpou(e.target.value)}
+                    placeholder="40192837"
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-mono text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Сума, грн
+                  </label>
+                  <input
+                    type="text"
+                    value={uploadAmount}
+                    onChange={(e) => setUploadAmount(e.target.value)}
+                    placeholder="18500.00"
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] tabular-nums text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-[16px] border border-dashed border-[#004B9B]/35 bg-white/75 dark:bg-white/5 p-3.5 space-y-2">
+                <label className="block text-[12.5px] font-semibold text-[#12141A] dark:text-white">
+                  Файл документа (PDF, XML, JPG, PNG, WEBP, CSV, XLSX, P7S · до 25 МБ)
+                </label>
+                <input
+                  type="file"
+                  data-testid="vault-upload-file"
+                  accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,.csv,.xlsx,.p7s"
+                  onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                  className="block w-full text-[12.5px] text-[#5D6475] dark:text-[#C5D2E6] file:mr-3 file:h-8 file:px-3 file:rounded-full file:border-0 file:bg-[#12141A] file:text-white file:text-[12px] file:font-semibold file:cursor-pointer"
+                />
+                {uploadFile && (
+                  <div className="text-[11.5px] text-[#2C7B45] dark:text-[#6EE091] font-medium">
+                    Обрано: {uploadFile.name} ({formatFileBytes(uploadFile.size)})
+                  </div>
+                )}
+              </div>
+
+              {canAccessVaultCategory(actor, uploadCategory, 'ocr') && (
+                <label className="flex items-center gap-2 text-[12.5px] text-[#12141A] dark:text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={uploadRunOcr}
+                    onChange={(e) => setUploadRunOcr(e.target.checked)}
+                    className="accent-[#004B9B]"
+                  />
+                  <span>Запустити OCR-розпізнавання реквізитів та кодів УКТ ЗЕД після завантаження</span>
+                </label>
+              )}
+
+              {uploadError && (
+                <div className="rounded-[12px] bg-[#FDE8E6] dark:bg-[#D93829]/20 px-3.5 py-2 text-[12.5px] text-[#A82419] dark:text-[#FF8C82]">
+                  {uploadError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/5 dark:border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setUploadOpen(false)}
+                  className="h-10 px-4 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white cursor-pointer"
+                >
+                  Скасувати
+                </button>
+                <button
+                  type="submit"
+                  data-testid="vault-upload-submit"
+                  disabled={uploadSubmitting}
+                  className="h-10 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  {uploadSubmitting ? 'Завантаження…' : 'Зберегти у WORM'}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
+
+      {/* 10-Second DPS Inspection Bundle Modal */}
+      {dpsOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#12141A]/45 dark:bg-black/65 backdrop-blur-sm"
+            onClick={() => setDpsOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              data-testid="vault-dps-bundle-modal"
+              className="glass-card w-full max-w-[560px] rounded-[24px] p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-[12px] bg-[#004B9B] text-white inline-flex items-center justify-center">
+                    <FolderArchive className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h2 className="text-[18px] font-bold text-[#12141A] dark:text-white">
+                      Пакет «Перевірка ДПС за 10 секунд»
+                    </h2>
+                    <p className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9]">
+                      Автоматичний ZIP-архів: 20-ОПП, алколіцензія, первинка № 496, переміщення та Z-звіти
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDpsOpen(false)}
+                  aria-label="Закрити"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Торгова точка
+                  </label>
+                  <select
+                    value={dpsLocationId}
+                    disabled={Boolean(cashierLocationId)}
+                    onChange={(e) => setDpsLocationId(e.target.value as VaultLocationId)}
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none disabled:opacity-75"
+                  >
+                    <option value="center" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                      Точка «Центр»
+                    </option>
+                    <option value="tairova" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                      Точка «Таїрова»
+                    </option>
+                    <option value="privoz" className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
+                      Точка «Привоз»
+                    </option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Період з
+                  </label>
+                  <input
+                    type="date"
+                    value={dpsFromIso}
+                    onChange={(e) => setDpsFromIso(e.target.value)}
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    по
+                  </label>
+                  <input
+                    type="date"
+                    value={dpsToIso}
+                    onChange={(e) => setDpsToIso(e.target.value)}
+                    className="w-full h-10 px-3 rounded-[12px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Checklist preview */}
+              <div className="rounded-[16px] bg-white/80 dark:bg-white/8 border border-black/8 dark:border-white/12 p-3.5 space-y-2">
+                <div className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                  Перелік комплектності для інспектора ДПС:
+                </div>
+                {(dpsResult?.checklist ?? dpsLiveChecklist).map((item) => (
+                  <div
+                    key={item.category}
+                    className="flex items-center justify-between gap-2 text-[12.5px]"
+                  >
+                    <span className="flex items-center gap-2 text-[#12141A] dark:text-white">
+                      {item.ready ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#3F9B5B] shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-[#E5A924] shrink-0" />
+                      )}
+                      {item.label}
+                    </span>
+                    <span className="font-semibold tabular-nums text-[#5D6475] dark:text-[#B8C5D9]">
+                      {item.foundCount} файл(ів)
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {dpsError && (
+                <div className="rounded-[12px] bg-[#FDE8E6] dark:bg-[#D93829]/20 px-3.5 py-2 text-[12.5px] text-[#A82419] dark:text-[#FF8C82]">
+                  {dpsError}
+                </div>
+              )}
+
+              {dpsResult && (
+                <div
+                  data-testid="vault-dps-bundle-ready"
+                  className="rounded-[16px] bg-[#E9F7EE] dark:bg-[#3F9B5B]/20 border border-[#3F9B5B]/35 p-4 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13.5px] font-bold text-[#1B5E32] dark:text-[#6EE091]">
+                      ZIP-пакет готовий ({dpsResult.docsIncluded} документів ·{' '}
+                      {formatFileBytes(dpsResult.totalBytes)})
+                    </span>
+                    <span className="text-[11px] font-mono text-[#2C7B45] dark:text-[#9AF0B5]">
+                      TTL: {dpsResult.expiresInSeconds} с
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-[#2C7B45] dark:text-[#9AF0B5] break-all">
+                    SHA-256 пакета: {dpsResult.bundleSha256}
+                  </div>
+                  <a
+                    href={dpsResult.downloadUrl}
+                    download={dpsResult.fileName}
+                    data-testid="vault-dps-download-link"
+                    className="h-10 px-4 rounded-full bg-[#1B5E32] hover:bg-[#144726] text-white text-[13px] font-semibold inline-flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    Завантажити {dpsResult.fileName}
+                  </a>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/5 dark:border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setDpsOpen(false)}
+                  className="h-10 px-4 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white cursor-pointer"
+                >
+                  Закрити
+                </button>
+                <button
+                  type="button"
+                  data-testid="vault-dps-generate-btn"
+                  disabled={dpsLoading}
+                  onClick={() => void handleBuildDpsBundle()}
+                  className="h-10 px-5 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <FolderArchive className="w-4 h-4" />
+                  {dpsLoading ? 'Збирання ZIP…' : 'Сформувати пакет ДПС'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Audit & OCR Details Modal */}
+      {inspectDoc &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#12141A]/45 dark:bg-black/65 backdrop-blur-sm"
+            onClick={() => setInspectDoc(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              data-testid="vault-inspect-modal"
+              className="glass-card w-full max-w-[600px] rounded-[24px] p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[18px] font-bold text-[#12141A] dark:text-white">
+                    {inspectDoc.title}
+                  </h2>
+                  <p className="text-[11.5px] font-mono text-[#6C788C] dark:text-[#96A8C2] break-all">
+                    {inspectDoc.storageBucket} / {inspectDoc.storageKey}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectDoc(null)}
+                  aria-label="Закрити"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* OCR Metadata Block */}
+              <div className="rounded-[16px] bg-white/80 dark:bg-white/8 border border-black/8 dark:border-white/12 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-bold text-[#12141A] dark:text-white inline-flex items-center gap-1.5">
+                    <ScanText className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8]" />
+                    OCR та структуровані реквізити (Етап 2)
+                  </span>
+                  {canAccessVaultDocument(actor, inspectDoc, 'ocr') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRunOcr(inspectDoc)}
+                      className="text-[12px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] hover:underline cursor-pointer"
+                    >
+                      Перерахувати OCR
+                    </button>
+                  )}
+                </div>
+                {inspectDoc.ocrExtracted ? (
+                  <div className="grid grid-cols-2 gap-2 text-[12px]">
+                    <div>
+                      <span className="text-[#8A91A3]">Номер:</span>{' '}
+                      <strong className="text-[#12141A] dark:text-white">
+                        {inspectDoc.ocrExtracted.documentNumber ?? '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[#8A91A3]">ЄДРПОУ:</span>{' '}
+                      <strong className="font-mono text-[#12141A] dark:text-white">
+                        {inspectDoc.ocrExtracted.counterpartyEdrpou ?? '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[#8A91A3]">Сума:</span>{' '}
+                      <strong className="tabular-nums text-[#12141A] dark:text-white">
+                        {typeof inspectDoc.ocrExtracted.amountUah === 'number'
+                          ? formatCurrencyUk(inspectDoc.ocrExtracted.amountUah, 2)
+                          : '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[#8A91A3]">Коди УКТ ЗЕД:</span>{' '}
+                      <strong className="font-mono text-[#12141A] dark:text-white">
+                        {inspectDoc.ocrExtracted.uktzedCodes.length > 0
+                          ? inspectDoc.ocrExtracted.uktzedCodes.join(', ')
+                          : 'Немає'}
+                      </strong>
+                    </div>
+                    <div className="col-span-2 text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9]">
+                      {inspectDoc.ocrExtracted.rawSummary} (точність{' '}
+                      {inspectDoc.ocrExtracted.confidencePct}%)
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[12px] text-[#8A91A3]">
+                    OCR-метадані ще не сформовано.
+                  </div>
+                )}
+              </div>
+
+              {/* Immutable Audit Trail */}
+              <div className="space-y-2">
+                <div className="text-[12.5px] font-bold text-[#12141A] dark:text-white inline-flex items-center gap-1.5">
+                  <History className="w-4 h-4 text-[#7C3AED] dark:text-[#C4B5FD]" />
+                  Журнал доступу та подій (Audit Trail)
+                </div>
+
+                {inspectLoading ? (
+                  <div className="text-[12.5px] text-[#8A91A3]">Завантаження журналу…</div>
+                ) : inspectAuditLogs.length === 0 ? (
+                  <div className="text-[12.5px] text-[#8A91A3]">Поки немає записів.</div>
+                ) : (
+                  <div className="space-y-1.5 max-h-[240px] overflow-y-auto pr-1">
+                    {inspectAuditLogs.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="rounded-[12px] bg-white/75 dark:bg-white/6 border border-black/6 dark:border-white/10 px-3 py-2 text-[12px] flex items-start justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#12141A] dark:text-white">
+                            {formatAuditActionLabel(entry.action)}
+                          </div>
+                          <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9]">
+                            {entry.actorName ?? entry.actorEmployeeId}
+                            {entry.details ? ` · ${entry.details}` : ''}
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-mono text-[#8A91A3] shrink-0 tabular-nums">
+                          {entry.createdAtIso.slice(0, 16).replace('T', ' ')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+};

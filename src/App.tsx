@@ -85,6 +85,7 @@ import {
 import {
   addEmployeeShiftOnServer,
   approveTechLossOnServer,
+  archiveTransferToVaultOnServer,
   authenticateEmployee,
   createEmployeeOnServer,
   createZReportOnServer,
@@ -129,6 +130,7 @@ import { ChatsScreen } from './screens/ChatsScreen';
 import { WarehouseScreen } from './screens/WarehouseScreen';
 import { PosScreen } from './screens/PosScreen';
 import { FinanceScreen } from './screens/FinanceScreen';
+import { VaultScreen } from './screens/VaultScreen';
 import { StaffScreen } from './screens/StaffScreen';
 import { TasksScreen } from './screens/TasksScreen';
 import { AssistantScreen } from './screens/AssistantScreen';
@@ -755,6 +757,7 @@ export default function App() {
     movedStageLabel?: string
   ) => {
     let newlyReceived: StoreTransfer | null = null;
+    const prevStageById = new Map(transfers.map((t) => [t.id, t.stage]));
     const synced = nextTransfers.map((tr) => {
       if (tr.stage === 'received' && !tr.stockApplied) {
         newlyReceived = tr;
@@ -762,6 +765,15 @@ export default function App() {
       }
       return tr;
     });
+    for (const tr of synced) {
+      const prevStage = prevStageById.get(tr.id);
+      if (
+        prevStage !== tr.stage &&
+        (tr.stage === 'in_transit' || tr.stage === 'received')
+      ) {
+        void archiveTransferToVaultOnServer(tr);
+      }
+    }
     if (newlyReceived) {
       const receivedTr = newlyReceived as StoreTransfer;
       setProducts((prev) => applyStoreTransferStock(prev, receivedTr));
@@ -773,7 +785,7 @@ export default function App() {
     setTransfers(synced);
     if (newlyReceived) {
       const receivedTr = newlyReceived as StoreTransfer;
-      showToast(`Переміщення ${receivedTr.number} прийнято · залишки перенесено`);
+      showToast(`Переміщення ${receivedTr.number} прийнято · залишки перенесено та збережено в Е-Архів`);
     } else if (movedStageLabel) {
       showToast(`Переміщення: «${movedStageLabel}»`);
     }
@@ -839,22 +851,28 @@ export default function App() {
     const target = transfers.find((t) => t.id === transferId);
     if (!target) return;
     if (nextStage === 'received' && !target.stockApplied) {
+      const updatedTarget: StoreTransfer = { ...target, stage: 'received', stockApplied: true };
       setProducts((prev) => applyStoreTransferStock(prev, target));
       setTransfers((prev) =>
         prev.map((t) =>
-          t.id === transferId ? { ...t, stage: 'received', stockApplied: true } : t
+          t.id === transferId ? updatedTarget : t
         )
       );
+      void archiveTransferToVaultOnServer(updatedTarget);
       appendLocalAndServerLog(
         'STORE_TRANSFER_RECEIVED',
         `Прийнято переміщення ${target.number} (${target.fromOutlet} → ${target.toOutlet})`
       );
-      showToast(`Переміщення ${target.number} прийнято · залишки перенесено`);
+      showToast(`Переміщення ${target.number} прийнято · залишки перенесено та заархівовано`);
       return;
     }
+    const updatedTarget: StoreTransfer = { ...target, stage: nextStage };
     setTransfers((prev) =>
-      prev.map((t) => (t.id === transferId ? { ...t, stage: nextStage } : t))
+      prev.map((t) => (t.id === transferId ? updatedTarget : t))
     );
+    if (nextStage === 'in_transit' || nextStage === 'received') {
+      void archiveTransferToVaultOnServer(updatedTarget);
+    }
     showToast(`Переміщення ${target.number}: «${getStoreTransferStageLabel(nextStage)}»`);
   };
 
@@ -1353,6 +1371,7 @@ export default function App() {
     shipments: 'Відвантаження',
     pos: 'Каса',
     finance: 'Фінанси',
+    vault: 'Е-Архів (R2 WORM)',
     staff: 'Персонал',
     tasks: 'Задачі',
     assistant: 'Асистент',
@@ -1649,10 +1668,14 @@ export default function App() {
             userAssignedOutlet={userProfile.assignedOutlet}
             onAddTransfer={(tr) => {
               const applied = tr.stage === 'received';
+              const normalizedTr: StoreTransfer = { ...tr, stockApplied: applied };
               if (applied) {
                 setProducts((prev) => applyStoreTransferStock(prev, tr));
               }
-              setTransfers((prev) => [{ ...tr, stockApplied: applied }, ...prev]);
+              setTransfers((prev) => [normalizedTr, ...prev]);
+              if (normalizedTr.stage === 'in_transit' || normalizedTr.stage === 'received') {
+                void archiveTransferToVaultOnServer(normalizedTr);
+              }
               appendLocalAndServerLog(
                 'STORE_TRANSFER_CREATED',
                 `Створено переміщення ${tr.number} (${tr.fromOutlet} → ${tr.toOutlet})`
@@ -1844,6 +1867,14 @@ export default function App() {
             onApproveTechLoss={handleApproveTechLoss}
             onExport1C={handleExport1C}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          />
+        )}
+
+        {effectiveScreen === 'vault' && (
+          <VaultScreen
+            currentUser={userProfile}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onNotify={showToast}
           />
         )}
 

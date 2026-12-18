@@ -50,6 +50,7 @@ import {
   sharedTelegramMtprotoService,
   type TelegramMtprotoService,
 } from './telegramMtproto.ts';
+import { DocumentVaultService } from './documentVault.ts';
 import {
   clearRejectedGeminiKeysForTest,
   getAiClient,
@@ -84,6 +85,12 @@ import {
   getDefaultSalaryConfigForClass,
   normalizeSalaryConfig,
 } from '../src/utils/payrollLogic.ts';
+import {
+  canAccessVaultCategory,
+  canAccessVaultDocument,
+  resolveVaultLocationId,
+  sanitizeStorageSegment,
+} from '../src/utils/documentVaultLogic.ts';
 import type {
   BeerTechLossAct,
   EmployeeClassId,
@@ -93,7 +100,11 @@ import type {
   FopTaxSystem,
   MonthlySalesPlan,
   RetailOutlet,
+  StoreTransfer,
   UserProfile,
+  VaultDocCategory,
+  VaultLocationId,
+  VaultVerificationStatus,
   ZReportRecord,
 } from '../src/types/crm.ts';
 
@@ -206,6 +217,7 @@ export interface CreateApiAppOptions {
   aiClientProvider?: () => GoogleGenAI | null;
   teamChatService?: TeamChatService;
   telegramService?: TelegramMtprotoService;
+  documentVaultService?: DocumentVaultService;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
@@ -214,6 +226,9 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   const provideAiClient = options.aiClientProvider ?? getAiClient;
   const teamChatService = options.teamChatService ?? sharedTeamChatService;
   const telegramService = options.telegramService ?? sharedTelegramMtprotoService;
+  const documentVaultService =
+    options.documentVaultService ??
+    new DocumentVaultService({ aiClientProvider: provideAiClient });
 
   // In-memory server-authoritative FOP-3 WORM ledger, legal config, and staff payroll state (per app instance)
   let serverFopConfig: FopEntityConfig = { ...DEFAULT_FOP_ENTITY_CONFIG };
@@ -231,9 +246,30 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   app.disable('x-powered-by');
 
   const apiPrefixes = ['/api', '/ai', '/auth', '/assistant'];
+  const VAULT_UPLOAD_MAX_JSON_BYTES = 35 * 1024 * 1024;
+  const defaultSizeGuard = enforceMaxPayloadBytes(DEFAULT_MAX_BYTES);
+  const vaultUploadSizeGuard = enforceMaxPayloadBytes(VAULT_UPLOAD_MAX_JSON_BYTES);
+  const defaultJsonParser = express.json({
+    limit: DEFAULT_JSON_BODY_LIMIT,
+    strict: true,
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+    },
+  });
+  const vaultUploadJsonParser = express.json({
+    limit: '35mb',
+    strict: true,
+  });
 
   app.use(apiPrefixes, securityHeadersMiddleware);
-  app.use(apiPrefixes, enforceMaxPayloadBytes(DEFAULT_MAX_BYTES));
+  app.use(apiPrefixes, (req, res, next) => {
+    const cleanPath = (req.originalUrl || req.url).split('?')[0].replace(/\/+$/, '');
+    if (cleanPath === '/api/vault/upload' && req.method.toUpperCase() === 'POST') {
+      vaultUploadSizeGuard(req, res, next);
+      return;
+    }
+    defaultSizeGuard(req, res, next);
+  });
   app.use(apiPrefixes, requireJsonContentType);
   app.use(apiPrefixes, (req, res, next) => {
     const cleanPath = (req.originalUrl || req.url).split('?')[0].replace(/\/+$/, '');
@@ -247,16 +283,14 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
     validateOriginAndCsrf(req, res, next);
   });
-  app.use(
-    apiPrefixes,
-    express.json({
-      limit: DEFAULT_JSON_BODY_LIMIT,
-      strict: true,
-      verify: (req, _res, buf) => {
-        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
-      },
-    })
-  );
+  app.use(apiPrefixes, (req, res, next) => {
+    const cleanPath = (req.originalUrl || req.url).split('?')[0].replace(/\/+$/, '');
+    if (cleanPath === '/api/vault/upload' && req.method.toUpperCase() === 'POST') {
+      vaultUploadJsonParser(req, res, next);
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
   app.use(apiPrefixes, prototypePollutionGuard);
 
   // Маршрути автентифікації та сесії
@@ -866,7 +900,7 @@ ${envSnapshotText}${wsSnapshotText}
     }
   });
 
-  app.post('/api/erp/z-reports', requireAuthSession, (req: AuthenticatedRequest, res, next) => {
+  app.post('/api/erp/z-reports', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
     try {
       const session = req.authSession;
       if (!session) {
@@ -992,6 +1026,16 @@ ${envSnapshotText}${wsSnapshotText}
       };
 
       serverZReports.unshift(record);
+      await documentVaultService
+        .archiveZReport(record, {
+          employeeId: employee.employeeId,
+          classId: employee.classId,
+          assignedOutlet: employee.assignedOutlet,
+          name: employee.fullName,
+        })
+        .catch((err) => {
+          console.warn(formatRedactedServerLog('vault-zreport-autoarchive', err));
+        });
       return res.status(201).json({ ok: true, data: record });
     } catch (error) {
       next(error);
@@ -1690,6 +1734,588 @@ ${envSnapshotText}${wsSnapshotText}
         };
         serverShiftCashRecords.push(record);
         return res.status(201).json({ ok: true, data: record });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // =========================================================================
+  // Company Document Vault (Cloudflare R2 WORM + PostgreSQL Catalog + Stage 2 Prep)
+  // =========================================================================
+  const VAULT_CATEGORIES: VaultDocCategory[] = [
+    'license',
+    'z_report',
+    'tax_report',
+    'primary_496',
+    'transfer',
+    'bank',
+    'hr',
+    'operational',
+  ];
+  const VAULT_LOCATIONS: VaultLocationId[] = ['office', 'warehouse', 'center', 'tairova', 'privoz'];
+
+  const resolveVaultActor = (session: NonNullable<AuthenticatedRequest['authSession']>) => {
+    const emp = authService.getEmployeeById(session.employeeId);
+    return {
+      employeeId: session.employeeId,
+      classId: session.classId,
+      assignedOutlet: emp?.assignedOutlet,
+      name: emp?.fullName ?? session.employeeId,
+    };
+  };
+
+  app.get('/api/vault/status', requireAuthSession, async (_req: AuthenticatedRequest, res, next) => {
+    try {
+      const status = await documentVaultService.getStatus();
+      return res.json({ ok: true, data: status });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/vault/documents', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const actor = resolveVaultActor(session);
+      const rawCat = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+      const rawLoc = typeof req.query.locationId === 'string' ? req.query.locationId.trim() : '';
+      const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : '';
+      const edrpou = typeof req.query.edrpou === 'string' ? req.query.edrpou.slice(0, 20) : '';
+      const fromIso =
+        typeof req.query.fromIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.fromIso)
+          ? req.query.fromIso
+          : undefined;
+      const toIso =
+        typeof req.query.toIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.toIso)
+          ? req.query.toIso
+          : undefined;
+
+      const category = VAULT_CATEGORIES.includes(rawCat as VaultDocCategory)
+        ? (rawCat as VaultDocCategory)
+        : undefined;
+      const locationId = VAULT_LOCATIONS.includes(rawLoc as VaultLocationId)
+        ? (rawLoc as VaultLocationId)
+        : undefined;
+
+      const docs = await documentVaultService.listDocuments(actor, {
+        category,
+        locationId,
+        search,
+        edrpou,
+        fromIso,
+        toIso,
+      });
+      return res.json({ ok: true, data: docs });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/vault/upload', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const actor = resolveVaultActor(session);
+
+      const body = validateStrictObject<{
+        docCategory: VaultDocCategory;
+        docSubtype: string;
+        title: string;
+        documentNumber?: string;
+        documentDateIso: string;
+        locationId?: VaultLocationId;
+        counterpartyName?: string;
+        counterpartyEdrpou?: string;
+        amountUah?: number;
+        fileName: string;
+        mimeType: string;
+        fileBase64: string;
+        tags?: string[];
+        runOcr?: boolean;
+      }>(req.body, {
+        docCategory: { type: 'enum', required: true, values: VAULT_CATEGORIES },
+        docSubtype: { type: 'string', required: true, minLength: 2, maxLength: 60 },
+        title: { type: 'string', required: true, minLength: 2, maxLength: 220 },
+        documentNumber: { type: 'string', required: false, minLength: 0, maxLength: 60 },
+        documentDateIso: { type: 'string', required: true, minLength: 10, maxLength: 10 },
+        locationId: { type: 'enum', required: false, values: VAULT_LOCATIONS },
+        counterpartyName: { type: 'string', required: false, minLength: 0, maxLength: 160 },
+        counterpartyEdrpou: { type: 'string', required: false, minLength: 0, maxLength: 12 },
+        amountUah: { type: 'number', required: false, min: 0, max: 100_000_000 },
+        fileName: { type: 'string', required: true, minLength: 3, maxLength: 180 },
+        mimeType: { type: 'string', required: true, minLength: 3, maxLength: 120 },
+        fileBase64: { type: 'string', required: true, minLength: 4, maxLength: 34_500_000 },
+        tags: {
+          type: 'custom',
+          required: false,
+          validate: (v) =>
+            Array.isArray(v)
+              ? v
+                  .filter((item): item is string => typeof item === 'string')
+                  .map((s) => s.trim().slice(0, 40))
+                  .slice(0, 12)
+              : [],
+        },
+        runOcr: { type: 'boolean', required: false },
+      });
+
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(body.documentDateIso)) {
+        throw new AppSecurityError(400, 'INVALID_DATE', 'Некоректний формат дати (YYYY-MM-DD).');
+      }
+      if (!canAccessVaultCategory(actor, body.docCategory, 'upload')) {
+        throw new AppSecurityError(
+          403,
+          'FORBIDDEN_VAULT_CATEGORY',
+          'Ваш клас доступу не має права завантажувати документи у цю категорію архіву.'
+        );
+      }
+
+      const resolvedLocationId: VaultLocationId =
+        actor.classId === 'cashier'
+          ? resolveVaultLocationId(actor.assignedOutlet)
+          : actor.classId === 'warehouse_keeper'
+          ? 'warehouse'
+          : body.locationId ?? 'office';
+
+      const created = await documentVaultService.uploadDocument({
+        actor,
+        docCategory: body.docCategory,
+        docSubtype: body.docSubtype,
+        title: body.title,
+        documentNumber: body.documentNumber,
+        documentDateIso: body.documentDateIso,
+        fopRnokpp: serverFopConfig.rnokpp,
+        locationId: resolvedLocationId,
+        counterpartyName: body.counterpartyName,
+        counterpartyEdrpou: body.counterpartyEdrpou,
+        amountUah: body.amountUah,
+        fileName: body.fileName,
+        mimeType: body.mimeType,
+        fileBase64: body.fileBase64,
+        tags: body.tags,
+        runOcr: body.runOcr,
+        ipAddress: req.ip,
+      });
+      return res.status(201).json({ ok: true, data: created });
+    } catch (error) {
+      if (error instanceof AppSecurityError) {
+        next(error);
+        return;
+      }
+      next(
+        new AppSecurityError(
+          400,
+          'VAULT_UPLOAD_REJECTED',
+          error instanceof Error ? error.message : 'Не вдалося зберегти документ в архіві.'
+        )
+      );
+    }
+  });
+
+  app.post(
+    '/api/vault/presign-upload',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const body = validateStrictObject<{
+          docCategory: VaultDocCategory;
+          docSubtype: string;
+          title: string;
+          documentNumber?: string;
+          documentDateIso: string;
+          locationId?: VaultLocationId;
+          fileName: string;
+          mimeType: string;
+          sizeBytes: number;
+        }>(req.body, {
+          docCategory: { type: 'enum', required: true, values: VAULT_CATEGORIES },
+          docSubtype: { type: 'string', required: true, minLength: 2, maxLength: 60 },
+          title: { type: 'string', required: true, minLength: 2, maxLength: 220 },
+          documentNumber: { type: 'string', required: false, minLength: 0, maxLength: 60 },
+          documentDateIso: { type: 'string', required: true, minLength: 10, maxLength: 10 },
+          locationId: { type: 'enum', required: false, values: VAULT_LOCATIONS },
+          fileName: { type: 'string', required: true, minLength: 3, maxLength: 180 },
+          mimeType: { type: 'string', required: true, minLength: 3, maxLength: 120 },
+          sizeBytes: { type: 'number', required: true, min: 1, max: 25 * 1024 * 1024 },
+        });
+
+        if (!canAccessVaultCategory(actor, body.docCategory, 'upload')) {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_VAULT_CATEGORY',
+            'Ваш клас доступу не має права завантажувати документи у цю категорію.'
+          );
+        }
+
+        const resolvedLocationId: VaultLocationId =
+          actor.classId === 'cashier'
+            ? resolveVaultLocationId(actor.assignedOutlet)
+            : actor.classId === 'warehouse_keeper'
+            ? 'warehouse'
+            : body.locationId ?? 'office';
+
+        const result = await documentVaultService.createPresignedUpload({
+          actor,
+          docCategory: body.docCategory,
+          docSubtype: body.docSubtype,
+          title: body.title,
+          documentNumber: body.documentNumber,
+          documentDateIso: body.documentDateIso,
+          fopRnokpp: serverFopConfig.rnokpp,
+          locationId: resolvedLocationId,
+          fileName: body.fileName,
+          mimeType: body.mimeType,
+          sizeBytes: body.sizeBytes,
+        });
+        return res.status(201).json({ ok: true, data: result });
+      } catch (error) {
+        if (error instanceof AppSecurityError) {
+          next(error);
+          return;
+        }
+        next(
+          new AppSecurityError(
+            400,
+            'PRESIGN_UPLOAD_FAILED',
+            error instanceof Error ? error.message : 'Помилка підготовки завантаження.'
+          )
+        );
+      }
+    }
+  );
+
+  app.post(
+    '/api/vault/documents/:id/confirm-upload',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const doc = await documentVaultService.confirmPresignedUpload(
+          String(req.params.id ?? '').trim(),
+          actor
+        );
+        return res.json({ ok: true, data: doc });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  app.post(
+    '/api/vault/documents/:id/presign-download',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const docId = String(req.params.id ?? '').trim();
+        const doc = documentVaultService.getDocumentById(docId);
+        if (!doc) {
+          throw new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено в каталозі.');
+        }
+        if (!canAccessVaultDocument(actor, doc, 'read')) {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_VAULT_ACCESS',
+            'У вас немає доступу до цього документа за матрицею RBAC.'
+          );
+        }
+
+        const body = validateStrictObject<{ ttlSeconds?: number }>(req.body ?? {}, {
+          ttlSeconds: { type: 'number', required: false, min: 60, max: 300 },
+        });
+        const presigned = await documentVaultService.createPresignedDownload({
+          documentId: docId,
+          actor,
+          ttlSeconds: body.ttlSeconds,
+          ipAddress: req.ip,
+        });
+        return res.json({ ok: true, data: presigned });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  app.get('/api/vault/objects/:token', async (req, res, next) => {
+    try {
+      const token = String(req.params.token ?? '').trim();
+      const obj = await documentVaultService.resolveSignedObjectBytes(token);
+      if (!obj) {
+        throw new AppSecurityError(
+          403,
+          'INVALID_OR_EXPIRED_PRESIGNED_URL',
+          'Одноразове підписане посилання недійсне або строк його дії (60–300с) вичерпано.'
+        );
+      }
+      const safeFileName = sanitizeStorageSegment(obj.fileName, 'document.bin');
+      res.setHeader('Content-Type', obj.mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      return res.send(obj.buffer);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post(
+    '/api/vault/documents/:id/verify',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const docId = String(req.params.id ?? '').trim();
+        const doc = documentVaultService.getDocumentById(docId);
+        if (!doc) {
+          throw new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.');
+        }
+        if (!canAccessVaultDocument(actor, doc, 'verify')) {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_VAULT_VERIFY',
+            'Верифікувати документи цієї категорії може лише Бухгалтер або Власник.'
+          );
+        }
+
+        const body = validateStrictObject<{ status: VaultVerificationStatus }>(req.body, {
+          status: {
+            type: 'enum',
+            required: true,
+            values: ['verified_by_accountant', 'approved_by_owner', 'rejected'],
+          },
+        });
+        if (body.status === 'approved_by_owner' && session.classId !== 'owner') {
+          throw new AppSecurityError(
+            403,
+            'OWNER_APPROVAL_REQUIRED',
+            'Фінальне затвердження «Затверджено Власником» доступне лише Власнику.'
+          );
+        }
+
+        const updated = await documentVaultService.verifyDocument({
+          documentId: docId,
+          status: body.status,
+          actor,
+          ipAddress: req.ip,
+        });
+        return res.json({ ok: true, data: updated });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  app.post(
+    '/api/vault/documents/:id/ocr',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const docId = String(req.params.id ?? '').trim();
+        const doc = documentVaultService.getDocumentById(docId);
+        if (!doc) {
+          throw new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.');
+        }
+        if (!canAccessVaultDocument(actor, doc, 'ocr') && session.classId !== 'owner') {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_VAULT_OCR',
+            'Запуск OCR-розпізнавання доступний Бухгалтеру, Керівнику або Власнику.'
+          );
+        }
+        const updated = await documentVaultService.runOcrExtraction(docId, actor, req.ip);
+        return res.json({ ok: true, data: updated });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  app.get(
+    '/api/vault/documents/:id/audit',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const docId = String(req.params.id ?? '').trim();
+        const doc = documentVaultService.getDocumentById(docId);
+        if (!doc) {
+          throw new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.');
+        }
+        if (!canAccessVaultDocument(actor, doc, 'read')) {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_VAULT_ACCESS',
+            'Недостатньо прав для перегляду аудит-логу документа.'
+          );
+        }
+        const logs = await documentVaultService.getAuditLogsForDocument(docId, actor);
+        return res.json({ ok: true, data: logs });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Strict WORM protection: Compliance/Governance locked documents can NEVER be deleted, even by Owner
+  app.delete(
+    '/api/vault/documents/:id',
+    requireAuthSession,
+    (req: AuthenticatedRequest, _res, next) => {
+      const doc = documentVaultService.getDocumentById(String(req.params.id ?? '').trim());
+      if (!doc) {
+        next(new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.'));
+        return;
+      }
+      if (doc.isWormLocked) {
+        next(
+          new AppSecurityError(
+            403,
+            'WORM_IMMUTABLE_RETENTION',
+            `Документ захищений режимом WORM (${doc.wormLockMode}) на R2 до ${doc.retentionUntilIso}. Видалення суворо заборонено.`
+          )
+        );
+        return;
+      }
+      next(
+        new AppSecurityError(
+          403,
+          'VAULT_ARCHIVE_ONLY',
+          'Файли електронного архіву зберігаються у режимі постійного журналу; ручне видалення вимкнено.'
+        )
+      );
+    }
+  );
+
+  // Stage-2 Prep: 10-second DPS Inspection Bundle (ZIP with manifest + licenses + 496 + transfers + Z-reports)
+  app.post(
+    '/api/vault/dps-bundle',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (
+          session.classId !== 'owner' &&
+          session.classId !== 'accountant' &&
+          session.classId !== 'cashier'
+        ) {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_ROLE',
+            'Формування пакета перевірки ДПС доступне Касиру (по своїй точці), Бухгалтеру або Власнику.'
+          );
+        }
+        const actor = resolveVaultActor(session);
+        const body = validateStrictObject<{
+          locationId: VaultLocationId;
+          fromIso: string;
+          toIso: string;
+        }>(req.body, {
+          locationId: { type: 'enum', required: true, values: ['center', 'tairova', 'privoz'] },
+          fromIso: { type: 'string', required: true, minLength: 10, maxLength: 10 },
+          toIso: { type: 'string', required: true, minLength: 10, maxLength: 10 },
+        });
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(body.fromIso) || !/^\d{4}-\d{2}-\d{2}$/.test(body.toIso)) {
+          throw new AppSecurityError(400, 'INVALID_DATE_RANGE', 'Некоректний період дат (YYYY-MM-DD).');
+        }
+        if (actor.classId === 'cashier') {
+          const ownLocationId = resolveVaultLocationId(actor.assignedOutlet);
+          if (body.locationId !== ownLocationId) {
+            throw new AppSecurityError(
+              403,
+              'FORBIDDEN_OUTLET_SCOPE',
+              'Касир може формувати пакет перевірки ДПС лише для своєї торгової точки.'
+            );
+          }
+        }
+
+        const bundle = await documentVaultService.buildDpsInspectBundle({
+          actor,
+          locationId: body.locationId,
+          fromIso: body.fromIso,
+          toIso: body.toIso,
+          ipAddress: req.ip,
+        });
+        return res.json({ ok: true, data: bundle });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Auto-archival endpoint for Store Transfers (called automatically when transfer hits 'in_transit' or 'received')
+  app.post(
+    '/api/erp/transfers/archive',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const body = validateStrictObject<{ transfer: StoreTransfer }>(req.body, {
+          transfer: {
+            type: 'custom',
+            required: true,
+            validate: (v) => {
+              if (!v || typeof v !== 'object' || Array.isArray(v)) {
+                throw new AppSecurityError(400, 'INVALID_TRANSFER', 'Некоректні дані переміщення.');
+              }
+              const obj = v as Record<string, unknown>;
+              if (
+                typeof obj.id !== 'string' ||
+                typeof obj.number !== 'string' ||
+                !Array.isArray(obj.items)
+              ) {
+                throw new AppSecurityError(400, 'INVALID_TRANSFER', 'Відсутні обов’язкові поля переміщення.');
+              }
+              return v as StoreTransfer;
+            },
+          },
+        });
+
+        const archived = await documentVaultService.archiveTransferWaybill(
+          body.transfer,
+          serverFopConfig.rnokpp,
+          actor
+        );
+        return res.status(201).json({ ok: true, data: archived });
       } catch (error) {
         next(error);
       }

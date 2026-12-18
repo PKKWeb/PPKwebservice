@@ -785,5 +785,220 @@ test('Staff & Payroll RBAC enforces Owner/Manager access and isolates personal s
   });
 });
 
+test('Document Vault R2/WORM API enforces RBAC, magic-bytes validation, WORM delete protection, and Stage-2 ZIP/OCR prep', async () => {
+  await withTestServer(async (baseUrl) => {
+    const baseHeaders = {
+      Origin: baseUrl,
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+
+    const loginAs = async (employeeId: string): Promise<string> => {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({ selectedEmployeeId: employeeId, password: '' }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { accessToken: string };
+      return body.accessToken;
+    };
+
+    const ownerToken = await loginAs('emp-1'); // Власник
+    const managerToken = await loginAs('emp-2'); // Керівник
+    const warehouseToken = await loginAs('emp-3'); // Комірник
+    const cashierCenterToken = await loginAs('emp-4'); // Касир Центр
+    const accountantToken = await loginAs('emp-5'); // Бухгалтер
+
+    // 1. Status endpoint reports Stage 1 & Stage 2 readiness
+    const statusRes = await fetch(`${baseUrl}/api/vault/status`, {
+      headers: { ...baseHeaders, Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json()) as {
+      ok: boolean;
+      data: { stage1Ready: boolean; stage2PrepReady: boolean; totalDocuments: number };
+    };
+    assert.equal(statusJson.data.stage1Ready, true);
+    assert.equal(statusJson.data.stage2PrepReady, true);
+    assert.ok(statusJson.data.totalDocuments >= 4);
+
+    // 2. Cashier list is strictly scoped (no tax_report or bank, no other outlet Z-reports)
+    const cashierDocsRes = await fetch(`${baseUrl}/api/vault/documents`, {
+      headers: { ...baseHeaders, Authorization: `Bearer ${cashierCenterToken}` },
+    });
+    assert.equal(cashierDocsRes.status, 200);
+    const cashierDocsJson = (await cashierDocsRes.json()) as {
+      data: Array<{ id: string; docCategory: string; locationId: string }>;
+    };
+    assert.ok(
+      cashierDocsJson.data.every(
+        (d) =>
+          d.docCategory !== 'tax_report' &&
+          d.docCategory !== 'bank' &&
+          (d.docCategory !== 'z_report' || d.locationId === 'center')
+      )
+    );
+
+    // 3. Upload rejects spoofed PDF magic bytes (e.g., HTML masquerading as application/pdf)
+    const spoofRes = await fetch(`${baseUrl}/api/vault/upload`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${accountantToken}` },
+      body: JSON.stringify({
+        docCategory: 'primary_496',
+        docSubtype: 'supplier_invoice',
+        title: 'Підроблений PDF',
+        documentDateIso: '2026-03-11',
+        locationId: 'warehouse',
+        fileName: 'fake.pdf',
+        mimeType: 'application/pdf',
+        fileBase64: Buffer.from('<script>alert(1)</script>', 'utf8').toString('base64'),
+      }),
+    });
+    assert.equal(spoofRes.status, 400);
+
+    // 4. Warehouse keeper cannot upload to tax_report (403 RBAC)
+    const whTaxRes = await fetch(`${baseUrl}/api/vault/upload`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${warehouseToken}` },
+      body: JSON.stringify({
+        docCategory: 'tax_report',
+        docSubtype: 'single_tax_quarterly',
+        title: 'Неавторизована декларація',
+        documentDateIso: '2026-03-11',
+        locationId: 'office',
+        fileName: 'decl.xml',
+        mimeType: 'application/xml',
+        fileBase64: Buffer.from('<?xml version="1.0"?><DECLAR/>', 'utf8').toString('base64'),
+      }),
+    });
+    assert.equal(whTaxRes.status, 403);
+
+    // 5. Accountant uploads valid XML primary invoice with auto-OCR & WORM lock
+    const sampleInvoiceXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Invoice>
+  <DocumentNumber>ВН-9942</DocumentNumber>
+  <Date>2026-03-12</Date>
+  <Supplier Name="ТОВ Одеська Пивоварня" EDRPOU="40192837"/>
+  <Item UKTZED="2203 00 01 00" Qty="120"/>
+  <TotalAmountUah>18450.00</TotalAmountUah>
+</Invoice>`;
+
+    const validUploadRes = await fetch(`${baseUrl}/api/vault/upload`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${accountantToken}` },
+      body: JSON.stringify({
+        docCategory: 'primary_496',
+        docSubtype: 'supplier_invoice',
+        title: 'Видаткова накладна ВН-9942',
+        documentNumber: 'ВН-9942',
+        documentDateIso: '2026-03-12',
+        locationId: 'warehouse',
+        counterpartyName: 'ТОВ Одеська Пивоварня',
+        counterpartyEdrpou: '40192837',
+        amountUah: 18450,
+        fileName: 'VN-9942.xml',
+        mimeType: 'application/xml',
+        fileBase64: Buffer.from(sampleInvoiceXml, 'utf8').toString('base64'),
+        runOcr: true,
+      }),
+    });
+    assert.equal(validUploadRes.status, 201);
+    const uploadedJson = (await validUploadRes.json()) as {
+      data: {
+        id: string;
+        isWormLocked: boolean;
+        ocrStatus: string;
+        ocrExtracted?: { uktzedCodes: string[]; counterpartyEdrpou?: string };
+      };
+    };
+    const docId = uploadedJson.data.id;
+    assert.equal(uploadedJson.data.isWormLocked, true);
+    assert.equal(uploadedJson.data.ocrStatus, 'completed');
+    assert.equal(uploadedJson.data.ocrExtracted?.counterpartyEdrpou, '40192837');
+    assert.ok(uploadedJson.data.ocrExtracted?.uktzedCodes.includes('2203000100'));
+
+    // 6. Presigned URL generation + safe download with nosniff/CSP headers + audit trail
+    const presignRes = await fetch(`${baseUrl}/api/vault/documents/${docId}/presign-download`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${accountantToken}` },
+      body: JSON.stringify({ ttlSeconds: 120 }),
+    });
+    assert.equal(presignRes.status, 200);
+    const presignJson = (await presignRes.json()) as {
+      data: { url: string; expiresInSeconds: number };
+    };
+    assert.equal(presignJson.data.expiresInSeconds, 120);
+
+    const downloadRes = await fetch(`${baseUrl}${presignJson.data.url}`);
+    assert.equal(downloadRes.status, 200);
+    assert.equal(downloadRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(downloadRes.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+
+    const tamperedDownloadRes = await fetch(`${baseUrl}${presignJson.data.url}tampered`);
+    assert.equal(tamperedDownloadRes.status, 403);
+
+    // 7. WORM deletion is strictly blocked (403 WORM_IMMUTABLE_RETENTION) even for Owner
+    const deleteDocRes = await fetch(`${baseUrl}/api/vault/documents/${docId}`, {
+      method: 'DELETE',
+      headers: { ...baseHeaders, Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(deleteDocRes.status, 403);
+    const deleteDocJson = (await deleteDocRes.json()) as {
+      code?: string;
+      error?: string;
+      message?: string;
+    };
+    assert.equal(deleteDocJson.code ?? deleteDocJson.error, 'WORM_IMMUTABLE_RETENTION');
+
+    // 8. Stage-2 DPS 10-second ZIP bundle: Manager blocked (403), Cashier allowed for own outlet
+    const mgrBundleRes = await fetch(`${baseUrl}/api/vault/dps-bundle`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({
+        locationId: 'center',
+        fromIso: '2026-01-01',
+        toIso: '2026-12-31',
+      }),
+    });
+    assert.equal(mgrBundleRes.status, 403);
+
+    const cashierBundleRes = await fetch(`${baseUrl}/api/vault/dps-bundle`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${cashierCenterToken}` },
+      body: JSON.stringify({
+        locationId: 'tairova', // Cashier cannot inspect other outlet — server enforces center or rejects
+        fromIso: '2026-01-01',
+        toIso: '2026-12-31',
+      }),
+    });
+    assert.equal(cashierBundleRes.status, 403);
+
+    const validBundleRes = await fetch(`${baseUrl}/api/vault/dps-bundle`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${cashierCenterToken}` },
+      body: JSON.stringify({
+        locationId: 'center',
+        fromIso: '2026-01-01',
+        toIso: '2026-12-31',
+      }),
+    });
+    assert.equal(validBundleRes.status, 200);
+    const bundleJson = (await validBundleRes.json()) as {
+      data: { downloadUrl: string; docsIncluded: number; bundleSha256: string };
+    };
+    assert.ok(bundleJson.data.docsIncluded >= 3);
+    assert.equal(bundleJson.data.bundleSha256.length, 64);
+
+    const zipRes = await fetch(`${baseUrl}${bundleJson.data.downloadUrl}`);
+    assert.equal(zipRes.status, 200);
+    const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+    // PKZIP local header signature PK\x03\x04
+    assert.equal(zipBuf.subarray(0, 4).toString('hex'), '504b0304');
+    assert.ok(zipBuf.toString('utf8').includes('00_INDEX_MANIFEST.json'));
+  });
+});
+
+
 
 

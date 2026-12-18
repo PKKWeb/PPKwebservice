@@ -789,4 +789,283 @@ export async function addEmployeeShiftOnServer(payload: {
   }
 }
 
+export async function fetchVaultStatusFromServer(): Promise<
+  import('../src/types/crm').VaultStatusInfo | null
+> {
+  try {
+    const res = await fetch('/api/vault/status', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultStatusInfo;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchVaultDocumentsFromServer(filters?: {
+  category?: import('../src/types/crm').VaultDocCategory;
+  locationId?: import('../src/types/crm').VaultLocationId;
+  search?: string;
+  edrpou?: string;
+}): Promise<import('../src/types/crm').VaultDocumentRecord[] | null> {
+  try {
+    const qs = new URLSearchParams();
+    if (filters?.category) qs.set('category', filters.category);
+    if (filters?.locationId) qs.set('locationId', filters.locationId);
+    if (filters?.search) qs.set('search', filters.search);
+    if (filters?.edrpou) qs.set('edrpou', filters.edrpou);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(`/api/vault/documents${suffix}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultDocumentRecord[];
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadVaultDocumentOnServer(payload: {
+  docCategory: import('../src/types/crm').VaultDocCategory;
+  docSubtype: string;
+  title: string;
+  documentNumber?: string;
+  documentDateIso: string;
+  locationId?: import('../src/types/crm').VaultLocationId;
+  counterpartyName?: string;
+  counterpartyEdrpou?: string;
+  amountUah?: number;
+  fileName: string;
+  mimeType: string;
+  fileBase64: string;
+  tags?: string[];
+  runOcr?: boolean;
+}): Promise<
+  | { ok: true; data: import('../src/types/crm').VaultDocumentRecord }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch('/api/vault/upload', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultDocumentRecord;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося завантажити файл у сховище.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при завантаженні документа.' };
+  }
+}
+
+export async function requestVaultPresignedDownload(
+  documentId: string,
+  ttlSeconds = 120
+): Promise<
+  | {
+      ok: true;
+      data: {
+        url: string;
+        expiresInSeconds: number;
+        expiresAtIso: string;
+        mode: 'cloudflare_r2' | 'local_preview';
+        fileName: string;
+        mimeType: string;
+      };
+    }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(`/api/vault/documents/${encodeURIComponent(documentId)}/presign-download`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ ttlSeconds }),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: {
+        url: string;
+        expiresInSeconds: number;
+        expiresAtIso: string;
+        mode: 'cloudflare_r2' | 'local_preview';
+        fileName: string;
+        mimeType: string;
+      };
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося отримати підписане посилання.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при запиті Presigned URL.' };
+  }
+}
+
+export async function verifyVaultDocumentOnServer(
+  documentId: string,
+  status: import('../src/types/crm').VaultVerificationStatus
+): Promise<
+  | { ok: true; data: import('../src/types/crm').VaultDocumentRecord }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(`/api/vault/documents/${encodeURIComponent(documentId)}/verify`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ status }),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultDocumentRecord;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося оновити статус верифікації.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при верифікації документа.' };
+  }
+}
+
+export async function runVaultOcrOnServer(
+  documentId: string
+): Promise<
+  | { ok: true; data: import('../src/types/crm').VaultDocumentRecord }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(`/api/vault/documents/${encodeURIComponent(documentId)}/ocr`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({}),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultDocumentRecord;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося виконати OCR-розпізнавання.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при запуску OCR.' };
+  }
+}
+
+export async function fetchVaultAuditLogsFromServer(
+  documentId: string
+): Promise<import('../src/types/crm').VaultAuditLogEntry[] | null> {
+  try {
+    const res = await fetch(`/api/vault/documents/${encodeURIComponent(documentId)}/audit`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultAuditLogEntry[];
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function buildDpsBundleOnServer(payload: {
+  locationId: import('../src/types/crm').VaultLocationId;
+  fromIso: string;
+  toIso: string;
+}): Promise<
+  | {
+      ok: true;
+      data: {
+        fileName: string;
+        downloadUrl: string;
+        expiresInSeconds: number;
+        docsIncluded: number;
+        totalBytes: number;
+        bundleSha256: string;
+        checklist: import('../src/types/crm').DpsBundleChecklistItem[];
+      };
+    }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch('/api/vault/dps-bundle', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: {
+        fileName: string;
+        downloadUrl: string;
+        expiresInSeconds: number;
+        docsIncluded: number;
+        totalBytes: number;
+        bundleSha256: string;
+        checklist: import('../src/types/crm').DpsBundleChecklistItem[];
+      };
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося сформувати пакет для перевірки ДПС.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при формуванні ZIP-пакета ДПС.' };
+  }
+}
+
+export async function archiveTransferToVaultOnServer(
+  transfer: import('../src/types/crm').StoreTransfer
+): Promise<import('../src/types/crm').VaultDocumentRecord | null> {
+  try {
+    const res = await fetch('/api/erp/transfers/archive', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ transfer }),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultDocumentRecord;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+
 

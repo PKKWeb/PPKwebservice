@@ -42,6 +42,7 @@ const SCREEN_LABELS: Record<NavScreenId, string> = {
   warehouse: 'Склад',
   pos: 'Каса',
   finance: 'Фінанси',
+  vault: 'Е-Архів',
   staff: 'Персонал',
   tasks: 'Задачі',
   assistant: 'Асистент',
@@ -590,7 +591,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </h3>
                 </div>
                 <span className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
-                  Доступно {classDefinition.allowedScreens.length} з 15 модулів
+                  Доступно {classDefinition.allowedScreens.length} з 16 модулів
                 </span>
               </div>
 
