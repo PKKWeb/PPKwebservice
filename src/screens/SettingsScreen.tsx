@@ -319,14 +319,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 </div>
 
                                 <div className="flex items-center gap-1.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenEmployeeChat(emp.telegramThreadId)}
-                                    className="h-8 px-2.5 rounded-full bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1 cursor-pointer hover:bg-white dark:hover:bg-white/15"
-                                  >
-                                    <Send className="w-3 h-3 text-[#004B9B] dark:text-[#7CD4F8]" />
-                                    <span>Telegram</span>
-                                  </button>
+                                  {!isCurrent && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenEmployeeChat(emp.employeeId)}
+                                      className="h-8 px-2.5 rounded-full bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1 cursor-pointer hover:bg-white dark:hover:bg-white/15"
+                                    >
+                                      <Send className="w-3 h-3 text-[#004B9B] dark:text-[#7CD4F8]" />
+                                      <span>Написати</span>
+                                    </button>
+                                  )}
 
                                   <button
                                     type="button"

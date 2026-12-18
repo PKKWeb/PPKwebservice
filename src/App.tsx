@@ -4,9 +4,6 @@ import type {
   AssistantConversation,
   AssistantMessage,
   AutomationRule,
-  ChatAttachment,
-  ChatPresenceActivity,
-  ChatThread,
   Client,
   CrmTask,
   DashboardPeriod,
@@ -28,7 +25,6 @@ import type {
 } from './types/crm';
 import {
   SEED_AUTOMATIONS,
-  SEED_CHATS,
   SEED_CLIENTS,
   SEED_FINANCE_OPS,
   SEED_LEADS,
@@ -43,8 +39,9 @@ import {
   EMPLOYEE_CLASSES,
   SEED_EMPLOYEES,
   SEED_EMPLOYEE_ASSISTANTS,
-  SEED_EMPLOYEE_TELEGRAM_THREADS,
 } from './data/employeesData';
+import { useTelegramChat } from './hooks/useTelegramChat';
+import { computeTotalTelegramUnread } from './utils/telegramChatState';
 import {
   applyShipmentStockTransfer,
   calculatePosCartTotal,
@@ -151,12 +148,7 @@ export default function App() {
   const [clients] = useState<Client[]>(SEED_CLIENTS);
   const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
   const [leads, setLeads] = useState<Lead[]>(SEED_LEADS);
-  const [threads, setThreads] = useState<ChatThread[]>(() => [
-    ...SEED_EMPLOYEE_TELEGRAM_THREADS,
-    ...SEED_CHATS,
-  ]);
-  const [activeThreadId, setActiveThreadId] = useState<string>('tg-emp-1');
-  const [chatOpenSignal, setChatOpenSignal] = useState(0);
+  const [activeDialogId, setActiveDialogId] = useState<string | null>(null);
   const [shipments, setShipments] = useState<WarehouseShipment[]>(SEED_SHIPMENTS);
   const [receipts, setReceipts] = useState<WarehouseReceipt[]>(SEED_RECEIPTS);
   const [posReceipts, setPosReceipts] = useState<PosReceipt[]>(() => {
@@ -200,10 +192,34 @@ export default function App() {
   const currentEmployeeAssistantConvs =
     assistantsByEmployee[userProfile.employeeId] ?? assistantsByEmployee['emp-1'] ?? [];
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2800);
-  };
+  }, []);
+
+  const telegramChat = useTelegramChat({
+    authenticated: Boolean(authUser),
+    currentEmployeeId: userProfile.employeeId,
+    activeDialogId,
+    isChatsScreenOpen: effectiveScreen === 'chats',
+    onError: showToast,
+  });
+
+  // Ensure active Telegram dialog stays valid and mark read when viewing it
+  useEffect(() => {
+    if (telegramChat.dialogs.length === 0) {
+      if (activeDialogId !== null) setActiveDialogId(null);
+      return;
+    }
+    const active = telegramChat.dialogs.find((d) => d.id === activeDialogId);
+    if (!active) {
+      setActiveDialogId(telegramChat.dialogs[0].id);
+      return;
+    }
+    if (effectiveScreen === 'chats' && active.unreadCount > 0) {
+      void telegramChat.markDialogRead(active.id);
+    }
+  }, [activeDialogId, effectiveScreen, telegramChat.dialogs, telegramChat.markDialogRead]);
 
   // Dark mode sync
   useEffect(() => {
@@ -453,21 +469,24 @@ export default function App() {
   };
 
   const handleOpenMyTelegramChat = () => {
-    const targetId = userProfile.telegramThreadId || 'tg-emp-1';
-    setActiveThreadId(targetId);
-    setChatOpenSignal((v) => v + 1);
-    setThreads((prev) =>
-      prev.map((t) => (t.id === targetId ? { ...t, unreadCount: 0 } : t))
-    );
     handleSelectScreen('chats');
   };
 
-  const handleOpenEmployeeChat = (threadId: string) => {
-    setActiveThreadId(threadId);
-    setChatOpenSignal((v) => v + 1);
-    setThreads((prev) =>
-      prev.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t))
-    );
+  const handleOpenEmployeeChat = (targetIdOrEmployeeId: string) => {
+    const normalizedEmpId = targetIdOrEmployeeId.startsWith('tg-')
+      ? targetIdOrEmployeeId.slice(3)
+      : targetIdOrEmployeeId;
+    const emp = employees.find((e) => e.employeeId === normalizedEmpId);
+    if (emp?.telegram) {
+      const targetUsername = emp.telegram.toLowerCase();
+      const matched = telegramChat.dialogs.find(
+        (d) => d.username && d.username.toLowerCase() === targetUsername
+      );
+      if (matched) {
+        setActiveDialogId(matched.id);
+        void telegramChat.markDialogRead(matched.id);
+      }
+    }
     handleSelectScreen('chats');
   };
 
@@ -589,119 +608,6 @@ export default function App() {
       `Створено замовлення ${newOrder.number} з ліда «${lead.clientName}» (${formatCurrencyUk(newOrder.amount)})`
     );
     showToast(`Створено замовлення ${newOrder.number}`);
-  };
-
-  const handleCreateOrderFromChatLead = (thread: ChatThread) => {
-    if (!canAccessScreen(userProfile.classId, 'orders', classesMap)) return;
-    const linkedLead = leads.find((l) => l.id === thread.linkedLeadId) ?? {
-      id: `ld-${Date.now()}`,
-      channel: thread.channel === 'Email' || thread.channel === 'Site' ? 'Сайт (форма)' : thread.channel,
-      date: formatTodayShortUk(),
-      isoDate: getTodayIso(),
-      clientName: thread.clientName,
-      phone: thread.phone,
-      need: thread.lastMessage,
-      stage: 'new' as const,
-      tasksCount: 1,
-      estimatedAmount: 0,
-    };
-    handleConvertLeadToOrder(linkedLead);
-  };
-
-  const handleSendChatMessage = (
-    threadId: string,
-    text: string,
-    attachment?: ChatAttachment
-  ) => {
-    const messageId = `m-${Date.now()}`;
-    const pendingActivity: ChatPresenceActivity | undefined = attachment
-      ? attachment.type === 'file'
-        ? 'sending_file'
-        : 'sending_media'
-      : undefined;
-
-    const appendDeliveredMessage = () => {
-      const previewLabel = attachment
-        ? attachment.type === 'file'
-          ? `📎 ${attachment.name}`
-          : `🖼 ${attachment.name}`
-        : text;
-      setThreads((prev) =>
-        prev.map((t) =>
-          t.id === threadId
-            ? {
-                ...t,
-                activity: 'idle',
-                lastMessage: previewLabel,
-                lastTime: 'щойно',
-                messages: [
-                  ...t.messages,
-                  {
-                    id: messageId,
-                    sender: 'manager',
-                    text,
-                    time: formatTimeUk(),
-                    dateGroup: 'Сьогодні',
-                    read: false,
-                    status: 'delivered',
-                    attachment,
-                  },
-                ],
-              }
-            : t
-        )
-      );
-
-      window.setTimeout(() => {
-        setThreads((prev) =>
-          prev.map((t) =>
-            t.id === threadId
-              ? {
-                  ...t,
-                  messages: t.messages.map((m) =>
-                    m.id === messageId ? { ...m, read: true, status: 'read' } : m
-                  ),
-                }
-              : t
-          )
-        );
-      }, 1100);
-    };
-
-    if (pendingActivity) {
-      setThreads((prev) =>
-        prev.map((t) => (t.id === threadId ? { ...t, activity: pendingActivity } : t))
-      );
-      window.setTimeout(appendDeliveredMessage, 700);
-    } else {
-      appendDeliveredMessage();
-    }
-  };
-
-  const handleEditChatMessage = (threadId: string, messageId: string, nextText: string) => {
-    const cleaned = nextText.trim();
-    if (!cleaned) return;
-    setThreads((prev) =>
-      prev.map((t) => {
-        if (t.id !== threadId) return t;
-        const nextMessages = t.messages.map((m) =>
-          m.id === messageId ? { ...m, text: cleaned, edited: true } : m
-        );
-        const lastMsg = nextMessages[nextMessages.length - 1];
-        return {
-          ...t,
-          lastMessage: lastMsg?.id === messageId ? cleaned : t.lastMessage,
-          messages: nextMessages,
-        };
-      })
-    );
-    showToast('Повідомлення виправлено');
-  };
-
-  const handleSetThreadActivity = (threadId: string, activity: ChatPresenceActivity) => {
-    setThreads((prev) =>
-      prev.map((t) => (t.id === threadId ? { ...t, activity } : t))
-    );
   };
 
   const handleTogglePickingItem = (shipmentId: string, itemId: string) => {
@@ -1003,7 +909,7 @@ export default function App() {
   };
 
   const leadsBadge = leads.filter((l) => l.stage === 'new').length;
-  const chatsBadge = threads.reduce((s, t) => s + t.unreadCount, 0);
+  const chatsBadge = computeTotalTelegramUnread(telegramChat.dialogs);
 
   const activeOrder = selectedOrderId
     ? orders.find((o) => o.id === selectedOrderId) ?? orders[0]
@@ -1324,7 +1230,6 @@ export default function App() {
             onAddComment={handleAddOrderComment}
             onTogglePaid={handleToggleOrderPaid}
             onOpenChat={() => {
-              setChatOpenSignal((v) => v + 1);
               handleSelectScreen('chats');
             }}
           />
@@ -1345,36 +1250,42 @@ export default function App() {
 
         {effectiveScreen === 'chats' && (
           <ChatsScreen
-            threads={threads}
-            clients={clients}
-            leads={leads}
-            currentUser={userProfile}
-            classDefinition={activeClassDef}
-            employees={employees}
-            activeThreadId={activeThreadId}
-            openThreadSignal={chatOpenSignal}
-            onSelectThread={(id) => {
-              setActiveThreadId(id);
-              setThreads((prev) =>
-                prev.map((t) => (t.id === id ? { ...t, unreadCount: 0 } : t))
-              );
+            status={telegramChat.status}
+            dialogs={telegramChat.dialogs}
+            messagesByDialog={telegramChat.messagesByDialog}
+            statusLoading={telegramChat.statusLoading}
+            dialogsLoading={telegramChat.dialogsLoading}
+            messagesLoading={telegramChat.messagesLoading}
+            authSubmitting={telegramChat.authSubmitting}
+            authError={telegramChat.authError}
+            activeDialogId={activeDialogId}
+            onSelectDialog={(id) => {
+              setActiveDialogId(id);
+              void telegramChat.markDialogRead(id);
             }}
-            onSendMessage={handleSendChatMessage}
-            onEditMessage={handleEditChatMessage}
-            onSetThreadActivity={handleSetThreadActivity}
-            onMarkAllRead={() => {
-              setThreads((prev) => prev.map((t) => ({ ...t, unreadCount: 0 })));
-              showToast('Усі чати позначено прочитаними');
-            }}
-            onToggleAutoReply={(id) =>
-              setThreads((prev) =>
-                prev.map((t) =>
-                  t.id === id ? { ...t, autoReplyToChat: !t.autoReplyToChat } : t
-                )
-              )
+            onRefreshStatus={() => void telegramChat.fetchStatus()}
+            onRefreshDialogs={() => void telegramChat.fetchDialogs()}
+            onLoadOlderMessages={(dialogId, oldestId) =>
+              void telegramChat.fetchDialogMessages(dialogId, oldestId)
             }
-            onCreateOrderFromChatLead={handleCreateOrderFromChatLead}
-            onNavigate={handleSelectScreen}
+            onSendCode={telegramChat.sendCode}
+            onVerifyCode={telegramChat.verifyCode}
+            onCancelLogin={() => void telegramChat.cancelLogin()}
+            onLogoutTelegram={() => {
+              void telegramChat.logoutTelegram();
+              showToast('Telegram відключено');
+            }}
+            onSendMessage={telegramChat.sendMessage}
+            onEditMessage={async (dialogId, messageId, nextText) => {
+              const ok = await telegramChat.editMessage(dialogId, messageId, nextText);
+              if (ok) showToast('Повідомлення змінено в Telegram');
+              return ok;
+            }}
+            onDeleteMessage={async (dialogId, messageId) => {
+              const ok = await telegramChat.deleteMessage(dialogId, messageId);
+              if (ok) showToast('Повідомлення видалено в Telegram');
+              return ok;
+            }}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}

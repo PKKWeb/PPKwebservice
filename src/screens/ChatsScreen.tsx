@@ -1,1279 +1,1173 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Search,
+  ArrowLeft,
+  Bookmark,
+  Bot,
   Check,
   CheckCheck,
-  Send,
-  Paperclip,
-  Image as ImageIcon,
-  FileText,
-  ArrowLeft,
-  ArrowUpRight,
-  Pencil,
-  Info,
-  X,
-  MessageCircle,
-  Instagram,
-  Phone,
-  Mail,
-  Globe,
-  Users,
-  ShieldCheck,
-  Store,
+  CornerUpLeft,
   Download,
-  Play,
+  FileText,
+  Info,
+  KeyRound,
+  Loader2,
+  LogOut,
+  Megaphone,
+  MessageCircle,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
+  Phone,
+  Pin,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Trash2,
+  User,
+  Users,
+  X,
 } from 'lucide-react';
 import type {
-  ChatAttachment,
-  ChatMessage,
-  ChatPresenceActivity,
-  ChatThread,
-  Client,
-  EmployeeClassDefinition,
-  Lead,
-  NavScreenId,
-  UserProfile,
-} from '../types/crm';
-import { canAccessScreen } from '../utils/businessLogic';
+  TelegramDialogSummary,
+  TelegramMessageItem,
+  TelegramStatusSnapshot,
+} from '../types/telegram';
+import {
+  computeTotalTelegramUnread,
+  filterTelegramDialogs,
+  formatDialogKindLabelUk,
+  formatTelegramDateGroupUk,
+  formatTelegramListTimeUk,
+  formatTelegramTimeUk,
+  type TelegramDialogFilter,
+} from '../utils/telegramChatState';
 import { MobileHeaderButton } from '../components/Sidebar';
 
 interface ChatsScreenProps {
-  threads: ChatThread[];
-  clients: Client[];
-  leads: Lead[];
-  currentUser: UserProfile;
-  classDefinition: EmployeeClassDefinition;
-  employees: UserProfile[];
-  onSelectThread: (threadId: string) => void;
-  activeThreadId: string;
-  openThreadSignal?: number;
-  onSendMessage: (threadId: string, text: string, attachment?: ChatAttachment) => void;
-  onEditMessage: (threadId: string, messageId: string, nextText: string) => void;
-  onSetThreadActivity?: (threadId: string, activity: ChatPresenceActivity) => void;
-  onMarkAllRead: () => void;
-  onToggleAutoReply: (threadId: string) => void;
-  onCreateOrderFromChatLead: (thread: ChatThread) => void;
-  onNavigate?: (screen: NavScreenId) => void;
+  status: TelegramStatusSnapshot;
+  dialogs: TelegramDialogSummary[];
+  messagesByDialog: Record<string, TelegramMessageItem[]>;
+  statusLoading: boolean;
+  dialogsLoading: boolean;
+  messagesLoading: boolean;
+  authSubmitting: boolean;
+  authError: string | null;
+  activeDialogId: string | null;
+  onSelectDialog: (dialogId: string) => void;
+  onRefreshStatus: () => void;
+  onRefreshDialogs: () => void;
+  onLoadOlderMessages: (dialogId: string, oldestMessageId: number) => void;
+  onSendCode: (phoneNumber: string) => Promise<boolean>;
+  onVerifyCode: (code: string) => Promise<boolean>;
+  onCancelLogin: () => void;
+  onLogoutTelegram: () => void;
+  onSendMessage: (dialogId: string, text: string, replyToMsgId?: number) => Promise<boolean>;
+  onEditMessage: (dialogId: string, messageId: number, text: string) => Promise<boolean>;
+  onDeleteMessage: (dialogId: string, messageId: number) => Promise<boolean>;
   onOpenMobileMenu: () => void;
 }
 
-const renderActivityLabel = (activity?: ChatPresenceActivity): string | null => {
-  if (activity === 'typing') return 'друкує…';
-  if (activity === 'sending_file') return 'надсилає файл…';
-  if (activity === 'sending_media') return 'надсилає медіа…';
-  return null;
-};
+function getInitials(title: string): string {
+  const clean = title.trim();
+  if (!clean) return 'T';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
 
-const renderMessageCheckmark = (msg: ChatMessage, compact = false) => {
-  const isRead = msg.read || msg.status === 'read';
-  if (isRead) {
+const DialogAvatar: React.FC<{
+  dialog: TelegramDialogSummary;
+  sizeClass?: string;
+  textClass?: string;
+}> = ({ dialog, sizeClass = 'w-10 h-10', textClass = 'text-[13px]' }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [dialog.id, dialog.hasPhoto]);
+
+  if (dialog.kind === 'saved') {
     return (
       <span
-        title="Прочитано"
-        aria-label="Прочитано"
-        data-status="read"
-        className="inline-flex items-center gap-0.5 text-[#0284C7] dark:text-[#7CD4F8] shrink-0"
+        className={`${sizeClass} rounded-full bg-[#1FA4DC] text-white inline-flex items-center justify-center shrink-0`}
       >
-        <CheckCheck className={compact ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5'} strokeWidth={2.2} />
+        <Bookmark className="w-4 h-4" strokeWidth={2} />
       </span>
     );
   }
+
+  if (dialog.hasPhoto && !imgFailed) {
+    return (
+      <img
+        src={`/api/telegram/dialogs/${encodeURIComponent(dialog.id)}/avatar`}
+        alt={dialog.title}
+        onError={() => setImgFailed(true)}
+        className={`${sizeClass} rounded-full object-cover shrink-0 bg-black/5 dark:bg-white/10`}
+      />
+    );
+  }
+
   return (
     <span
-      title="Доставлено"
-      aria-label="Доставлено"
-      data-status="delivered"
-      className="inline-flex items-center gap-0.5 text-[#5D6475] dark:text-[#B8C5D9] shrink-0"
+      style={{ backgroundColor: dialog.avatarColor }}
+      className={`${sizeClass} rounded-full text-white ${textClass} font-bold inline-flex items-center justify-center shrink-0`}
     >
-      <Check className={compact ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5'} strokeWidth={2.2} />
+      {getInitials(dialog.title)}
     </span>
   );
 };
 
 export const ChatsScreen: React.FC<ChatsScreenProps> = ({
-  threads,
-  clients,
-  leads,
-  currentUser,
-  classDefinition,
-  employees,
-  onSelectThread,
-  activeThreadId,
-  openThreadSignal = 0,
+  status,
+  dialogs,
+  messagesByDialog,
+  statusLoading,
+  dialogsLoading,
+  messagesLoading,
+  authSubmitting,
+  authError,
+  activeDialogId,
+  onSelectDialog,
+  onRefreshStatus,
+  onRefreshDialogs,
+  onLoadOlderMessages,
+  onSendCode,
+  onVerifyCode,
+  onCancelLogin,
+  onLogoutTelegram,
   onSendMessage,
   onEditMessage,
-  onMarkAllRead,
-  onToggleAutoReply,
-  onCreateOrderFromChatLead,
-  onNavigate,
+  onDeleteMessage,
   onOpenMobileMenu,
 }) => {
-  const [search, setSearch] = useState('');
-  const [channelFilter, setChannelFilter] = useState<string>('Усі');
-  const [onlyUnread, setOnlyUnread] = useState(false);
+  // Auth form inputs (owner-only one-time company Telegram login)
+  const [phoneInput, setPhoneInput] = useState('+380');
+  const [codeInput, setCodeInput] = useState('');
+
+  // Messenger UI state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useState<TelegramDialogFilter>('all');
   const [draft, setDraft] = useState('');
-  const [mobilePanel, setMobilePanel] = useState<'list' | 'thread'>(() =>
-    openThreadSignal > 0 ? 'thread' : 'list'
-  );
-  const [showMobileDetails, setShowMobileDetails] = useState(false);
-  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
-  const [collapsedChatsList, setCollapsedChatsList] = useState(false);
-  const [showDesktopDetails, setShowDesktopDetails] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1360 : true
-  );
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [sending, setSending] = useState(false);
+  const [replyTo, setReplyTo] = useState<TelegramMessageItem | null>(null);
+  const [editingMsg, setEditingMsg] = useState<TelegramMessageItem | null>(null);
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [mobileShowChat, setMobileShowChat] = useState(false);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(min-width: 1360px)');
-    const handleMediaChange = (e: MediaQueryListEvent) => {
-      setShowDesktopDetails(e.matches);
-    };
-    mq.addEventListener('change', handleMediaChange);
-    return () => mq.removeEventListener('change', handleMediaChange);
-  }, []);
+  const filteredDialogs = useMemo(
+    () => filterTelegramDialogs(dialogs, filter, searchQuery),
+    [dialogs, filter, searchQuery]
+  );
 
+  const activeDialog = useMemo(
+    () => dialogs.find((d) => d.id === activeDialogId) ?? filteredDialogs[0] ?? dialogs[0] ?? null,
+    [dialogs, filteredDialogs, activeDialogId]
+  );
+
+  const activeMessages = useMemo(
+    () => (activeDialog ? messagesByDialog[activeDialog.id] ?? [] : []),
+    [activeDialog, messagesByDialog]
+  );
+
+  const totalUnread = useMemo(() => computeTotalTelegramUnread(dialogs), [dialogs]);
+
+  // Auto-select first dialog when dialogs arrive
   useEffect(() => {
-    if (openThreadSignal > 0) {
-      setMobilePanel('thread');
-      setShowMobileDetails(false);
+    if (status.status === 'authorized' && !activeDialogId && dialogs.length > 0) {
+      onSelectDialog(dialogs[0].id);
     }
-  }, [openThreadSignal]);
+  }, [status.status, activeDialogId, dialogs, onSelectDialog]);
 
-  const activeThread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
-  const linkedClient = clients.find((c) => c.id === activeThread?.linkedClientId);
-  const linkedLead = leads.find((l) => l.id === activeThread?.linkedLeadId);
-  const linkedEmployee = activeThread?.employeeId
-    ? employees.find((e) => e.employeeId === activeThread.employeeId)
-    : undefined;
-
+  // Auto-scroll to latest message when active dialog or message count changes
   useEffect(() => {
-    setEditingMsgId(null);
-    setAttachMenuOpen(false);
-  }, [activeThread?.id]);
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [activeDialog?.id, activeMessages.length]);
 
+  // Reset reply/edit when switching dialog
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ block: 'end' });
-  }, [activeThread?.id, activeThread?.messages.length, activeThread?.activity]);
-
-  const teamUnread = threads
-    .filter((t) => t.isTeamThread)
-    .reduce((s, t) => s + t.unreadCount, 0);
-  const totalUnread = threads.reduce((s, t) => s + t.unreadCount, 0);
-
-  const canCreateOrder = canAccessScreen(currentUser.classId, 'orders');
-
-  const filteredThreads = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return threads.filter((t) => {
-      if (onlyUnread && t.unreadCount === 0) return false;
-      if (channelFilter === 'Команда') {
-        if (!t.isTeamThread) return false;
-      } else if (channelFilter !== 'Усі' && t.channel !== channelFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        t.clientName.toLowerCase().includes(q) ||
-        t.lastMessage.toLowerCase().includes(q) ||
-        t.phone.toLowerCase().includes(q) ||
-        (t.telegramHandle ?? '').toLowerCase().includes(q)
-      );
-    });
-  }, [threads, search, channelFilter, onlyUnread]);
-
-  const handleOpenThread = (threadId: string) => {
-    onSelectThread(threadId);
-    setMobilePanel('thread');
-    setShowMobileDetails(false);
-  };
-
-  const handleSend = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draft.trim() || !activeThread) return;
-
-    if (editingMsgId) {
-      onEditMessage(activeThread.id, editingMsgId, draft.trim());
-      setEditingMsgId(null);
-      setDraft('');
-      return;
-    }
-
-    onSendMessage(activeThread.id, draft.trim());
+    setReplyTo(null);
+    setEditingMsg(null);
     setDraft('');
-  };
+  }, [activeDialog?.id]);
 
-  const handleSendPresetFile = (name: string, meta: string, caption: string) => {
-    if (!activeThread) return;
-    setAttachMenuOpen(false);
-    onSendMessage(activeThread.id, caption, {
-      type: 'file',
-      name,
-      meta,
-    });
-  };
-
-  const handleSendPresetMedia = (mediaKind: 'photo' | 'video') => {
-    if (!activeThread) return;
-    setAttachMenuOpen(false);
-    if (mediaKind === 'video') {
-      onSendMessage(activeThread.id, 'Коротке відео зі зміни та перевірки кег', {
-        type: 'media',
-        name: 'Огляд_кранів_зміна.mp4',
-        meta: 'Відео · 0:18 · HD',
-        mediaKind: 'video',
-        caption: 'Точка «Центр» · готовність кранів до вечірньої зміни',
-      });
-    } else {
-      onSendMessage(activeThread.id, 'Свіже фото пакування замовлення', {
-        type: 'media',
-        name: 'Замовлення_фото_перевірка.jpg',
-        meta: 'Фото · 1,4 МБ · HD',
-        mediaKind: 'photo',
-        caption: 'Розлив 2 л ПЕТ + снеки запаковані',
-      });
-    }
-  };
-
-  const handleLocalFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeThread) return;
-    const isMedia = file.type.startsWith('image/') || file.type.startsWith('video/');
-    const sizeKb = Math.max(12, Math.round(file.size / 1024));
-    const formattedSize =
-      sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1).replace('.', ',')} МБ` : `${sizeKb} КБ`;
-
-    onSendMessage(
-      activeThread.id,
-      isMedia ? `Медіафайл: ${file.name}` : `Файл: ${file.name}`,
-      isMedia
-        ? {
-            type: 'media',
-            name: file.name,
-            meta: `${file.type.startsWith('video/') ? 'Відео' : 'Фото'} · ${formattedSize}`,
-            mediaKind: file.type.startsWith('video/') ? 'video' : 'photo',
-          }
-        : {
-            type: 'file',
-            name: file.name,
-            meta: `Документ · ${formattedSize}`,
-          }
-    );
-    e.target.value = '';
-    setAttachMenuOpen(false);
-  };
-
+  // Group messages by date label
   const groupedMessages = useMemo(() => {
-    if (!activeThread) return [];
-    const groups: { date: string; items: typeof activeThread.messages }[] = [];
-    for (const msg of activeThread.messages) {
+    const groups: Array<{ label: string; items: TelegramMessageItem[] }> = [];
+    for (const msg of activeMessages) {
+      const label = formatTelegramDateGroupUk(msg.dateIso);
       const last = groups[groups.length - 1];
-      if (!last || last.date !== msg.dateGroup) {
-        groups.push({ date: msg.dateGroup, items: [msg] });
-      } else {
+      if (last && last.label === label) {
         last.items.push(msg);
+      } else {
+        groups.push({ label, items: [msg] });
       }
     }
     return groups;
-  }, [activeThread]);
+  }, [activeMessages]);
 
-  const activeThreadActivityText = renderActivityLabel(activeThread?.activity);
+  const handlePhoneSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!phoneInput.trim() || authSubmitting) return;
+    await onSendCode(phoneInput.trim());
+  };
 
-  const renderDetailsContent = () => {
-    if (!activeThread) return null;
-    if (activeThread.isTeamThread) {
-      return (
-        <>
-          <div className="flex flex-col items-center text-center pt-2 pb-1">
-            <div className="relative">
-              <div
-                style={{ backgroundColor: activeThread.avatarColor }}
-                className="w-14 h-14 rounded-full flex items-center justify-center text-[#12141A] font-bold text-[18px] shadow-xs"
-              >
-                {activeThread.initials}
+  const handleCodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!codeInput.trim() || authSubmitting) return;
+    const ok = await onVerifyCode(codeInput.trim());
+    if (ok) setCodeInput('');
+  };
+
+  const handleComposerSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeDialog || sending) return;
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+
+    setSending(true);
+    try {
+      if (editingMsg) {
+        const ok = await onEditMessage(activeDialog.id, editingMsg.id, trimmed);
+        if (ok) {
+          setEditingMsg(null);
+          setDraft('');
+        }
+      } else {
+        const ok = await onSendMessage(activeDialog.id, trimmed, replyTo?.id);
+        if (ok) {
+          setReplyTo(null);
+          setDraft('');
+        }
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // =========================================================================
+  // 1) Loading initial MTProto status
+  // =========================================================================
+  if (statusLoading && status.status !== 'authorized' && dialogs.length === 0) {
+    return (
+      <div className="flex-1 min-h-0 flex items-center justify-center p-6">
+        <div className="glass-card rounded-[24px] px-6 py-5 flex items-center gap-3 text-[14px] font-medium text-[#12141A] dark:text-white">
+          <Loader2 className="w-5 h-5 animate-spin text-[#004B9B] dark:text-[#7CD4F8]" />
+          <span>Підключення до Telegram MTProto…</span>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 2) Server not yet configured with TELEGRAM_API_ID / TELEGRAM_API_HASH
+  // =========================================================================
+  if (!status.configured || status.status === 'unconfigured') {
+    return (
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 lg:p-8 flex items-center justify-center">
+        <div className="w-full max-w-[560px] glass-card rounded-[28px] p-6 sm:p-8 space-y-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-[16px] bg-[#1FA4DC]/15 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0">
+                <Send className="w-6 h-6" strokeWidth={1.8} />
               </div>
-              {activeThread.online && (
-                <span
-                  title="В мережі"
-                  className="absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-[#3F9B5B] ring-2 ring-white dark:ring-[#121E33]"
-                />
-              )}
+              <div>
+                <h1 className="text-[20px] font-bold text-[#12141A] dark:text-white leading-tight">
+                  Telegram через GramJS / MTProto
+                </h1>
+                <p className="text-[13px] text-[#5D6475] dark:text-[#B8C5D9] mt-0.5">
+                  Потрібне одноразове налаштування ключів застосунку на сервері
+                </p>
+              </div>
             </div>
-            <div className="text-[15px] font-bold text-[#12141A] dark:text-white mt-2.5">
-              {linkedEmployee?.fullName ?? activeThread.clientName}
-            </div>
-            <span className="mt-1 px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold">
-              {activeThread.employeeClassLabel ?? 'Співробітник'}
-            </span>
-            <div className="text-[12px] font-medium text-[#004B9B] dark:text-[#7CD4F8] mt-1">
-              {activeThread.telegramHandle}
-            </div>
-            <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-0.5 tabular-nums">
-              {activeThread.phone}
-            </div>
+            <MobileHeaderButton onOpen={onOpenMobileMenu} />
           </div>
 
-          <div className="rounded-[16px] bg-white/85 dark:bg-white/10 p-3.5 space-y-2.5 text-[12.5px]">
-            <div className="flex items-center gap-2 font-semibold text-[#12141A] dark:text-white">
-              <ShieldCheck className="w-4 h-4 text-[#3F9B5B] dark:text-[#6EE091] shrink-0" />
-              <span>Профіль у сервісі</span>
-            </div>
-            {linkedEmployee && (
-              <dl className="space-y-2 text-[12px]">
-                <div>
-                  <dt className="text-[#8A91A3] dark:text-[#A8B7CE]">Посада</dt>
-                  <dd className="font-medium text-[#12141A] dark:text-white">
-                    {linkedEmployee.position}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[#8A91A3] dark:text-[#A8B7CE]">Точка / підрозділ</dt>
-                  <dd className="text-[#2B303C] dark:text-[#D1D6E3] flex items-center gap-1.5">
-                    <Store className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
-                    <span className="truncate">{linkedEmployee.primaryOutlet}</span>
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[#8A91A3] dark:text-[#A8B7CE]">Email</dt>
-                  <dd className="text-[#2B303C] dark:text-[#D1D6E3] truncate">
-                    {linkedEmployee.email}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[#8A91A3] dark:text-[#A8B7CE]">Статус зміни</dt>
-                  <dd className="font-semibold text-[#3F9B5B] dark:text-[#6EE091]">
-                    {linkedEmployee.shiftStatus}
-                  </dd>
-                </div>
-              </dl>
-            )}
+          <div className="rounded-[18px] bg-white/80 dark:bg-white/[0.04] border border-[#E3E8EF] dark:border-white/10 p-4 space-y-3 text-[13px] text-[#353C4A] dark:text-[#CBD5E1]">
+            <p className="font-semibold text-[#12141A] dark:text-white">
+              Як активувати підключення Telegram у вашій ERP:
+            </p>
+            <ol className="list-decimal list-inside space-y-2 leading-relaxed">
+              <li>
+                Відкрийте <span className="font-semibold text-[#004B9B] dark:text-[#7CD4F8]">my.telegram.org</span>,
+                увійдіть у свій акаунт і створіть застосунок у розділі <strong>API development tools</strong>.
+              </li>
+              <li>
+                Додайте отримані <code className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[12px]">TELEGRAM_API_ID</code> та{' '}
+                <code className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[12px]">TELEGRAM_API_HASH</code> (та за бажанням готову сесію{' '}
+                <code className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[12px]">TELEGRAM_SESSION_STRING</code>) у змінні середовища сервера (<code className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[12px]">.env</code>).
+              </li>
+              <li>
+                Перезапустіть сервер і натисніть кнопку нижче — власник зможе один раз підключити робочий Telegram компанії без 2FA, після чого всі працівники отримають доступ до чатів без номера телефону.
+              </li>
+            </ol>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowMobileDetails(false);
-              setDraft(
-                `@${(activeThread.telegramHandle ?? '').replace('@', '')} прошу перевірити статус та оновити дані по зміні.`
-              );
-            }}
-            className="w-full h-9 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Send className="w-3.5 h-3.5 shrink-0" />
-            <span>Швидкий пінг у Telegram</span>
-          </button>
-
-          {onNavigate && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="inline-flex items-center gap-2 text-[12px] text-[#5D6475] dark:text-[#94A3B8]">
+              <ShieldCheck className="w-4 h-4 text-[#3F9B5B]" />
+              <span>Ключі API зберігаються лише на сервері та ніколи не передаються у браузер</span>
+            </div>
             <button
               type="button"
-              onClick={() => onNavigate('tasks')}
-              className="w-full h-9 rounded-full border border-[#12141A]/20 dark:border-white/25 text-[12.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center justify-center gap-1.5 hover:bg-white/60 dark:hover:bg-white/10 cursor-pointer whitespace-nowrap"
+              onClick={onRefreshStatus}
+              className="h-10 px-4 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-semibold inline-flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer transition-colors"
             >
-              <FileText className="w-3.5 h-3.5 shrink-0" />
-              <span>Перейти до задач зміни</span>
+              <RefreshCw className={`w-4 h-4 ${statusLoading ? 'animate-spin' : ''}`} />
+              <span>Перевірити підключення</span>
             </button>
-          )}
-        </>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 3) Company Telegram Not Connected Yet
+  //    - Non-owner staff: waiting card (no phone number needed)
+  //    - Owner: 2-step one-time login wizard (Phone -> Code, NO 2FA)
+  // =========================================================================
+  if (status.status !== 'authorized') {
+    if (!status.canManageConnection) {
+      return (
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 lg:p-8 flex items-center justify-center">
+          <div className="w-full max-w-[480px] glass-card rounded-[28px] p-6 sm:p-8 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-[16px] bg-[#1FA4DC]/15 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center shrink-0">
+                  <Send className="w-5 h-5" strokeWidth={1.9} />
+                </div>
+                <div>
+                  <h1 className="text-[20px] font-bold text-[#12141A] dark:text-white leading-tight">
+                    Робочий Telegram компанії
+                  </h1>
+                  <p className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9] mt-0.5">
+                    Очікує підключення власником
+                  </p>
+                </div>
+              </div>
+              <MobileHeaderButton onOpen={onOpenMobileMenu} />
+            </div>
+
+            <div className="rounded-[18px] bg-white/80 dark:bg-white/[0.04] border border-[#E3E8EF] dark:border-white/10 p-4 space-y-2 text-[13px] text-[#353C4A] dark:text-[#CBD5E1] leading-relaxed">
+              <p className="font-semibold text-[#12141A] dark:text-white">
+                Корпоративний Telegram ще не підключено
+              </p>
+              <p>
+                Вводити номер телефону працівникам не потрібно — робочий акаунт належить компанії.
+                Попросіть власника виконати разове підключення в розділі «Чати», після чого всі
+                робочі чати автоматично з’являться у вас.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div className="inline-flex items-center gap-2 text-[12px] text-[#5D6475] dark:text-[#94A3B8]">
+                <ShieldCheck className="w-4 h-4 text-[#3F9B5B]" />
+                <span>Доступ без особистого номера телефону</span>
+              </div>
+              <button
+                type="button"
+                onClick={onRefreshStatus}
+                className="h-10 px-4 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-semibold inline-flex items-center gap-2 shrink-0 whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <RefreshCw className={`w-4 h-4 ${statusLoading ? 'animate-spin' : ''}`} />
+                <span>Перевірити статус</span>
+              </button>
+            </div>
+          </div>
+        </div>
       );
     }
 
+    const stepIndex = status.status === 'awaiting_code' ? 2 : 1;
+
     return (
-      <>
-        <div className="flex flex-col items-center text-center pt-2 pb-1">
-          <div className="relative">
-            <div
-              style={{ backgroundColor: activeThread.avatarColor }}
-              className="w-14 h-14 rounded-full flex items-center justify-center text-[#12141A] font-bold text-[18px] shadow-xs"
-            >
-              {activeThread.initials}
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 lg:p-8 flex items-center justify-center">
+        <div className="w-full max-w-[460px] glass-card rounded-[28px] p-6 sm:p-8 space-y-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-[16px] bg-[#004B9B] text-white inline-flex items-center justify-center shrink-0 shadow-sm">
+                <Send className="w-5 h-5" strokeWidth={1.9} />
+              </div>
+              <div>
+                <h1 className="text-[20px] font-bold text-[#12141A] dark:text-white leading-tight">
+                  Підключення робочого Telegram
+                </h1>
+                <p className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9] mt-0.5">
+                  Разовий вхід власника · без 2FA · для всієї команди
+                </p>
+              </div>
             </div>
-            {activeThread.online && (
-              <span
-                title="В мережі"
-                className="absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-[#3F9B5B] ring-2 ring-white dark:ring-[#121E33]"
-              />
-            )}
+            <MobileHeaderButton onOpen={onOpenMobileMenu} />
           </div>
-          <div className="text-[15px] font-bold text-[#12141A] dark:text-white mt-2.5">
-            {activeThread.clientName}
-          </div>
-          <span className="mt-1 px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-medium">
-            {activeThread.channel}
-          </span>
-          <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] mt-1 tabular-nums">
-            {activeThread.phone}
-          </div>
-        </div>
 
-        <div className="space-y-2">
-          <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Клієнт</div>
-          <div className="rounded-[14px] bg-white/85 dark:bg-white/10 p-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-8 h-8 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-semibold flex items-center justify-center shrink-0">
-                {activeThread.initials[0]}
-              </span>
-              <div className="min-w-0">
-                <div className="text-[12.5px] font-semibold text-[#12141A] dark:text-white truncate">
-                  {linkedClient?.name ?? activeThread.clientName}
+          {/* 2-Step progress bar (Phone -> Code, no 2FA) */}
+          <div className="flex items-center gap-2">
+            {[
+              { n: 1, label: 'Телефон' },
+              { n: 2, label: 'Код' },
+            ].map((s) => (
+              <div
+                key={s.n}
+                className={`flex-1 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold border ${
+                  stepIndex === s.n
+                    ? 'bg-[#004B9B] text-white border-[#004B9B]'
+                    : stepIndex > s.n
+                    ? 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] border-[#3F9B5B]/30'
+                    : 'bg-white/60 dark:bg-white/[0.04] text-[#8A91A3] border-[#E3E8EF] dark:border-white/10'
+                }`}
+              >
+                <span>{s.n}.</span>
+                <span className="truncate">{s.label}</span>
+              </div>
+            ))}
+          </div>
+
+          {status.status === 'disconnected' && (
+            <form onSubmit={handlePhoneSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="tg-phone-input"
+                  className="block text-[12.5px] font-semibold text-[#12141A] dark:text-white"
+                >
+                  Робочий номер телефону компанії
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-[#8A91A3] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="tg-phone-input"
+                    type="tel"
+                    value={phoneInput}
+                    onChange={(e) => setPhoneInput(e.target.value)}
+                    placeholder="+380XXXXXXXXX"
+                    autoComplete="tel"
+                    autoFocus
+                    className="w-full h-11 pl-10 pr-4 rounded-[14px] bg-white dark:bg-white/[0.07] border border-[#DCE4EE] dark:border-white/15 text-[14px] text-[#12141A] dark:text-white focus:outline-none focus:border-[#004B9B]"
+                  />
                 </div>
-                <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
-                  {activeThread.phone}
+                <p className="text-[11.5px] text-[#6C788C] dark:text-[#94A3B8]">
+                  Telegram надішле код підтвердження на корпоративний номер у застосунок або по SMS.
+                </p>
+              </div>
+
+              {authError && (
+                <div className="rounded-[12px] bg-[#D93829]/10 border border-[#D93829]/25 px-3.5 py-2.5 text-[12.5px] font-medium text-[#D93829] dark:text-[#FF8C82]">
+                  {authError}
                 </div>
-              </div>
-            </div>
-            <ArrowUpRight className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
-          </div>
+              )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowMobileDetails(false);
-              setDraft('Вітаємо! Пишемо вам у Telegram щодо вашого замовлення розливного пива та снеків.');
-            }}
-            className="w-full h-9 rounded-full border border-[#12141A] dark:border-white/30 text-[12.5px] font-medium text-[#12141A] dark:text-white inline-flex items-center justify-center gap-1.5 hover:bg-white/60 dark:hover:bg-white/10 cursor-pointer whitespace-nowrap"
-          >
-            <Send className="w-3.5 h-3.5 shrink-0" />
-            Написати в Telegram
-          </button>
-
-          <label className="flex items-center gap-2 text-[11.5px] text-[#4B5263] dark:text-[#C5D2E6] pt-1 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={activeThread.autoReplyToChat}
-              onChange={() => onToggleAutoReply(activeThread.id)}
-              className="accent-[#12141A] dark:accent-[#1FA4DC]"
-            />
-            Автовідповідження клієнта: в цей чат
-          </label>
-        </div>
-
-        <div className="space-y-2.5 pt-2 border-t border-black/5 dark:border-white/10">
-          <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Робота</div>
-
-          <div className="rounded-[14px] bg-white/85 dark:bg-white/10 p-3 flex items-center justify-between gap-2 min-w-0">
-            <div className="min-w-0">
-              <div className="text-[12.5px] font-semibold text-[#12141A] dark:text-white truncate">
-                Відкритий лід
-              </div>
-              <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE] truncate">
-                {linkedLead ? linkedLead.need.slice(0, 32) + '…' : 'перейти до ліда'}
-              </div>
-            </div>
-            <ArrowUpRight className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
-          </div>
-
-          {canCreateOrder && (
-            <button
-              type="button"
-              onClick={() => onCreateOrderFromChatLead(activeThread)}
-              className="w-full h-10 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer whitespace-nowrap"
-            >
-              <FileText className="w-3.5 h-3.5 shrink-0" />
-              Створити замовлення з ліда
-            </button>
+              <button
+                type="submit"
+                disabled={authSubmitting || phoneInput.trim().length < 8}
+                className="w-full h-11 rounded-full bg-[#004B9B] hover:bg-[#063B7A] disabled:opacity-55 text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                {authSubmitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                <span>{authSubmitting ? 'Надсилання коду…' : 'Отримати код у Telegram'}</span>
+              </button>
+            </form>
           )}
-        </div>
 
-        <div className="pt-2 border-t border-black/5 dark:border-white/10 space-y-1">
-          <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">Останні замовлення</div>
-          <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE]">
-            {linkedClient
-              ? `${linkedClient.ordersCount} замовлень на ${linkedClient.totalRevenue.toLocaleString('uk-UA')} грн`
-              : 'Замовлень ще не було'}
+          {status.status === 'awaiting_code' && (
+            <form onSubmit={handleCodeSubmit} className="space-y-4">
+              <div className="rounded-[14px] bg-[#EAF2FF] dark:bg-[#1FA4DC]/15 px-3.5 py-2.5 text-[12.5px] text-[#004B9B] dark:text-[#7CD4F8]">
+                Код надіслано на <strong>{status.phoneMask || 'корпоративний номер'}</strong>{' '}
+                {status.phoneCodeViaApp ? '(у додаток Telegram)' : '(через SMS)'}.
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="tg-code-input"
+                  className="block text-[12.5px] font-semibold text-[#12141A] dark:text-white"
+                >
+                  Код підтвердження
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-[#8A91A3] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="tg-code-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={codeInput}
+                    onChange={(e) => setCodeInput(e.target.value.replace(/[^\d]/g, '').slice(0, 8))}
+                    placeholder="12345"
+                    autoFocus
+                    className="w-full h-11 pl-10 pr-4 rounded-[14px] bg-white dark:bg-white/[0.07] border border-[#DCE4EE] dark:border-white/15 text-[16px] font-semibold tracking-[0.25em] text-[#12141A] dark:text-white focus:outline-none focus:border-[#004B9B]"
+                  />
+                </div>
+              </div>
+
+              {authError && (
+                <div className="rounded-[12px] bg-[#D93829]/10 border border-[#D93829]/25 px-3.5 py-2.5 text-[12.5px] font-medium text-[#D93829] dark:text-[#FF8C82]">
+                  {authError}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onCancelLogin}
+                  disabled={authSubmitting}
+                  className="h-11 px-4 rounded-full border border-[#DCE4EE] dark:border-white/15 text-[13px] font-medium text-[#5D6475] dark:text-[#B8C5D9] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  Назад
+                </button>
+                <button
+                  type="submit"
+                  disabled={authSubmitting || codeInput.length < 4}
+                  className="flex-1 h-11 rounded-full bg-[#004B9B] hover:bg-[#063B7A] disabled:opacity-55 text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  {authSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{authSubmitting ? 'Перевірка…' : 'Підключити Telegram'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="pt-2 border-t border-[#E6EAE8] dark:border-white/10 flex items-start gap-2 text-[11.5px] text-[#6C788C] dark:text-[#94A3B8]">
+            <ShieldCheck className="w-4 h-4 text-[#3F9B5B] shrink-0 mt-0.5" />
+            <span>
+              Спільна корпоративна сесія: власник підключає акаунт один раз (без 2FA), зашифрована
+              сесія зберігається на сервері, а працівники працюють із чатами без доступу до номера
+              телефону.
+            </span>
           </div>
         </div>
-      </>
+      </div>
     );
-  };
+  }
+
+  // =========================================================================
+  // 4) Authorized Telegram Messenger — ALL Dialogs Immediately
+  // =========================================================================
+  const accountDisplayName = status.account
+    ? [status.account.firstName, status.account.lastName].filter(Boolean).join(' ').trim() ||
+      status.account.username ||
+      'Telegram'
+    : 'Telegram';
 
   return (
-    <div
-      data-testid="chats-workspace"
-      className="h-full min-h-0 flex flex-col gap-2.5 overflow-hidden"
-    >
-      {/* Mobile List Top Bar (<860px menu trigger, hidden once thread is open) */}
-      {mobilePanel === 'list' && (
-        <div className="min-[860px]:hidden shrink-0 flex items-center gap-2">
-          <MobileHeaderButton onOpen={onOpenMobileMenu} />
-          <span className="text-[20px] font-bold text-[#12141A] dark:text-white">Чати</span>
-        </div>
-      )}
-
-      {/* 3 Main Columns inside workspace (Telegram Master-Detail on <lg, crisp 3-pane Flex on lg+) */}
-      <div className="flex-1 min-h-0 flex gap-3.5 overflow-hidden">
-        {/* Column 2: Conversation List (Collapsible rail on desktop) */}
-        <div
-          data-testid="chats-list-panel"
-          className={`${
-            mobilePanel === 'list' ? 'flex' : 'hidden lg:flex'
-          } ${
-            collapsedChatsList
-              ? 'lg:w-[72px] p-2.5 items-center'
-              : 'w-full lg:w-[276px] xl:w-[292px] 2xl:w-[312px] p-3.5'
-          } shrink-0 glass-card rounded-[24px] flex-col min-h-0 min-w-0 overflow-hidden transition-[width] duration-200 relative`}
-        >
-          {collapsedChatsList ? (
-            <div className="w-full flex justify-center mb-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setCollapsedChatsList(false)}
-                title="Розгорнути список чатів"
-                aria-label="Розгорнути список чатів"
-                data-testid="chats-expand-list"
-                className="w-10 h-10 rounded-full bg-white/85 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0 transition-colors"
-              >
-                <PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} />
-              </button>
-            </div>
-          ) : (
-            <div className="w-full flex items-center justify-between gap-2 mb-2.5 shrink-0 min-w-0">
-              <h1 className="text-[21px] xl:text-[23px] font-bold text-[#12141A] dark:text-white truncate">
-                Чати
-              </h1>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={onMarkAllRead}
-                  className="h-8 inline-flex items-center justify-center gap-1 px-2.5 rounded-full bg-white/80 dark:bg-white/10 border border-black/8 dark:border-white/15 text-[11.5px] font-medium text-[#12141A] dark:text-white cursor-pointer hover:bg-white dark:hover:bg-white/15 whitespace-nowrap shrink-0"
-                >
-                  <CheckCheck className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#7CD4F8] shrink-0" />
-                  <span>Прочитати</span>
-                  <span className="inline-flex items-center justify-center px-1.5 min-w-[18px] h-4 rounded-full bg-[#D93829] text-white text-[10px] font-semibold leading-none tabular-nums">
-                    {totalUnread}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setCollapsedChatsList(true)}
-                  title="Згорнути список чатів"
-                  aria-label="Згорнути список чатів"
-                  data-testid="chats-collapse-list"
-                  className="hidden lg:inline-flex w-8 h-8 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0 transition-colors"
-                >
-                  <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {!collapsedChatsList && (
-            <>
-              {/* Active Employee Telegram Service Profile Banner */}
-          <button
-            type="button"
-            onClick={() => {
-              setChannelFilter('Команда');
-              if (currentUser.telegramThreadId) {
-                handleOpenThread(currentUser.telegramThreadId);
-              }
-            }}
-            className="mb-2.5 shrink-0 rounded-[14px] bg-[#DFF2FC]/75 dark:bg-[#1FA4DC]/20 border border-white/80 dark:border-white/15 px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#DFF2FC] dark:hover:bg-[#1FA4DC]/30 transition-colors cursor-pointer min-w-0"
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-3 sm:p-4">
+      <div className="flex-1 min-h-0 flex gap-3 overflow-hidden">
+        {/* LEFT COLUMN: All Telegram Dialogs */}
+        {leftOpen && (
+          <section
+            aria-label="Список чатів Telegram"
+            className={`${
+              mobileShowChat ? 'hidden md:flex' : 'flex'
+            } flex-col w-full md:w-[300px] lg:w-[320px] shrink-0 min-h-0 glass-card rounded-[24px] overflow-hidden`}
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="relative w-7 h-7 rounded-full bg-[#004B9B] dark:bg-white text-white dark:text-[#12141A] text-[11px] font-bold inline-flex items-center justify-center shrink-0">
-                {currentUser.initial}
-                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#3F9B5B] ring-2 ring-white dark:ring-[#121E33]" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-[11.5px] font-semibold text-[#12141A] dark:text-white truncate">
-                  Мій Telegram · {currentUser.telegram}
-                </div>
-                <div className="text-[10.5px] text-[#4B5263] dark:text-[#D1D6E3] truncate">
-                  {classDefinition.shortName} · в мережі
-                </div>
-              </div>
-            </div>
-            <Send className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
-          </button>
-
-          <div className="h-9 shrink-0 px-3 rounded-full bg-white/80 dark:bg-white/10 border border-black/5 dark:border-white/15 flex items-center gap-2 mb-2.5">
-            <Search className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Ім’я, @telegram, телефон, текст…"
-              className="w-full min-w-0 bg-transparent text-[12.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
-            />
-          </div>
-
-          {/* Channel filter chips (wrap cleanly so no pill clips half-cut) */}
-          <div className="flex flex-wrap items-center gap-1.5 mb-2.5 shrink-0">
-            {[
-              { id: 'Усі', label: 'Усі', count: totalUnread },
-              { id: 'Команда', label: 'Команда', icon: Users, count: teamUnread, color: 'text-[#004B9B] dark:text-[#7CD4F8]' },
-              { id: 'Telegram', icon: Send, count: threads.filter((t) => t.channel === 'Telegram' && !t.isTeamThread).reduce((s, t) => s + t.unreadCount, 0), color: 'text-[#1FA4DC]' },
-              { id: 'Instagram', icon: Instagram, count: threads.filter((t) => t.channel === 'Instagram').reduce((s, t) => s + t.unreadCount, 0), color: 'text-[#D93829] dark:text-[#FF8C82]' },
-              { id: 'WhatsApp', icon: MessageCircle, color: 'text-[#3F9B5B] dark:text-[#6EE091]' },
-              { id: 'Viber', icon: Phone, color: 'text-[#004B9B] dark:text-[#7CD4F8]' },
-              { id: 'Email', icon: Mail, color: 'text-[#5D6475] dark:text-[#B8C5D9]' },
-              { id: 'Site', icon: Globe, color: 'text-[#1FA4DC]' },
-            ].map((ch) => {
-              const Icon = ch.icon;
-              const active = channelFilter === ch.id;
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  title={ch.id === 'Усі' ? 'Усі канали' : ch.id}
-                  aria-label={ch.id === 'Усі' ? 'Усі канали' : ch.id}
-                  onClick={() => setChannelFilter(ch.id)}
-                  className={`relative shrink-0 h-7 min-w-[28px] px-2 rounded-full inline-flex items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                      : 'bg-white/80 dark:bg-white/10 text-[#5D6475] dark:text-[#C5D2E6] hover:bg-white dark:hover:bg-white/15'
-                  }`}
-                >
-                  {Icon ? (
-                    <>
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white dark:text-[#12141A]' : ch.color}`} />
-                      {ch.label && <span>{ch.label}</span>}
-                    </>
-                  ) : (
-                    ch.label
-                  )}
-                  {typeof ch.count === 'number' && ch.count > 0 && (
-                    <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[#D93829] text-white text-[9.5px] leading-none tabular-nums">
-                      {ch.count}
+            {/* Header + Connected Account */}
+            <div className="p-3.5 pb-2.5 space-y-2.5 border-b border-[#E6EAE8] dark:border-white/10 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MobileHeaderButton onOpen={onOpenMobileMenu} />
+                  <h1 className="text-[18px] font-bold text-[#12141A] dark:text-white truncate">
+                    Telegram
+                  </h1>
+                  {totalUnread > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#D93829] text-white text-[11px] font-bold tabular-nums">
+                      {totalUnread}
                     </span>
                   )}
-                </button>
-              );
-            })}
-          </div>
+                </div>
 
-          <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] pb-2 border-b border-black/5 dark:border-white/10 shrink-0 min-w-0">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer truncate min-w-0">
-              <input
-                type="checkbox"
-                checked={onlyUnread}
-                onChange={(e) => setOnlyUnread(e.target.checked)}
-                className="accent-[#12141A] dark:accent-[#1FA4DC] rounded shrink-0"
-              />
-              <span className="truncate">Лише непрочитані</span>
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                setChannelFilter('Усі');
-                setOnlyUnread(false);
-                setSearch('');
-              }}
-              className="text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer whitespace-nowrap shrink-0"
-            >
-              ✓ Скинути
-            </button>
-          </div>
-
-          <div className="text-[11px] font-medium text-[#8A91A3] dark:text-[#A8B7CE] py-1.5 shrink-0">
-            {channelFilter === 'Команда' ? 'Команда · профілі Telegram' : 'Черга'}
-          </div>
-
-          {/* Conversation Rows */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5 thin-scroll">
-            {filteredThreads.length === 0 ? (
-              <div className="text-center py-8 text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
-                Діалогів за цим фільтром не знайдено
-              </div>
-            ) : (
-              filteredThreads.map((t) => {
-                const isActive = t.id === activeThread?.id;
-                const isMe = t.id === currentUser.telegramThreadId;
-                const lastMsg = t.messages[t.messages.length - 1];
-                const activityText = renderActivityLabel(t.activity);
-
-                return (
+                <div className="flex items-center gap-1 shrink-0">
                   <button
-                    key={t.id}
                     type="button"
-                    data-testid={`chat-thread-item-${t.id}`}
-                    onClick={() => handleOpenThread(t.id)}
-                    className={`w-full rounded-[16px] p-2.5 flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#12141A] dark:bg-[#1E2E47] border border-transparent dark:border-white/20 text-white shadow-md'
-                        : 'hover:bg-white/75 dark:hover:bg-white/10'
+                    onClick={onRefreshDialogs}
+                    title="Оновити чати"
+                    aria-label="Оновити чати"
+                    className="w-8 h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5D6475] dark:text-[#B8C5D9] inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${dialogsLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                  {status.canManageConnection && (
+                    <button
+                      type="button"
+                      onClick={onLogoutTelegram}
+                      title="Відключити робочий Telegram"
+                      aria-label="Відключити робочий Telegram"
+                      className="w-8 h-8 rounded-full hover:bg-[#D93829]/10 text-[#5D6475] hover:text-[#D93829] dark:text-[#B8C5D9] dark:hover:text-[#FF8C82] inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setLeftOpen(false)}
+                    title="Згорнути список чатів"
+                    aria-label="Згорнути список чатів"
+                    className="hidden md:inline-flex w-8 h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5D6475] dark:text-[#B8C5D9] items-center justify-center cursor-pointer"
+                  >
+                    <PanelLeftClose className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Connected Company Account Badge */}
+              <div className="rounded-[14px] bg-[#EAF4FE] dark:bg-[#1FA4DC]/15 border border-[#C9E3FB] dark:border-[#1FA4DC]/25 px-3 py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-full bg-[#004B9B] text-white text-[12px] font-bold inline-flex items-center justify-center shrink-0">
+                    {getInitials(accountDisplayName)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-bold text-[#12141A] dark:text-white truncate">
+                      {accountDisplayName}
+                    </div>
+                    <div className="text-[11px] text-[#004B9B] dark:text-[#7CD4F8] truncate">
+                      {status.account?.username || 'Робочий Telegram компанії'}
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[11px] font-semibold text-[#3F9B5B] dark:text-[#6EE091] shrink-0">
+                  {dialogs.length} чатів
+                </span>
+              </div>
+
+              {/* Search */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#8A91A3] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Пошук чату, @username або повідомлення…"
+                  className="w-full h-9 pl-9 pr-8 rounded-full bg-white dark:bg-white/[0.08] border border-[#DCE4EE] dark:border-white/10 text-[12.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none focus:border-[#004B9B]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Очистити пошук"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Category Filters */}
+              <div className="flex items-center gap-1 flex-wrap">
+                {(
+                  [
+                    { id: 'all', label: 'Усі' },
+                    { id: 'user', label: 'Особисті' },
+                    { id: 'group', label: 'Групи' },
+                    { id: 'channel', label: 'Канали' },
+                    { id: 'unread', label: 'Нові' },
+                  ] as Array<{ id: TelegramDialogFilter; label: string }>
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilter(tab.id)}
+                    className={`h-7 px-2.5 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                      filter === tab.id
+                        ? 'bg-[#12141A] text-white dark:bg-white dark:text-[#12141A]'
+                        : 'bg-white/75 dark:bg-white/[0.06] text-[#5D6475] dark:text-[#B8C5D9] hover:bg-white dark:hover:bg-white/10'
                     }`}
                   >
-                    <div className="relative shrink-0">
-                      <div
-                        style={{ backgroundColor: t.avatarColor }}
-                        className="w-10 h-10 rounded-full flex items-center justify-center text-[#12141A] font-bold text-[13px]"
-                      >
-                        {t.initials}
-                      </div>
-                      {t.online && (
-                        <span
-                          title="В мережі"
-                          aria-label="В мережі"
-                          className={`absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#3F9B5B] ring-2 ${
-                            isActive ? 'ring-[#12141A] dark:ring-[#1E2E47]' : 'ring-[#F4F6F9] dark:ring-[#121E33]'
-                          }`}
-                        />
-                      )}
-                    </div>
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className={`text-[13px] font-semibold truncate ${
-                            isActive ? 'text-white' : 'text-[#12141A] dark:text-white'
-                          }`}
-                        >
-                          {t.clientName}
-                        </span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {lastMsg?.sender === 'manager' && (
-                            <span className="inline-flex items-center">
-                              {lastMsg.edited && (
-                                <span
-                                  className={`text-[9.5px] mr-0.5 ${
-                                    isActive ? 'text-white/70' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
-                                  }`}
-                                >
-                                  ред.
-                                </span>
-                              )}
-                              {lastMsg.read || lastMsg.status === 'read' ? (
-                                <CheckCheck
-                                  className={`w-3.5 h-3.5 ${
-                                    isActive ? 'text-[#7CD4F8]' : 'text-[#0284C7] dark:text-[#7CD4F8]'
-                                  }`}
-                                />
-                              ) : (
-                                <Check
-                                  className={`w-3.5 h-3.5 ${
-                                    isActive ? 'text-white/75' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
-                                  }`}
-                                />
-                              )}
-                            </span>
-                          )}
-                          <span
-                            className={`text-[11px] tabular-nums ${
-                              t.unreadCount > 0
-                                ? 'text-[#D93829] dark:text-[#FF8C82] font-semibold'
-                                : isActive
-                                ? 'text-white/75'
-                                : 'text-[#8A91A3] dark:text-[#A8B7CE]'
-                            }`}
-                          >
-                            {t.lastTime}
-                          </span>
-                        </div>
+            {/* Dialogs List */}
+            <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-2 space-y-1">
+              {dialogsLoading && dialogs.length === 0 ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2 text-[12.5px] text-[#6C788C] dark:text-[#94A3B8]">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#004B9B] dark:text-[#7CD4F8]" />
+                  <span>Завантаження всіх чатів Telegram…</span>
+                </div>
+              ) : filteredDialogs.length === 0 ? (
+                <div className="py-10 px-4 text-center text-[12.5px] text-[#6C788C] dark:text-[#94A3B8]">
+                  {dialogs.length === 0
+                    ? 'У цьому акаунті Telegram поки немає діалогів.'
+                    : 'За вашим фільтром чатів не знайдено.'}
+                </div>
+              ) : (
+                filteredDialogs.map((dialog) => {
+                  const isActive = activeDialog?.id === dialog.id;
+                  return (
+                    <button
+                      key={dialog.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectDialog(dialog.id);
+                        setMobileShowChat(true);
+                      }}
+                      className={`w-full p-2.5 rounded-[16px] flex items-center gap-2.5 text-left cursor-pointer transition-colors ${
+                        isActive
+                          ? 'bg-[#12141A] text-white dark:bg-[#004B9B] dark:text-white shadow-xs'
+                          : 'hover:bg-white/80 dark:hover:bg-white/[0.07] text-[#12141A] dark:text-white'
+                      }`}
+                    >
+                      <div className="relative shrink-0">
+                        <DialogAvatar dialog={dialog} />
+                        {dialog.online && (
+                          <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#3F9B5B] border-2 border-white dark:border-[#0D1522]" />
+                        )}
                       </div>
 
-                      {t.isTeamThread && (
-                        <div
-                          className={`text-[10.5px] font-medium truncate ${
-                            isActive ? 'text-[#7CD4F8]' : 'text-[#004B9B] dark:text-[#7CD4F8]'
-                          }`}
-                        >
-                          {t.telegramHandle} {isMe ? '· мій профіль' : '· команда'}
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-between gap-1.5 mt-0.5">
-                        {activityText ? (
-                          <span
-                            className={`text-[12px] font-medium truncate inline-flex items-center gap-1.5 ${
-                              isActive ? 'text-[#7CD4F8]' : 'text-[#0284C7] dark:text-[#7CD4F8]'
-                            }`}
-                          >
-                            {t.activity === 'sending_file' && <Paperclip className="w-3 h-3 shrink-0" />}
-                            {t.activity === 'sending_media' && <ImageIcon className="w-3 h-3 shrink-0" />}
-                            {t.activity === 'typing' && (
-                              <span className="inline-flex gap-0.5 items-center">
-                                <span className="w-1 h-1 rounded-full bg-current animate-bounce" />
-                                <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:120ms]" />
-                                <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:240ms]" />
-                              </span>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[13px] font-bold truncate flex items-center gap-1">
+                            {dialog.kind === 'channel' && (
+                              <Megaphone className="w-3.5 h-3.5 shrink-0 opacity-75" />
                             )}
-                            <span>{activityText}</span>
+                            {dialog.kind === 'group' && (
+                              <Users className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                            )}
+                            {dialog.kind === 'bot' && (
+                              <Bot className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                            )}
+                            <span className="truncate">{dialog.title}</span>
                           </span>
-                        ) : (
+                          <span
+                            className={`text-[10.5px] shrink-0 tabular-nums ${
+                              isActive ? 'text-white/75' : 'text-[#8A91A3]'
+                            }`}
+                          >
+                            {formatTelegramListTimeUk(dialog.lastMessageDateIso)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 mt-0.5">
                           <span
                             className={`text-[12px] truncate ${
-                              isActive ? 'text-white/75' : 'text-[#8A91A3] dark:text-[#A8B7CE]'
+                              isActive ? 'text-white/80' : 'text-[#5D6475] dark:text-[#94A3B8]'
                             }`}
                           >
-                            {t.lastMessage}
+                            {dialog.lastMessageOut ? 'Ви: ' : ''}
+                            {dialog.lastMessage || 'Немає повідомлень'}
                           </span>
-                        )}
-                        {t.unreadCount > 0 && (
-                          <span className="w-4 h-4 rounded-full bg-[#D93829] text-white text-[10px] font-bold leading-none inline-flex items-center justify-center shrink-0">
-                            {t.unreadCount}
-                          </span>
-                        )}
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            {dialog.pinned && (
+                              <Pin
+                                className={`w-3 h-3 ${
+                                  isActive ? 'text-white/70' : 'text-[#8A91A3]'
+                                }`}
+                              />
+                            )}
+                            {dialog.unreadCount > 0 && (
+                              <span
+                                className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-bold tabular-nums inline-flex items-center justify-center ${
+                                  dialog.muted
+                                    ? 'bg-[#8A91A3]/30 text-[#5D6475] dark:text-white/80'
+                                    : isActive
+                                    ? 'bg-white text-[#12141A]'
+                                    : 'bg-[#004B9B] text-white'
+                                }`}
+                              >
+                                {dialog.unreadCount > 99 ? '99+' : dialog.unreadCount}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-          </>
-          )}
-
-          {collapsedChatsList && (
-            <div className="w-full flex-1 min-h-0 flex flex-col items-center gap-2.5 overflow-y-auto no-scrollbar py-1">
-              {filteredThreads.map((t) => {
-                const isActive = t.id === activeThread?.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    title={t.clientName}
-                    aria-label={t.clientName}
-                    onClick={() => {
-                      onSelectThread(t.id);
-                      setMobilePanel('thread');
-                    }}
-                    className={`relative w-11 h-11 rounded-full flex items-center justify-center font-bold text-[12.5px] transition-all cursor-pointer shrink-0 ${
-                      isActive
-                        ? 'ring-2 ring-[#004B9B] dark:ring-[#1FA4DC] ring-offset-2 ring-offset-white dark:ring-offset-[#0D1522] shadow-sm scale-[1.03]'
-                        : 'opacity-85 hover:opacity-100'
-                    }`}
-                    style={{ backgroundColor: t.avatarColor, color: '#12141A' }}
-                  >
-                    <span>{t.initials}</span>
-                    {t.online && (
-                      <span
-                        title="В мережі"
-                        className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#3F9B5B] ring-2 ring-white dark:ring-[#0D1522]"
-                      />
-                    )}
-                    {t.unreadCount > 0 && (
-                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D93829] text-white text-[10px] font-bold leading-none inline-flex items-center justify-center ring-2 ring-white dark:ring-[#0D1522] tabular-nums">
-                        {t.unreadCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })
+              )}
             </div>
-          )}
-        </div>
+          </section>
+        )}
 
-        {/* Column 3: Active Thread (Flexes cleanly to fill remaining space) */}
-        <div
-          data-testid="chats-thread-panel"
+        {/* CENTER COLUMN: Active Telegram Conversation */}
+        <section
+          aria-label="Активний чат Telegram"
           className={`${
-            mobilePanel === 'thread' ? 'flex' : 'hidden lg:flex'
-          } flex-1 min-w-0 min-h-0 glass-card rounded-[24px] flex-col overflow-hidden relative`}
+            mobileShowChat ? 'flex' : 'hidden md:flex'
+          } flex-1 min-w-0 min-h-0 flex-col glass-card rounded-[24px] overflow-hidden`}
         >
-          {activeThread && (
+          {activeDialog ? (
             <>
-              {/* Thread Header */}
-              <div className="shrink-0 px-3 sm:px-5 py-3 border-b border-black/5 dark:border-white/10 flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  {/* Telegram Mobile Back Button */}
+              {/* Conversation Header */}
+              <header className="px-4 py-3 border-b border-[#E6EAE8] dark:border-white/10 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      setMobilePanel('list');
-                      setShowMobileDetails(false);
-                    }}
-                    aria-label="Назад до списку чатів"
-                    data-testid="chats-mobile-back"
-                    className="lg:hidden w-9 h-9 rounded-full bg-white/85 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0"
+                    onClick={() => setMobileShowChat(false)}
+                    aria-label="До списку чатів"
+                    className="md:hidden w-8 h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 inline-flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer"
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
-
-                  <div className="relative shrink-0">
-                    <div
-                      style={{ backgroundColor: activeThread.avatarColor }}
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[#12141A] font-bold text-[12.5px] sm:text-[13px]"
+                  {!leftOpen && (
+                    <button
+                      type="button"
+                      onClick={() => setLeftOpen(true)}
+                      title="Показати список чатів"
+                      aria-label="Показати список чатів"
+                      className="hidden md:inline-flex w-8 h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 items-center justify-center text-[#5D6475] dark:text-[#B8C5D9] cursor-pointer"
                     >
-                      {activeThread.initials}
+                      <PanelLeftOpen className="w-4 h-4" />
+                    </button>
+                  )}
+                  <DialogAvatar dialog={activeDialog} sizeClass="w-10 h-10" />
+                  <div className="min-w-0">
+                    <div className="text-[14.5px] font-bold text-[#12141A] dark:text-white truncate">
+                      {activeDialog.title}
                     </div>
-                    {activeThread.online && (
-                      <span
-                        title="В мережі"
-                        className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#3F9B5B] ring-2 ring-white dark:ring-[#121E33]"
-                      />
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[14px] sm:text-[15px] font-bold text-[#12141A] dark:text-white truncate">
-                      {activeThread.clientName}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
-                      {activeThreadActivityText ? (
-                        <span
-                          data-testid="chat-header-activity"
-                          className="inline-flex items-center gap-1 font-semibold text-[#0284C7] dark:text-[#7CD4F8]"
-                        >
-                          {activeThread.activity === 'sending_file' && <Paperclip className="w-3 h-3" />}
-                          {activeThread.activity === 'sending_media' && <ImageIcon className="w-3 h-3" />}
-                          <span>{activeThreadActivityText}</span>
-                        </span>
-                      ) : activeThread.online ? (
-                        <span
-                          data-testid="chat-header-online"
-                          className="inline-flex items-center gap-1 font-semibold text-[#2E8548] dark:text-[#6EE091]"
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#3F9B5B]" />
-                          в мережі
-                        </span>
-                      ) : (
-                        <span className="text-[#8A91A3] dark:text-[#A8B7CE]">
-                          {activeThread.lastSeenText ?? 'був(ла) нещодавно'}
-                        </span>
-                      )}
-
-                      <span className="px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[10.5px] font-medium">
-                        {activeThread.channel}
-                      </span>
-
-                      {activeThread.telegramHandle && (
-                        <span className="hidden sm:inline font-medium text-[#004B9B] dark:text-[#7CD4F8]">
-                          {activeThread.telegramHandle}
-                        </span>
-                      )}
+                    <div className="text-[11.5px] text-[#5D6475] dark:text-[#94A3B8] truncate">
+                      {activeDialog.online
+                        ? 'в мережі'
+                        : activeDialog.participantsCount
+                        ? `${activeDialog.participantsCount} учасників`
+                        : activeDialog.username || formatDialogKindLabelUk(activeDialog.kind)}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setShowMobileDetails((v) => !v)}
-                    aria-label="Деталі контакту"
-                    className="lg:hidden w-8 h-8 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 flex items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0"
+                    onClick={() => setRightOpen((v) => !v)}
+                    title={rightOpen ? 'Сховати інфо чату' : 'Показати інфо чату'}
+                    aria-label={rightOpen ? 'Сховати інфо чату' : 'Показати інфо чату'}
+                    className="hidden lg:inline-flex w-8 h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 items-center justify-center text-[#5D6475] dark:text-[#B8C5D9] cursor-pointer"
                   >
-                    {showMobileDetails ? <X className="w-4 h-4" /> : <Info className="w-4 h-4" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowDesktopDetails((v) => !v)}
-                    title={showDesktopDetails ? 'Згорнути картку профілю' : 'Показати картку профілю'}
-                    aria-label={showDesktopDetails ? 'Згорнути картку профілю' : 'Показати картку профілю'}
-                    data-testid="chats-toggle-details"
-                    className="hidden lg:inline-flex w-8 h-8 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-black/8 dark:border-white/15 items-center justify-center text-[#12141A] dark:text-white cursor-pointer shrink-0 transition-colors"
-                  >
-                    {showDesktopDetails ? (
-                      <PanelRightClose className="w-4 h-4" strokeWidth={1.75} />
+                    {rightOpen ? (
+                      <PanelRightClose className="w-4 h-4" />
                     ) : (
-                      <PanelRightOpen className="w-4 h-4" strokeWidth={1.75} />
+                      <PanelRightOpen className="w-4 h-4" />
                     )}
                   </button>
                 </div>
-              </div>
+              </header>
 
-              {/* Mobile Contact/Profile Drawer inside Thread View */}
-              {showMobileDetails ? (
-                <div className="lg:hidden flex-1 min-h-0 overflow-y-auto p-4 space-y-4 thin-scroll">
-                  {renderDetailsContent()}
-                </div>
-              ) : (
-                <>
-                  {/* Messages Area */}
-                  <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-5 space-y-3.5 thin-scroll">
-                    {groupedMessages.map((grp) => (
-                      <div key={grp.date} className="space-y-2.5">
-                        <div className="flex justify-center">
-                          <span className="px-3 py-0.5 rounded-full bg-white/80 dark:bg-white/10 text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">
-                            {grp.date}
-                          </span>
-                        </div>
+              {/* Messages Stream */}
+              <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 py-4 space-y-4">
+                {activeMessages.length >= 45 && (
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      disabled={messagesLoading}
+                      onClick={() => onLoadOlderMessages(activeDialog.id, activeMessages[0].id)}
+                      className="px-3.5 py-1.5 rounded-full bg-white/80 dark:bg-white/10 border border-[#DCE4EE] dark:border-white/15 text-[11.5px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] hover:bg-white dark:hover:bg-white/15 cursor-pointer"
+                    >
+                      {messagesLoading ? 'Завантаження…' : 'Завантажити раніші повідомлення'}
+                    </button>
+                  </div>
+                )}
 
-                        {grp.items.map((msg) => {
-                          const isOutgoing = msg.sender === 'manager';
-                          const isRead = msg.read || msg.status === 'read';
-                          return (
+                {messagesLoading && activeMessages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center gap-2 text-[13px] text-[#6C788C] dark:text-[#94A3B8]">
+                    <Loader2 className="w-5 h-5 animate-spin text-[#004B9B] dark:text-[#7CD4F8]" />
+                    <span>Завантаження історії повідомлень…</span>
+                  </div>
+                ) : activeMessages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center max-w-[340px] mx-auto gap-2">
+                    <div className="w-12 h-12 rounded-[16px] bg-[#004B9B]/10 text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center justify-center">
+                      <MessageCircle className="w-6 h-6" />
+                    </div>
+                    <div className="text-[14.5px] font-bold text-[#12141A] dark:text-white">
+                      {activeDialog.title}
+                    </div>
+                    <p className="text-[12.5px] text-[#5D6475] dark:text-[#94A3B8]">
+                      Повідомлень ще немає. Напишіть перше повідомлення нижче.
+                    </p>
+                  </div>
+                ) : (
+                  groupedMessages.map((group) => (
+                    <div key={group.label} className="space-y-2.5">
+                      <div className="flex justify-center">
+                        <span className="px-3 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/10 text-[11px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                          {group.label}
+                        </span>
+                      </div>
+
+                      {group.items.map((msg) => {
+                        const repliedMsg = msg.replyToMsgId
+                          ? activeMessages.find((m) => m.id === msg.replyToMsgId) ?? null
+                          : null;
+                        const mediaUrl = msg.mediaKind
+                          ? `/api/telegram/dialogs/${encodeURIComponent(activeDialog.id)}/messages/${msg.id}/media`
+                          : null;
+
+                        return (
+                          <div
+                            key={msg.id}
+                            className={`flex ${msg.out ? 'justify-end' : 'justify-start'}`}
+                          >
                             <div
-                              key={msg.id}
-                              className={`group flex ${isOutgoing ? 'justify-end' : 'justify-start'}`}
+                              className={`group max-w-[82%] sm:max-w-[72%] rounded-[18px] px-3.5 py-2.5 space-y-1.5 ${
+                                msg.out
+                                  ? 'bg-[#DFF2FC] dark:bg-[#004B9B]/45 text-[#12141A] dark:text-white rounded-br-[6px]'
+                                  : 'bg-white dark:bg-white/[0.08] border border-[#E6EAE8] dark:border-white/10 text-[#12141A] dark:text-white rounded-bl-[6px]'
+                              }`}
                             >
-                              <div
-                                className={`max-w-[85%] sm:max-w-[78%] rounded-[18px] px-3.5 sm:px-4 py-2.5 text-[13.5px] leading-relaxed shadow-xs space-y-2 ${
-                                  isOutgoing
-                                    ? 'bg-[#DFF2FC] dark:bg-[#1FA4DC]/30 text-[#12141A] dark:text-white'
-                                    : 'bg-white/95 dark:bg-white/12 text-[#12141A] dark:text-white'
-                                }`}
-                              >
-                                {/* File Attachment Card */}
-                                {msg.attachment?.type === 'file' && (
-                                  <div className="rounded-[12px] bg-white/85 dark:bg-[#0D1522]/60 border border-black/8 dark:border-white/15 p-2.5 flex items-center gap-2.5 min-w-0">
-                                    <span className="w-9 h-9 rounded-[10px] bg-[#004B9B] text-white inline-flex items-center justify-center shrink-0">
-                                      <FileText className="w-4 h-4" />
-                                    </span>
-                                    <div className="min-w-0 flex-1">
-                                      <div className="text-[12.5px] font-semibold text-[#12141A] dark:text-white truncate">
-                                        {msg.attachment.name}
-                                      </div>
-                                      <div className="text-[11px] text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
-                                        {msg.attachment.meta}
-                                      </div>
-                                    </div>
-                                    <Download className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
+                              {!msg.out &&
+                                (activeDialog.kind === 'group' || activeDialog.kind === 'channel') &&
+                                msg.senderName && (
+                                  <div className="text-[11.5px] font-bold text-[#004B9B] dark:text-[#7CD4F8]">
+                                    {msg.senderName}
                                   </div>
                                 )}
 
-                                {/* Media Attachment Card */}
-                                {msg.attachment?.type === 'media' && (
-                                  <div className="rounded-[12px] overflow-hidden border border-black/8 dark:border-white/15 bg-[#0A2548] text-white">
-                                    <div className="relative h-28 sm:h-32 bg-gradient-to-br from-[#004B9B] via-[#0B3B78] to-[#1E2E47] flex items-center justify-center px-4">
-                                      <div className="flex items-center gap-3">
-                                        <span className="w-11 h-11 rounded-full bg-white/20 backdrop-blur-xs border border-white/30 inline-flex items-center justify-center">
-                                          {msg.attachment.mediaKind === 'video' ? (
-                                            <Play className="w-5 h-5 fill-white text-white ml-0.5" />
-                                          ) : (
-                                            <ImageIcon className="w-5 h-5 text-[#F4C44E]" />
-                                          )}
-                                        </span>
-                                        <div className="min-w-0">
-                                          <div className="text-[12.5px] font-semibold truncate max-w-[180px]">
-                                            {msg.attachment.name}
-                                          </div>
-                                          <div className="text-[11px] text-white/80 tabular-nums">
-                                            {msg.attachment.meta}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    </div>
-                                    {msg.attachment.caption && (
-                                      <div className="px-3 py-1.5 text-[11.5px] bg-black/25 text-white/90 truncate">
-                                        {msg.attachment.caption}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-
-                                <div>{msg.text}</div>
-
-                                <div
-                                  className={`flex items-center justify-end gap-1.5 text-[10.5px] tabular-nums ${
-                                    isOutgoing
-                                      ? 'text-[#4B5263] dark:text-white/80'
-                                      : 'text-[#8A91A3] dark:text-[#A8B7CE]'
-                                  }`}
-                                >
-                                  {isOutgoing && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditingMsgId(msg.id);
-                                        setDraft(msg.text);
-                                      }}
-                                      title="Виправити повідомлення"
-                                      aria-label="Виправити повідомлення"
-                                      className="opacity-65 hover:opacity-100 inline-flex items-center justify-center w-5 h-5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
-                                    >
-                                      <Pencil className="w-3 h-3" />
-                                    </button>
-                                  )}
-                                  {msg.edited && (
-                                    <span
-                                      data-testid="msg-edited-label"
-                                      className="text-[10px] font-medium px-1.5 py-0.2 rounded-full bg-black/6 dark:bg-white/15"
-                                    >
-                                      виправлено
-                                    </span>
-                                  )}
-                                  <span>
-                                    {isOutgoing ? `${currentUser.displayName} · ${msg.time}` : msg.time}
+                              {repliedMsg && (
+                                <div className="pl-2.5 border-l-2 border-[#004B9B] dark:border-[#7CD4F8] text-[11.5px] opacity-80 truncate">
+                                  <span className="font-semibold">
+                                    {repliedMsg.out ? 'Ви' : repliedMsg.senderName || activeDialog.title}:{' '}
                                   </span>
-                                  {isOutgoing && (
-                                    <>
-                                      <span className="text-[10px] font-medium">
-                                        {isRead ? 'прочитано' : 'доставлено'}
-                                      </span>
-                                      {renderMessageCheckmark(msg)}
-                                    </>
-                                  )}
+                                  <span>{repliedMsg.text || 'Медіа'}</span>
                                 </div>
+                              )}
+
+                              {mediaUrl && msg.mediaKind === 'photo' && (
+                                <a
+                                  href={mediaUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="block rounded-[12px] overflow-hidden border border-black/10 dark:border-white/10"
+                                >
+                                  <img
+                                    src={mediaUrl}
+                                    alt={msg.mediaFileName || 'Фото з Telegram'}
+                                    loading="lazy"
+                                    className="max-h-[280px] w-auto object-cover"
+                                  />
+                                </a>
+                              )}
+
+                              {mediaUrl && msg.mediaKind !== 'photo' && (
+                                <a
+                                  href={mediaUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center gap-2.5 px-3 py-2 rounded-[12px] bg-black/[0.05] dark:bg-white/10 hover:bg-black/[0.08] dark:hover:bg-white/15 transition-colors"
+                                >
+                                  <FileText className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
+                                  <span className="text-[12.5px] font-medium truncate flex-1">
+                                    {msg.mediaFileName || `Вкладення (${msg.mediaKind})`}
+                                  </span>
+                                  <Download className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                                </a>
+                              )}
+
+                              {msg.text && (
+                                <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap break-words">
+                                  {msg.text}
+                                </p>
+                              )}
+
+                              <div className="flex items-center justify-end gap-2 pt-0.5 text-[10.5px] text-[#5D6475] dark:text-white/65">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMsg(null);
+                                    setReplyTo(msg);
+                                    composerInputRef.current?.focus();
+                                  }}
+                                  title="Відповісти"
+                                  aria-label="Відповісти"
+                                  className="opacity-0 group-hover:opacity-100 hover:text-[#004B9B] dark:hover:text-[#7CD4F8] cursor-pointer transition-opacity"
+                                >
+                                  <CornerUpLeft className="w-3.5 h-3.5" />
+                                </button>
+                                {msg.out && msg.text && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReplyTo(null);
+                                      setEditingMsg(msg);
+                                      setDraft(msg.text);
+                                      composerInputRef.current?.focus();
+                                    }}
+                                    title="Редагувати"
+                                    aria-label="Редагувати"
+                                    className="opacity-0 group-hover:opacity-100 hover:text-[#004B9B] dark:hover:text-[#7CD4F8] cursor-pointer transition-opacity"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {msg.out && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onDeleteMessage(activeDialog.id, msg.id)}
+                                    title="Видалити"
+                                    aria-label="Видалити"
+                                    className="opacity-0 group-hover:opacity-100 hover:text-[#D93829] cursor-pointer transition-opacity"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {msg.edited && <span>ред.</span>}
+                                <span className="tabular-nums">{formatTelegramTimeUk(msg.dateIso)}</span>
+                                {msg.out &&
+                                  (msg.read ? (
+                                    <CheckCheck className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8]" />
+                                  ) : (
+                                    <Check className="w-3.5 h-3.5" />
+                                  ))}
                               </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    ))}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))
+                )}
+                <div ref={messagesEndRef} />
+              </div>
 
-                    {/* Live incoming activity bubble (typing / sending_file / sending_media) */}
-                    {activeThreadActivityText && (
-                      <div className="flex justify-start" data-testid="chat-live-activity-bubble">
-                        <div className="rounded-[18px] bg-white/95 dark:bg-white/12 px-3.5 py-2 text-[12.5px] font-medium text-[#0284C7] dark:text-[#7CD4F8] inline-flex items-center gap-2 shadow-xs">
-                          {activeThread.activity === 'typing' && (
-                            <span className="inline-flex gap-1 items-center">
-                              <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce" />
-                              <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:120ms]" />
-                              <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:240ms]" />
-                            </span>
-                          )}
-                          {activeThread.activity === 'sending_file' && (
-                            <Paperclip className="w-3.5 h-3.5 animate-pulse" />
-                          )}
-                          {activeThread.activity === 'sending_media' && (
-                            <ImageIcon className="w-3.5 h-3.5 animate-pulse" />
-                          )}
-                          <span>{activeThreadActivityText}</span>
-                        </div>
-                      </div>
-                    )}
-                    <div ref={messagesEndRef} />
+              {/* Reply / Edit Context Banner */}
+              {(replyTo || editingMsg) && (
+                <div className="px-4 py-2 bg-[#EAF4FE] dark:bg-[#1FA4DC]/15 border-t border-[#DCE4EE] dark:border-white/10 flex items-center justify-between gap-2 text-[12px]">
+                  <div className="min-w-0 truncate text-[#004B9B] dark:text-[#7CD4F8]">
+                    <span className="font-bold">
+                      {editingMsg ? 'Редагування: ' : 'Відповідь на: '}
+                    </span>
+                    <span className="text-[#12141A] dark:text-white">
+                      {(editingMsg ?? replyTo)?.text || 'Медіа'}
+                    </span>
                   </div>
-
-                  {/* Editing Banner */}
-                  {editingMsgId && (
-                    <div className="shrink-0 mx-3 mb-1 px-3 py-1.5 rounded-[12px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 border border-[#1FA4DC]/35 flex items-center justify-between gap-2 text-[12px]">
-                      <span className="font-medium text-[#004B9B] dark:text-[#8CD9FA] inline-flex items-center gap-1.5 truncate">
-                        <Pencil className="w-3.5 h-3.5 shrink-0" />
-                        Виправлення повідомлення (позначиться «виправлено ✓»)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingMsgId(null);
-                          setDraft('');
-                        }}
-                        aria-label="Скасувати редагування"
-                        className="w-6 h-6 rounded-full hover:bg-black/10 dark:hover:bg-white/15 inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Attachment Quick Popover */}
-                  {attachMenuOpen && (
-                    <div className="shrink-0 mx-3 mb-1 p-2 rounded-[16px] bg-white/95 dark:bg-[#162235] border border-black/10 dark:border-white/15 shadow-lg flex flex-wrap items-center gap-1.5 text-[12px]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSendPresetFile(
-                            'Накладна_Пивна_Кают_№202.pdf',
-                            'PDF · 214 КБ',
-                            'Надсилаю накладну по замовленню'
-                          )
-                        }
-                        className="h-8 px-3 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        Файл: Накладна PDF
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSendPresetMedia('photo')}
-                        className="h-8 px-3 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <ImageIcon className="w-3.5 h-3.5" />
-                        Медіа: Фото замовлення
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSendPresetMedia('video')}
-                        className="h-8 px-3 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        Медіа: Відео зі зміни
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="h-8 px-3 rounded-full border border-black/10 dark:border-white/20 text-[#12141A] dark:text-white font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Paperclip className="w-3.5 h-3.5" />
-                        Обрати файл…
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Input Bar */}
-                  <form
-                    onSubmit={handleSend}
-                    className="shrink-0 p-2.5 sm:p-3.5 border-t border-black/5 dark:border-white/10 flex items-center gap-1.5 sm:gap-2 min-w-0"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReplyTo(null);
+                      setEditingMsg(null);
+                      setDraft('');
+                    }}
+                    aria-label="Скасувати"
+                    className="text-[#5D6475] hover:text-[#12141A] dark:text-white/70 cursor-pointer"
                   >
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      className="hidden"
-                      onChange={handleLocalFileSelected}
-                    />
-                    <button
-                      type="button"
-                      aria-label="Шаблон"
-                      onClick={() =>
-                        setDraft(
-                          activeThread.isTeamThread
-                            ? `Передаю інформацію зі зміни (${classDefinition.shortName}): усе по графіку!`
-                            : 'Підготуємо свіжий розлив та снеки на зручний для вас час!'
-                        )
-                      }
-                      className="hidden sm:inline-flex w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/15 items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] cursor-pointer shrink-0"
-                    >
-                      <FileText className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Прикріпити файл"
-                      data-testid="chat-attach-file-btn"
-                      onClick={() => setAttachMenuOpen((v) => !v)}
-                      className={`w-9 h-9 rounded-full hover:bg-white/70 dark:hover:bg-white/15 inline-flex items-center justify-center cursor-pointer shrink-0 ${
-                        attachMenuOpen
-                          ? 'bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#7CD4F8]'
-                          : 'text-[#8A91A3] dark:text-[#A8B7CE]'
-                      }`}
-                    >
-                      <Paperclip className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Надіслати медіа"
-                      data-testid="chat-attach-media-btn"
-                      onClick={() => handleSendPresetMedia('photo')}
-                      className="w-9 h-9 rounded-full hover:bg-white/70 dark:hover:bg-white/15 inline-flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] cursor-pointer shrink-0"
-                    >
-                      <ImageIcon className="w-4 h-4" />
-                    </button>
-
-                    <input
-                      type="text"
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      placeholder={`Повідомлення в ${activeThread.channel}…`}
-                      className="flex-1 min-w-0 h-10 px-3.5 sm:px-4 rounded-full bg-white/85 dark:bg-white/10 border border-white dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
-                    />
-
-                    <button
-                      type="submit"
-                      aria-label={editingMsgId ? 'Зберегти виправлення' : 'Надіслати'}
-                      className="h-10 px-3.5 sm:px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      {editingMsgId ? (
-                        <Check className="w-4 h-4 shrink-0" />
-                      ) : (
-                        <Send className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span className="hidden sm:inline">
-                        {editingMsgId ? 'Виправити' : 'Надіслати'}
-                      </span>
-                    </button>
-                  </form>
-                </>
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               )}
-            </>
-          )}
-        </div>
 
-        {/* Column 4: Desktop Employee Telegram Profile OR Client Panel */}
-        {showDesktopDetails && (
-          <div
-            data-testid="chats-details-panel"
-            className="hidden lg:flex lg:w-[252px] xl:w-[268px] 2xl:w-[288px] shrink-0 glass-card rounded-[24px] p-4 flex-col gap-4 overflow-y-auto thin-scroll min-w-0 min-h-0"
+              {/* Message Composer */}
+              <form
+                onSubmit={handleComposerSubmit}
+                className="p-3 border-t border-[#E6EAE8] dark:border-white/10 flex items-center gap-2 shrink-0"
+              >
+                <input
+                  ref={composerInputRef}
+                  type="text"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={`Повідомлення у ${activeDialog.title}…`}
+                  className="flex-1 h-10 px-4 rounded-full bg-white dark:bg-white/[0.08] border border-[#DCE4EE] dark:border-white/15 text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] focus:outline-none focus:border-[#004B9B]"
+                />
+                <button
+                  type="submit"
+                  disabled={sending || !draft.trim()}
+                  className="h-10 px-4 rounded-full bg-[#12141A] hover:bg-[#004B9B] dark:bg-white dark:text-[#12141A] dark:hover:bg-[#7CD4F8] disabled:opacity-45 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                >
+                  {sending ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {editingMsg ? 'Зберегти' : 'Надіслати'}
+                  </span>
+                </button>
+              </form>
+            </>
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2 text-[#6C788C] dark:text-[#94A3B8]">
+              <MessageCircle className="w-8 h-8 opacity-50" />
+              <div className="text-[14px] font-semibold text-[#12141A] dark:text-white">
+                Оберіть чат Telegram ліворуч
+              </div>
+              <p className="text-[12.5px] max-w-[300px]">
+                Усі особисті переписки, групи та канали вашого Telegram-акаунта завантажуються автоматично.
+              </p>
+            </div>
+          )}
+        </section>
+
+        {/* RIGHT COLUMN: Chat / Peer Info */}
+        {rightOpen && activeDialog && (
+          <aside
+            aria-label="Інформація про чат Telegram"
+            className="hidden lg:flex flex-col w-[264px] shrink-0 min-h-0 glass-card rounded-[24px] p-4 overflow-y-auto thin-scroll space-y-4"
           >
-            {renderDetailsContent()}
-          </div>
+            <div className="flex flex-col items-center text-center pt-2 space-y-2">
+              <DialogAvatar dialog={activeDialog} sizeClass="w-16 h-16" textClass="text-[20px]" />
+              <div>
+                <div className="text-[15px] font-bold text-[#12141A] dark:text-white">
+                  {activeDialog.title}
+                </div>
+                <div className="inline-flex items-center gap-1 mt-1 px-2.5 py-0.5 rounded-full bg-[#EAF4FE] dark:bg-[#1FA4DC]/20 text-[11px] font-semibold text-[#004B9B] dark:text-[#7CD4F8]">
+                  {activeDialog.kind === 'group' ? (
+                    <Users className="w-3 h-3" />
+                  ) : activeDialog.kind === 'channel' ? (
+                    <Megaphone className="w-3 h-3" />
+                  ) : (
+                    <User className="w-3 h-3" />
+                  )}
+                  <span>{formatDialogKindLabelUk(activeDialog.kind)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-[18px] bg-white/80 dark:bg-white/[0.04] border border-[#E6EAE8] dark:border-white/10 p-3.5 space-y-2.5 text-[12px]">
+              <div className="flex items-center gap-1.5 font-bold text-[#12141A] dark:text-white">
+                <Info className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8]" />
+                <span>Дані діалогу</span>
+              </div>
+
+              {activeDialog.username && (
+                <div>
+                  <div className="text-[10.5px] text-[#8A91A3]">Username</div>
+                  <div className="font-semibold text-[#004B9B] dark:text-[#7CD4F8]">
+                    {activeDialog.username}
+                  </div>
+                </div>
+              )}
+
+              {activeDialog.phone && (
+                <div>
+                  <div className="text-[10.5px] text-[#8A91A3]">Телефон</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white tabular-nums">
+                    {activeDialog.phone}
+                  </div>
+                </div>
+              )}
+
+              {activeDialog.participantsCount !== null && (
+                <div>
+                  <div className="text-[10.5px] text-[#8A91A3]">Учасники</div>
+                  <div className="font-semibold text-[#12141A] dark:text-white tabular-nums">
+                    {activeDialog.participantsCount}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="text-[10.5px] text-[#8A91A3]">Статус</div>
+                <div className="font-semibold text-[#12141A] dark:text-white">
+                  {activeDialog.online ? 'У мережі' : activeDialog.pinned ? 'Закріплений чат' : 'Активний'}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onRefreshDialogs}
+              className="w-full h-9 rounded-full border border-[#DCE4EE] dark:border-white/15 bg-white/80 dark:bg-white/[0.06] hover:bg-white dark:hover:bg-white/10 text-[12px] font-semibold text-[#12141A] dark:text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${dialogsLoading ? 'animate-spin' : ''}`} />
+              <span>Синхронізувати чати</span>
+            </button>
+          </aside>
         )}
       </div>
     </div>

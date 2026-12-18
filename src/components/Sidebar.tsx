@@ -598,7 +598,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           style={{
             height: `${bridgeMetrics.height}px`,
           }}
-          className={`hidden min-[860px]:block pointer-events-none absolute top-0 z-[28] ${
+          className={`hidden min-[860px]:block pointer-events-none absolute top-0 z-[15] ${
             collapsed
               ? pinnedSide === 'none'
                 ? 'left-[16px] right-[16px]'
@@ -707,7 +707,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div
             data-pinned={isHeaderPinned ? 'top' : 'none'}
             className={`relative flex items-center shrink-0 bg-transparent transition-colors duration-150 ${
-              isHeaderPinned ? 'z-[35]' : 'z-[12]'
+              isHeaderPinned ? 'z-[18]' : 'z-[12]'
             } ${
               collapsed
                 ? 'flex-col gap-1.5 pt-2.5 pb-2 px-0 justify-center'
@@ -825,7 +825,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     data-nav-key={item.key}
                     className={`group w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2 ${
                       isActive
-                        ? 'sticky top-0 bottom-0 z-[35] bg-transparent'
+                        ? 'sticky top-0 bottom-0 z-[18] bg-transparent'
                         : 'relative z-[12] bg-[rgba(255,255,255,0.10)] hover:bg-[rgba(255,255,255,0.18)]'
                     } ${
                       isDropletAttached
@@ -855,7 +855,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   data-nav-key={item.key}
                   className={`group flex items-center justify-between h-[44px] w-full rounded-full pl-1.5 pr-3 shrink-0 transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2 ${
                     isActive
-                      ? 'sticky top-0 bottom-0 z-[35] bg-transparent'
+                      ? 'sticky top-0 bottom-0 z-[18] bg-transparent'
                       : 'relative z-[12] bg-[rgba(255,255,255,0.10)] hover:bg-[rgba(255,255,255,0.18)]'
                   } ${
                     isDropletAttached
@@ -901,7 +901,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div
           data-pinned={isFooterPinned ? 'bottom' : 'none'}
           className={`hidden min-[860px]:flex relative flex-col shrink-0 bg-transparent transition-colors duration-150 ${
-            isFooterPinned ? 'z-[35]' : 'z-[12]'
+            isFooterPinned ? 'z-[18]' : 'z-[12]'
           } ${
             collapsed
               ? 'items-center gap-1.5 px-1.5 pt-2 pb-2.5'

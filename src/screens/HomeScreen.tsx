@@ -246,7 +246,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-card hover:bg-white/90 dark:hover:bg-white/15 text-[12px] font-medium text-[#004B9B] dark:text-[#7CD4F8] cursor-pointer transition-colors"
             >
               <Send className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
-              <span>Telegram: {userProfile.telegram}</span>
+              <span>Telegram</span>
             </button>
 
             <button

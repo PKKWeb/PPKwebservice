@@ -1,8 +1,11 @@
+import http from 'node:http';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import apiApp from './api/index.ts';
+import { attachTeamChatWebSocket, sharedTeamChatService } from './api/teamChat.ts';
+import { attachTelegramWebSocket, sharedTelegramMtprotoService } from './api/telegramMtproto.ts';
 import { safeErrorMiddleware, securityHeadersMiddleware } from './security/index.ts';
 
 dotenv.config();
@@ -17,7 +20,7 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(securityHeadersMiddleware);
 
-// Mount API application (handles /api/auth/*, /api/ai/status, /api/assistant/chat, etc.)
+// Mount API application (handles /api/auth/*, /api/team-chat/*, /api/ai/status, /api/assistant/chat, etc.)
 app.use(apiApp);
 
 // Mount Vite middleware in development, or serve dist static in production
@@ -37,6 +40,10 @@ if (process.env.NODE_ENV !== 'production') {
 
 app.use(safeErrorMiddleware);
 
-app.listen(port, '0.0.0.0', () => {
+const httpServer = http.createServer(app);
+attachTeamChatWebSocket(httpServer, sharedTeamChatService);
+attachTelegramWebSocket(httpServer, sharedTelegramMtprotoService);
+
+httpServer.listen(port, '0.0.0.0', () => {
   console.log(`Server listening on port ${port}`);
 });

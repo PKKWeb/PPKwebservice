@@ -9,4 +9,6 @@ public
 .aistudio
 .env*
 !.env.example
+.data/
+
 

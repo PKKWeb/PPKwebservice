@@ -41,6 +41,16 @@ import { summarizeCatalogCategories } from '../db/catalogParser.ts';
 import { resolvePosOutletForUser } from '../src/utils/businessLogic.ts';
 import { createSimSalesRouter } from './simsales.ts';
 import {
+  createTeamChatRouter,
+  sharedTeamChatService,
+  type TeamChatService,
+} from './teamChat.ts';
+import {
+  createTelegramRouter,
+  sharedTelegramMtprotoService,
+  type TelegramMtprotoService,
+} from './telegramMtproto.ts';
+import {
   clearRejectedGeminiKeysForTest,
   getAiClient,
   isGeminiAuthFailure,
@@ -157,12 +167,16 @@ function validatePosSaleItems(raw: unknown): ValidatedPosSaleItem[] {
 export interface CreateApiAppOptions {
   authService?: EmployeeAuthService;
   aiClientProvider?: () => GoogleGenAI | null;
+  teamChatService?: TeamChatService;
+  telegramService?: TelegramMtprotoService;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}): express.Express {
   const app = express();
   const authService = options.authService ?? new EmployeeAuthService();
   const provideAiClient = options.aiClientProvider ?? getAiClient;
+  const teamChatService = options.teamChatService ?? sharedTeamChatService;
+  const telegramService = options.telegramService ?? sharedTelegramMtprotoService;
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -198,6 +212,12 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
   // Маршрути автентифікації та сесії
   app.use(createAuthRouter(authService));
+
+  // Маршрути внутрішнього корпоративного чату колективу
+  app.use(createTeamChatRouter(authService, teamChatService));
+
+  // Маршрути Telegram GramJS / MTProto (разовий логін + усі чати в реальному часі)
+  app.use(createTelegramRouter(authService, telegramService));
 
   // Маршрути двоагентної симуляції продажів (/simsales) та тестового API термінала ПУМБ
   app.use(createSimSalesRouter(provideAiClient));

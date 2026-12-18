@@ -507,10 +507,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </span>
                   <div className="min-w-0">
                     <div className="text-[13px] font-bold text-[#12141A] dark:text-white truncate">
-                      Мій Telegram у сервісі
+                      Telegram у сервісі
                     </div>
                     <div className="text-[11.5px] text-[#004B9B] dark:text-[#7CD4F8] truncate">
-                      {profile.telegram} · відкрити чат
+                      Усі чати через MTProto
                     </div>
                   </div>
                 </div>
