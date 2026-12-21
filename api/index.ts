@@ -29,13 +29,20 @@ import {
   uploadCatalogToPostgres,
 } from '../db/uploadCatalog.ts';
 import {
+  deleteDiscountCardInDb,
+  deleteDiscountOutletInDb,
+  deleteDiscountRuleInDb,
   ensureErpSchema,
   getAssistantEnvironmentContext,
   getErpLedgerSnapshot,
+  loadDiscountStateFromDb,
   markAllExportedTo1C,
   recordActivityLog,
   recordSaleAndTransaction,
   resetErpOperationalData,
+  upsertDiscountCardInDb,
+  upsertDiscountOutletInDb,
+  upsertDiscountRuleInDb,
 } from '../db/erpDb.ts';
 import { summarizeCatalogCategories } from '../db/catalogParser.ts';
 import { resolvePosOutletForUser } from '../src/utils/businessLogic.ts';
@@ -91,14 +98,28 @@ import {
   resolveVaultLocationId,
   sanitizeStorageSegment,
 } from '../src/utils/documentVaultLogic.ts';
+import { cloneSeedDiscountState } from '../src/data/discountSeedData.ts';
+import {
+  canManageDiscounts,
+  isDiscountRuleActiveOnDate,
+  lookupDiscountCard,
+  normalizeCardToken,
+  PRODUCT_CATEGORIES_LIST,
+} from '../src/utils/discountLogic.ts';
 import type {
   BeerTechLossAct,
+  DiscountCardRecord,
+  DiscountIdentificationMode,
+  DiscountOutletConfig,
+  DiscountSystemState,
   EmployeeClassId,
   EmployeeSalaryConfig,
   EmployeeShiftCashRecord,
   FopEntityConfig,
   FopTaxSystem,
   MonthlySalesPlan,
+  OutletDiscountRule,
+  ProductCategory,
   RetailOutlet,
   StoreTransfer,
   UserProfile,
@@ -241,6 +262,23 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   const serverShiftCashRecords: EmployeeShiftCashRecord[] = SEED_SHIFT_CASH_RECORDS.map((s) => ({
     ...s,
   }));
+  const serverDiscounts: DiscountSystemState = cloneSeedDiscountState();
+  let discountsHydratedFromDb = false;
+
+  const ensureDiscountsHydrated = async (): Promise<void> => {
+    if (discountsHydratedFromDb) return;
+    discountsHydratedFromDb = true;
+    try {
+      const dbState = await loadDiscountStateFromDb();
+      if (dbState && dbState.outlets.length > 0) {
+        serverDiscounts.outlets.splice(0, serverDiscounts.outlets.length, ...dbState.outlets);
+        serverDiscounts.rules.splice(0, serverDiscounts.rules.length, ...dbState.rules);
+        serverDiscounts.cards.splice(0, serverDiscounts.cards.length, ...dbState.cards);
+      }
+    } catch (err) {
+      console.warn(formatRedactedServerLog('discounts-db-hydrate', err));
+    }
+  };
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -684,6 +722,8 @@ ${envSnapshotText}${wsSnapshotText}
         outlet: 'Точка «Центр»' | 'Точка «Таїрова»' | 'Точка «Привоз»';
         paymentMethod: 'Готівка' | 'Картка';
         items: ValidatedPosSaleItem[];
+        discountCardNumber?: string;
+        discountTotalUah?: number;
       }>(req.body, {
         receiptId: { type: 'string', required: true, minLength: 3, maxLength: 80 },
         receiptNumber: { type: 'string', required: true, minLength: 2, maxLength: 40 },
@@ -694,6 +734,8 @@ ${envSnapshotText}${wsSnapshotText}
         },
         paymentMethod: { type: 'enum', required: true, values: ['Готівка', 'Картка'] },
         items: { type: 'custom', required: true, validate: validatePosSaleItems },
+        discountCardNumber: { type: 'string', required: false, minLength: 1, maxLength: 60 },
+        discountTotalUah: { type: 'number', required: false, min: 0, max: 10_000_000 },
       });
 
       const resolvedOutlet = resolvePosOutletForUser(employee, body.outlet);
@@ -710,6 +752,12 @@ ${envSnapshotText}${wsSnapshotText}
         items: body.items,
         counterparty: `Роздріб · ${resolvedOutlet}`,
         exportedTo1C: false,
+        logPayload: body.discountCardNumber
+          ? {
+              discountCardNumber: body.discountCardNumber,
+              discountTotalUah: round2(body.discountTotalUah ?? 0),
+            }
+          : undefined,
       });
 
       return res.json({
@@ -1741,6 +1789,665 @@ ${envSnapshotText}${wsSnapshotText}
   );
 
   // =========================================================================
+  // Discount System Routes (Configuration strictly restricted to Owner & Manager)
+  // =========================================================================
+  const DISCOUNT_ID_MODES: DiscountIdentificationMode[] = ['card', 'barcode', 'phone'];
+
+  const requireDiscountManager = (session: AuthenticatedRequest['authSession']) => {
+    if (!session) {
+      throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+    }
+    if (!canManageDiscounts(session.classId)) {
+      throw new AppSecurityError(
+        403,
+        'FORBIDDEN_ROLE',
+        'Налаштування точок, умов та розміру дисконтів доступне виключно Керівнику або Власнику.'
+      );
+    }
+    return session;
+  };
+
+  app.get(
+    '/api/erp/discounts',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (
+          !canManageDiscounts(session.classId) &&
+          session.classId !== 'cashier'
+        ) {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_ROLE',
+            'Доступ до дисконтної системи обмежено для вашого класу доступу.'
+          );
+        }
+
+        await ensureDiscountsHydrated();
+        if (canManageDiscounts(session.classId)) {
+          return res.json({ ok: true, data: serverDiscounts });
+        }
+
+        const emp = authService.getEmployeeById(session.employeeId);
+        const ownOutlet = emp?.assignedOutlet ?? emp?.primaryOutlet;
+        const scopedOutlets = serverDiscounts.outlets.filter(
+          (o) => !ownOutlet || o.outletName === ownOutlet
+        );
+        const scopedRules = serverDiscounts.rules.filter(
+          (r) => r.enabled && (!ownOutlet || r.outletName === ownOutlet)
+        );
+        const activeCards = serverDiscounts.cards.filter((c) => c.active);
+        return res.json({
+          ok: true,
+          data: {
+            outlets: scopedOutlets,
+            rules: scopedRules,
+            cards: activeCards,
+          },
+        });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  app.post(
+    '/api/erp/discounts/lookup',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (!canManageDiscounts(session.classId) && session.classId !== 'cashier') {
+          throw new AppSecurityError(403, 'FORBIDDEN_ROLE', 'Перевірка дисконту недоступна для вашої ролі.');
+        }
+
+        await ensureDiscountsHydrated();
+        const body = validateStrictObject<{ query: string; outlet?: string }>(req.body, {
+          query: { type: 'string', required: true, minLength: 1, maxLength: 80 },
+          outlet: { type: 'string', required: false, minLength: 1, maxLength: 100 },
+        });
+
+        const emp = authService.getEmployeeById(session.employeeId);
+        const targetOutlet =
+          session.classId === 'cashier' && emp?.assignedOutlet
+            ? emp.assignedOutlet
+            : body.outlet?.trim() || emp?.assignedOutlet || 'Точка «Центр»';
+
+        const lookup = lookupDiscountCard(serverDiscounts.cards, body.query);
+        const outletCfg = serverDiscounts.outlets.find(
+          (o) => o.outletName.toLowerCase() === targetOutlet.toLowerCase()
+        );
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const applicableRules =
+          lookup.card && outletCfg?.enabled
+            ? serverDiscounts.rules.filter(
+                (r) =>
+                  (r.outletId === outletCfg.id || r.outletName === outletCfg.outletName) &&
+                  isDiscountRuleActiveOnDate(r, todayIso) &&
+                  (!lookup.matchedBy || r.identificationModes.includes(lookup.matchedBy))
+              )
+            : [];
+
+        return res.json({
+          ok: true,
+          data: {
+            ...lookup,
+            outletName: targetOutlet,
+            outletEnabled: Boolean(outletCfg?.enabled),
+            applicableRules,
+          },
+        });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: Add outlet to discount list («Додати точку»)
+  app.post(
+    '/api/erp/discounts/outlets',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = requireDiscountManager(req.authSession);
+        await ensureDiscountsHydrated();
+
+        const body = validateStrictObject<{
+          outletName: string;
+          address?: string;
+          enabled?: boolean;
+        }>(req.body, {
+          outletName: { type: 'string', required: true, minLength: 2, maxLength: 100 },
+          address: { type: 'string', required: false, minLength: 0, maxLength: 180 },
+          enabled: { type: 'boolean', required: false },
+        });
+
+        const cleanName = body.outletName.trim();
+        const duplicate = serverDiscounts.outlets.some(
+          (o) => o.outletName.trim().toLowerCase() === cleanName.toLowerCase()
+        );
+        if (duplicate) {
+          throw new AppSecurityError(
+            409,
+            'DISCOUNT_OUTLET_EXISTS',
+            `Точка «${cleanName}» уже додана до дисконтної програми.`
+          );
+        }
+
+        const actor = authService.getEmployeeById(session.employeeId);
+        const created: DiscountOutletConfig = {
+          id: `disc-outlet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          outletName: cleanName,
+          address: body.address?.trim() || undefined,
+          enabled: body.enabled ?? true,
+          createdAtIso: new Date().toISOString(),
+          createdBy: actor?.fullName ?? session.employeeId,
+        };
+        serverDiscounts.outlets.push(created);
+        await upsertDiscountOutletInDb(created).catch(() => {});
+        await recordActivityLog({
+          actorType: 'employee',
+          actorId: session.employeeId,
+          employeeId: session.employeeId,
+          eventType: 'DISCOUNT_OUTLET_ADDED',
+          summary: `Додано точку «${created.outletName}» до дисконтної програми (${actor?.fullName ?? session.employeeId})`,
+        }).catch(() => {});
+
+        return res.status(201).json({ ok: true, data: created });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: Toggle/edit discount outlet
+  app.patch(
+    '/api/erp/discounts/outlets/:id',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        requireDiscountManager(req.authSession);
+        await ensureDiscountsHydrated();
+
+        const outletId = String(req.params.id ?? '').trim();
+        const idx = serverDiscounts.outlets.findIndex((o) => o.id === outletId);
+        if (idx === -1) {
+          throw new AppSecurityError(404, 'DISCOUNT_OUTLET_NOT_FOUND', 'Точку в дисконтній системі не знайдено.');
+        }
+
+        const body = validateStrictObject<{
+          outletName?: string;
+          address?: string;
+          enabled?: boolean;
+        }>(req.body, {
+          outletName: { type: 'string', required: false, minLength: 2, maxLength: 100 },
+          address: { type: 'string', required: false, minLength: 0, maxLength: 180 },
+          enabled: { type: 'boolean', required: false },
+        });
+
+        const prev = serverDiscounts.outlets[idx];
+        const nextOutlet: DiscountOutletConfig = {
+          ...prev,
+          outletName: body.outletName?.trim() || prev.outletName,
+          address: body.address !== undefined ? body.address.trim() || undefined : prev.address,
+          enabled: body.enabled ?? prev.enabled,
+        };
+        serverDiscounts.outlets[idx] = nextOutlet;
+
+        if (nextOutlet.outletName !== prev.outletName) {
+          for (let i = 0; i < serverDiscounts.rules.length; i += 1) {
+            if (serverDiscounts.rules[i].outletId === outletId) {
+              serverDiscounts.rules[i] = {
+                ...serverDiscounts.rules[i],
+                outletName: nextOutlet.outletName,
+              };
+              await upsertDiscountRuleInDb(serverDiscounts.rules[i]).catch(() => {});
+            }
+          }
+        }
+        await upsertDiscountOutletInDb(nextOutlet).catch(() => {});
+        return res.json({ ok: true, data: nextOutlet });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: Remove outlet from discount list
+  app.delete(
+    '/api/erp/discounts/outlets/:id',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = requireDiscountManager(req.authSession);
+        await ensureDiscountsHydrated();
+
+        const outletId = String(req.params.id ?? '').trim();
+        const idx = serverDiscounts.outlets.findIndex((o) => o.id === outletId);
+        if (idx === -1) {
+          throw new AppSecurityError(404, 'DISCOUNT_OUTLET_NOT_FOUND', 'Точку в дисконтній системі не знайдено.');
+        }
+
+        const [removed] = serverDiscounts.outlets.splice(idx, 1);
+        for (let i = serverDiscounts.rules.length - 1; i >= 0; i -= 1) {
+          if (serverDiscounts.rules[i].outletId === outletId) {
+            serverDiscounts.rules.splice(i, 1);
+          }
+        }
+        await deleteDiscountOutletInDb(outletId).catch(() => {});
+        await recordActivityLog({
+          actorType: 'employee',
+          actorId: session.employeeId,
+          employeeId: session.employeeId,
+          eventType: 'DISCOUNT_OUTLET_REMOVED',
+          summary: `Видалено точку «${removed.outletName}» зі списку точок з дисконтами`,
+        }).catch(() => {});
+        return res.json({ ok: true, data: { id: outletId } });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: Add category discount rule to an outlet («Додати дисконт на точку»)
+  app.post(
+    '/api/erp/discounts/rules',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = requireDiscountManager(req.authSession);
+        await ensureDiscountsHydrated();
+
+        const body = validateStrictObject<{
+          outletId: string;
+          title: string;
+          discountPercent: number;
+          categories: ProductCategory[];
+          identificationModes?: DiscountIdentificationMode[];
+          minReceiptAmountUah?: number;
+          validFromIso?: string;
+          validToIso?: string;
+          conditionsText?: string;
+          enabled?: boolean;
+        }>(req.body, {
+          outletId: { type: 'string', required: true, minLength: 2, maxLength: 80 },
+          title: { type: 'string', required: true, minLength: 2, maxLength: 140 },
+          discountPercent: { type: 'number', required: true, min: 1, max: 99 },
+          categories: {
+            type: 'custom',
+            required: true,
+            validate: (raw) => {
+              if (!Array.isArray(raw) || raw.length === 0) {
+                throw new AppSecurityError(
+                  400,
+                  'INVALID_DISCOUNT_CATEGORIES',
+                  'Оберіть хоча б одну категорію товарів для знижки.'
+                );
+              }
+              const valid = Array.from(
+                new Set(
+                  raw.filter(
+                    (c): c is ProductCategory =>
+                      typeof c === 'string' &&
+                      PRODUCT_CATEGORIES_LIST.includes(c as ProductCategory)
+                  )
+                )
+              );
+              if (valid.length === 0) {
+                throw new AppSecurityError(
+                  400,
+                  'INVALID_DISCOUNT_CATEGORIES',
+                  'Некоректні категорії товарів.'
+                );
+              }
+              return valid;
+            },
+          },
+          identificationModes: {
+            type: 'custom',
+            required: false,
+            validate: (raw) => {
+              if (!Array.isArray(raw) || raw.length === 0) {
+                return ['card', 'barcode', 'phone'] as DiscountIdentificationMode[];
+              }
+              const valid = Array.from(
+                new Set(
+                  raw.filter(
+                    (m): m is DiscountIdentificationMode =>
+                      typeof m === 'string' &&
+                      DISCOUNT_ID_MODES.includes(m as DiscountIdentificationMode)
+                  )
+                )
+              );
+              if (valid.length === 0) {
+                throw new AppSecurityError(
+                  400,
+                  'INVALID_IDENTIFICATION_MODES',
+                  'Оберіть спосіб ідентифікації (картка, штрихкод або телефон).'
+                );
+              }
+              return valid;
+            },
+          },
+          minReceiptAmountUah: { type: 'number', required: false, min: 0, max: 1_000_000 },
+          validFromIso: { type: 'string', required: false, minLength: 0, maxLength: 10 },
+          validToIso: { type: 'string', required: false, minLength: 0, maxLength: 10 },
+          conditionsText: { type: 'string', required: false, minLength: 0, maxLength: 300 },
+          enabled: { type: 'boolean', required: false },
+        });
+
+        const outlet = serverDiscounts.outlets.find((o) => o.id === body.outletId);
+        if (!outlet) {
+          throw new AppSecurityError(
+            404,
+            'DISCOUNT_OUTLET_NOT_FOUND',
+            'Вибрану торгову точку не знайдено в дисконтній програмі.'
+          );
+        }
+
+        const fromIso = body.validFromIso?.trim() || undefined;
+        const toIso = body.validToIso?.trim() || undefined;
+        if (fromIso && !/^\d{4}-\d{2}-\d{2}$/.test(fromIso)) {
+          throw new AppSecurityError(400, 'INVALID_DATE', 'Некоректна дата початку дії (YYYY-MM-DD).');
+        }
+        if (toIso && !/^\d{4}-\d{2}-\d{2}$/.test(toIso)) {
+          throw new AppSecurityError(400, 'INVALID_DATE', 'Некоректна дата завершення дії (YYYY-MM-DD).');
+        }
+
+        const actor = authService.getEmployeeById(session.employeeId);
+        const rule: OutletDiscountRule = {
+          id: `drule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          outletId: outlet.id,
+          outletName: outlet.outletName,
+          title: body.title.trim(),
+          discountPercent: Math.round(body.discountPercent),
+          categories: body.categories,
+          identificationModes: body.identificationModes ?? ['card', 'barcode', 'phone'],
+          minReceiptAmountUah: round2(body.minReceiptAmountUah ?? 0),
+          validFromIso: fromIso,
+          validToIso: toIso,
+          conditionsText: body.conditionsText?.trim() || undefined,
+          enabled: body.enabled ?? true,
+          createdBy: actor?.fullName ?? session.employeeId,
+          updatedAtIso: new Date().toISOString(),
+        };
+
+        serverDiscounts.rules.unshift(rule);
+        await upsertDiscountRuleInDb(rule).catch(() => {});
+        await recordActivityLog({
+          actorType: 'employee',
+          actorId: session.employeeId,
+          employeeId: session.employeeId,
+          eventType: 'DISCOUNT_RULE_CREATED',
+          summary: `Додано дисконт ${rule.discountPercent}% (${rule.categories.join(', ')}) на ${rule.outletName}`,
+        }).catch(() => {});
+
+        return res.status(201).json({ ok: true, data: rule });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: Update or toggle discount rule
+  app.patch(
+    '/api/erp/discounts/rules/:id',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        requireDiscountManager(req.authSession);
+        await ensureDiscountsHydrated();
+
+        const ruleId = String(req.params.id ?? '').trim();
+        const idx = serverDiscounts.rules.findIndex((r) => r.id === ruleId);
+        if (idx === -1) {
+          throw new AppSecurityError(404, 'DISCOUNT_RULE_NOT_FOUND', 'Правило дисконту не знайдено.');
+        }
+
+        const body = validateStrictObject<{
+          title?: string;
+          discountPercent?: number;
+          categories?: ProductCategory[];
+          identificationModes?: DiscountIdentificationMode[];
+          minReceiptAmountUah?: number;
+          validFromIso?: string | null;
+          validToIso?: string | null;
+          conditionsText?: string;
+          enabled?: boolean;
+        }>(req.body, {
+          title: { type: 'string', required: false, minLength: 2, maxLength: 140 },
+          discountPercent: { type: 'number', required: false, min: 1, max: 99 },
+          categories: {
+            type: 'custom',
+            required: false,
+            validate: (raw) => {
+              if (!Array.isArray(raw) || raw.length === 0) {
+                throw new AppSecurityError(400, 'INVALID_DISCOUNT_CATEGORIES', 'Оберіть хоча б одну категорію.');
+              }
+              return raw.filter(
+                (c): c is ProductCategory =>
+                  typeof c === 'string' && PRODUCT_CATEGORIES_LIST.includes(c as ProductCategory)
+              );
+            },
+          },
+          identificationModes: {
+            type: 'custom',
+            required: false,
+            validate: (raw) => {
+              if (!Array.isArray(raw) || raw.length === 0) {
+                throw new AppSecurityError(400, 'INVALID_IDENTIFICATION_MODES', 'Оберіть спосіб ідентифікації.');
+              }
+              return raw.filter(
+                (m): m is DiscountIdentificationMode =>
+                  typeof m === 'string' && DISCOUNT_ID_MODES.includes(m as DiscountIdentificationMode)
+              );
+            },
+          },
+          minReceiptAmountUah: { type: 'number', required: false, min: 0, max: 1_000_000 },
+          validFromIso: { type: 'custom', required: false, validate: (v) => (typeof v === 'string' ? v : null) },
+          validToIso: { type: 'custom', required: false, validate: (v) => (typeof v === 'string' ? v : null) },
+          conditionsText: { type: 'string', required: false, minLength: 0, maxLength: 300 },
+          enabled: { type: 'boolean', required: false },
+        });
+
+        const prev = serverDiscounts.rules[idx];
+        const updated: OutletDiscountRule = {
+          ...prev,
+          title: body.title?.trim() || prev.title,
+          discountPercent:
+            body.discountPercent !== undefined ? Math.round(body.discountPercent) : prev.discountPercent,
+          categories:
+            body.categories && body.categories.length > 0 ? body.categories : prev.categories,
+          identificationModes:
+            body.identificationModes && body.identificationModes.length > 0
+              ? body.identificationModes
+              : prev.identificationModes,
+          minReceiptAmountUah:
+            body.minReceiptAmountUah !== undefined
+              ? round2(body.minReceiptAmountUah)
+              : prev.minReceiptAmountUah,
+          validFromIso:
+            body.validFromIso === null ? undefined : body.validFromIso?.trim() || prev.validFromIso,
+          validToIso:
+            body.validToIso === null ? undefined : body.validToIso?.trim() || prev.validToIso,
+          conditionsText:
+            body.conditionsText !== undefined
+              ? body.conditionsText.trim() || undefined
+              : prev.conditionsText,
+          enabled: body.enabled ?? prev.enabled,
+          updatedAtIso: new Date().toISOString(),
+        };
+
+        serverDiscounts.rules[idx] = updated;
+        await upsertDiscountRuleInDb(updated).catch(() => {});
+        return res.json({ ok: true, data: updated });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: Delete discount rule («Видалити дисконт»)
+  app.delete(
+    '/api/erp/discounts/rules/:id',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = requireDiscountManager(req.authSession);
+        await ensureDiscountsHydrated();
+
+        const ruleId = String(req.params.id ?? '').trim();
+        const idx = serverDiscounts.rules.findIndex((r) => r.id === ruleId);
+        if (idx === -1) {
+          throw new AppSecurityError(404, 'DISCOUNT_RULE_NOT_FOUND', 'Дисконт не знайдено.');
+        }
+
+        const [removed] = serverDiscounts.rules.splice(idx, 1);
+        await deleteDiscountRuleInDb(ruleId).catch(() => {});
+        await recordActivityLog({
+          actorType: 'employee',
+          actorId: session.employeeId,
+          employeeId: session.employeeId,
+          eventType: 'DISCOUNT_RULE_DELETED',
+          summary: `Видалено дисконт «${removed.title}» (${removed.discountPercent}%) з ${removed.outletName}`,
+        }).catch(() => {});
+
+        return res.json({ ok: true, data: { id: ruleId } });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // Owner & Manager ONLY: Register / update / delete discount cards & barcodes
+  app.post(
+    '/api/erp/discounts/cards',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        requireDiscountManager(req.authSession);
+        await ensureDiscountsHydrated();
+
+        const body = validateStrictObject<{
+          holderName: string;
+          phone: string;
+          cardNumber: string;
+          barcode: string;
+          tierLabel?: string;
+          preferredOutlet?: string;
+        }>(req.body, {
+          holderName: { type: 'string', required: true, minLength: 2, maxLength: 120 },
+          phone: { type: 'string', required: true, minLength: 7, maxLength: 40 },
+          cardNumber: { type: 'string', required: true, minLength: 2, maxLength: 40 },
+          barcode: { type: 'string', required: true, minLength: 6, maxLength: 40 },
+          tierLabel: { type: 'string', required: false, minLength: 2, maxLength: 60 },
+          preferredOutlet: { type: 'string', required: false, minLength: 0, maxLength: 100 },
+        });
+
+        const cleanCardNum = body.cardNumber.trim();
+        const cleanBarcode = body.barcode.replace(/\D+/g, '');
+        if (cleanBarcode.length < 6) {
+          throw new AppSecurityError(
+            400,
+            'INVALID_BARCODE',
+            'Штрихкод дисконтної картки має містити щонайменше 6 цифр.'
+          );
+        }
+
+        const dup = serverDiscounts.cards.some(
+          (c) =>
+            normalizeCardToken(c.cardNumber) === normalizeCardToken(cleanCardNum) ||
+            c.barcode.replace(/\D+/g, '') === cleanBarcode
+        );
+        if (dup) {
+          throw new AppSecurityError(
+            409,
+            'DISCOUNT_CARD_EXISTS',
+            'Картка з таким номером або штрихкодом уже зареєстрована.'
+          );
+        }
+
+        const card: DiscountCardRecord = {
+          id: `dcard-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          holderName: body.holderName.trim(),
+          phone: body.phone.trim(),
+          cardNumber: cleanCardNum,
+          barcode: cleanBarcode,
+          tierLabel: body.tierLabel?.trim() || 'Постійний гість',
+          preferredOutlet: body.preferredOutlet?.trim() || undefined,
+          active: true,
+          issuedAtIso: new Date().toISOString().slice(0, 10),
+        };
+        serverDiscounts.cards.unshift(card);
+        await upsertDiscountCardInDb(card).catch(() => {});
+        return res.status(201).json({ ok: true, data: card });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  app.patch(
+    '/api/erp/discounts/cards/:id',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        requireDiscountManager(req.authSession);
+        await ensureDiscountsHydrated();
+
+        const cardId = String(req.params.id ?? '').trim();
+        const idx = serverDiscounts.cards.findIndex((c) => c.id === cardId);
+        if (idx === -1) {
+          throw new AppSecurityError(404, 'DISCOUNT_CARD_NOT_FOUND', 'Дисконтну картку не знайдено.');
+        }
+        const body = validateStrictObject<{ active?: boolean; tierLabel?: string }>(req.body, {
+          active: { type: 'boolean', required: false },
+          tierLabel: { type: 'string', required: false, minLength: 2, maxLength: 60 },
+        });
+        const updated: DiscountCardRecord = {
+          ...serverDiscounts.cards[idx],
+          active: body.active ?? serverDiscounts.cards[idx].active,
+          tierLabel: body.tierLabel?.trim() || serverDiscounts.cards[idx].tierLabel,
+        };
+        serverDiscounts.cards[idx] = updated;
+        await upsertDiscountCardInDb(updated).catch(() => {});
+        return res.json({ ok: true, data: updated });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  app.delete(
+    '/api/erp/discounts/cards/:id',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        requireDiscountManager(req.authSession);
+        await ensureDiscountsHydrated();
+
+        const cardId = String(req.params.id ?? '').trim();
+        const idx = serverDiscounts.cards.findIndex((c) => c.id === cardId);
+        if (idx === -1) {
+          throw new AppSecurityError(404, 'DISCOUNT_CARD_NOT_FOUND', 'Дисконтну картку не знайдено.');
+        }
+        serverDiscounts.cards.splice(idx, 1);
+        await deleteDiscountCardInDb(cardId).catch(() => {});
+        return res.json({ ok: true, data: { id: cardId } });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  // =========================================================================
   // Company Document Vault (Cloudflare R2 WORM + PostgreSQL Catalog + Stage 2 Prep)
   // =========================================================================
   const VAULT_CATEGORIES: VaultDocCategory[] = [
@@ -1769,6 +2476,26 @@ ${envSnapshotText}${wsSnapshotText}
     try {
       const status = await documentVaultService.getStatus();
       return res.json({ ok: true, data: status });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/vault/sync-r2', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      if (session.classId !== 'owner' && session.classId !== 'accountant') {
+        throw new AppSecurityError(
+          403,
+          'FORBIDDEN_ROLE',
+          'Синхронізація файлів із Cloudflare R2 доступна Власнику або Бухгалтеру.'
+        );
+      }
+      const syncResult = await documentVaultService.syncMissingDocumentsToR2();
+      return res.json({ ok: true, data: syncResult });
     } catch (error) {
       next(error);
     }
@@ -2375,14 +3102,21 @@ ${envSnapshotText}${wsSnapshotText}
       const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 5000) : 1000;
       const offset = Number.isFinite(rawOffset) ? Math.max(Math.trunc(rawOffset), 0) : 0;
 
+      let dbFallbackNotice: string | undefined;
       if (resolveDatabaseUrl()) {
-        const result = await queryCatalogProductsFromPostgres({ search, category, limit, offset });
-        return res.json({
-          ok: true,
-          source: 'postgresql',
-          returned: result.rows.length,
-          ...result,
-        });
+        try {
+          const result = await queryCatalogProductsFromPostgres({ search, category, limit, offset });
+          return res.json({
+            ok: true,
+            source: 'postgresql',
+            returned: result.rows.length,
+            ...result,
+          });
+        } catch (dbError) {
+          console.warn(formatRedactedServerLog('catalog-query-fallback', dbError));
+          dbFallbackNotice =
+            'БД PostgreSQL тимчасово недоступна — показано резервний каталог із файлу.';
+        }
       }
 
       const allCsvRows = loadCatalogRowsFromCsv();
@@ -2408,6 +3142,7 @@ ${envSnapshotText}${wsSnapshotText}
         returned: sliced.length,
         categoryCounts,
         rows: sliced,
+        ...(dbFallbackNotice ? { notice: dbFallbackNotice } : {}),
       });
     } catch (error) {
       if (error instanceof AppSecurityError) {

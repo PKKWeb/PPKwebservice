@@ -177,8 +177,18 @@ export interface R2RuntimeConfig {
 export function resolveR2Config(): R2RuntimeConfig {
   const accountId = (process.env.R2_ACCOUNT_ID ?? '').trim();
   const rawEndpoint = (process.env.R2_ENDPOINT ?? '').trim();
+  let normalizedEndpoint = rawEndpoint;
+  if (rawEndpoint) {
+    try {
+      const parsed = new URL(rawEndpoint);
+      // Cloudflare R2 S3 API URL in dashboard often includes /<bucket> suffix; S3Client expects origin only
+      normalizedEndpoint = parsed.origin;
+    } catch {
+      normalizedEndpoint = rawEndpoint.replace(/\/+$/, '');
+    }
+  }
   const endpoint =
-    rawEndpoint || (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '');
+    normalizedEndpoint || (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '');
   const accessKeyId = (process.env.R2_ACCESS_KEY_ID ?? '').trim();
   const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY ?? '').trim();
   const wormBucket = (process.env.R2_WORM_BUCKET ?? '').trim() || 'pinta-vault-worm';
@@ -507,6 +517,7 @@ export class DocumentVaultService {
   private tempBundles = new Map<string, { fileName: string; buffer: Buffer; expiresAt: number }>();
   private s3Client: S3Client | null = null;
   private s3ConfigKey = '';
+  private r2SeedSyncedKey = '';
   private pgHydrated = false;
   private provideAiClient?: () => GoogleGenAI | null;
 
@@ -866,6 +877,13 @@ export class DocumentVaultService {
       try {
         await client.send(new HeadBucketCommand({ Bucket: cfg.wormBucket }));
         r2Reachable = true;
+        if (this.r2SeedSyncedKey !== this.s3ConfigKey) {
+          this.r2SeedSyncedKey = this.s3ConfigKey;
+          const syncRes = await this.syncMissingDocumentsToR2();
+          if (syncRes.failed > 0 && syncRes.errors[0]) {
+            lastError = syncRes.errors[0];
+          }
+        }
       } catch (err) {
         r2Reachable = false;
         lastError = err instanceof Error ? err.message : 'Помилка підключення до R2 бакета';
@@ -944,6 +962,69 @@ export class DocumentVaultService {
     }
 
     await client.send(new PutObjectCommand(baseInput));
+  }
+
+  async syncMissingDocumentsToR2(): Promise<{
+    uploaded: number;
+    alreadyExists: number;
+    failed: number;
+    errors: string[];
+  }> {
+    await this.hydrateFromPostgresIfNeeded();
+    const { client, cfg } = this.getS3Client();
+    if (!client || !cfg.configured) {
+      return {
+        uploaded: 0,
+        alreadyExists: 0,
+        failed: 0,
+        errors: ['Cloudflare R2 ще не налаштований у змінних середовища (R2_*).'],
+      };
+    }
+
+    let uploaded = 0;
+    let alreadyExists = 0;
+    let failed = 0;
+    const errors: string[] = [];
+
+    for (const doc of this.documents) {
+      const targetBucket =
+        doc.docCategory === 'operational' ? cfg.operationalBucket : cfg.wormBucket;
+      doc.storageBucket = targetBucket;
+      const buf = this.objectBuffers.get(doc.storageKey);
+      if (!buf) continue;
+
+      try {
+        await client.send(
+          new HeadObjectCommand({ Bucket: targetBucket, Key: doc.storageKey })
+        );
+        alreadyExists += 1;
+        continue;
+      } catch {
+        // Object not in R2 yet — upload it now so folders/prefixes materialize
+      }
+
+      try {
+        await this.putBufferToStorage(
+          targetBucket,
+          doc.storageKey,
+          buf,
+          doc.mimeType,
+          {
+            isWormLocked: doc.isWormLocked,
+            wormLockMode: doc.wormLockMode,
+            retentionUntilIso: doc.retentionUntilIso,
+          },
+          doc.sha256Checksum
+        );
+        uploaded += 1;
+      } catch (err) {
+        failed += 1;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (errors.length < 5) errors.push(`${doc.storageKey}: ${msg}`);
+      }
+    }
+
+    return { uploaded, alreadyExists, failed, errors };
   }
 
   private async recordAudit(params: {

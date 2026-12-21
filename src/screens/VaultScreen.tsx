@@ -50,6 +50,7 @@ import {
   fetchVaultStatusFromServer,
   requestVaultPresignedDownload,
   runVaultOcrOnServer,
+  syncVaultToR2OnServer,
   uploadVaultDocumentOnServer,
   verifyVaultDocumentOnServer,
 } from '../../security/clientAuth';
@@ -259,6 +260,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
   // Active row actions loading
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
+  const [syncingR2, setSyncingR2] = useState(false);
 
   const loadVaultData = useCallback(async () => {
     setLoading(true);
@@ -508,6 +510,40 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             Оновити
           </button>
 
+          {(currentUser.classId === 'owner' || currentUser.classId === 'accountant') &&
+            statusInfo?.r2Configured && (
+              <button
+                type="button"
+                disabled={syncingR2}
+                data-testid="vault-sync-r2-btn"
+                onClick={async () => {
+                  setSyncingR2(true);
+                  try {
+                    const res = await syncVaultToR2OnServer();
+                    if (!res.ok) {
+                      onNotify(res.message);
+                    } else if (res.data.failed > 0) {
+                      onNotify(
+                        `R2 синхронізація: завантажено ${res.data.uploaded}, помилок ${res.data.failed}: ${res.data.errors[0] ?? ''}`
+                      );
+                    } else {
+                      onNotify(
+                        `Cloudflare R2 синхронізовано: завантажено ${res.data.uploaded}, вже у бакеті ${res.data.alreadyExists}.`
+                      );
+                    }
+                    await loadVaultData();
+                  } finally {
+                    setSyncingR2(false);
+                  }
+                }}
+                className="h-10 px-3.5 rounded-full glass-card text-[13px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1.5 cursor-pointer hover:bg-white/90 dark:hover:bg-white/15 disabled:opacity-50"
+                title="Завантажити відсутні документи та створити папки у бакеті Cloudflare R2"
+              >
+                <Cloud className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8]" />
+                {syncingR2 ? 'Синхронізація…' : 'Синхронізувати R2'}
+              </button>
+            )}
+
           {canExportDps && (
             <button
               type="button"
@@ -552,12 +588,20 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             {statusInfo?.r2Configured
               ? statusInfo.r2Reachable
                 ? 'Cloudflare R2 підключено'
-                : 'R2 налаштовано (перевірка)'
+                : 'Помилка підключення R2'
               : 'Режим локального прев’ю'}
           </div>
           <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] font-mono truncate">
-            Бакет: {statusInfo?.wormBucket ?? 'pinta-docs-worm'}
+            Бакет: {statusInfo?.wormBucket ?? 'pinta-vault-worm'}
           </div>
+          {statusInfo?.lastError && (
+            <div
+              className="text-[11px] text-[#A82419] dark:text-[#FF8C82] leading-snug break-words"
+              title={statusInfo.lastError}
+            >
+              {statusInfo.lastError}
+            </div>
+          )}
         </div>
 
         <div className="glass-card rounded-[20px] p-4 space-y-1.5 min-w-0">

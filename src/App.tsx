@@ -8,6 +8,9 @@ import type {
   Client,
   CrmTask,
   DashboardPeriod,
+  DiscountCardRecord,
+  DiscountIdentificationMode,
+  DiscountOutletConfig,
   EmployeeClassDefinition,
   EmployeeClassId,
   EmployeeSalaryConfig,
@@ -19,11 +22,13 @@ import type {
   NavScreenId,
   Order,
   OrderStage,
+  OutletDiscountRule,
   PayrollMonthlyCompliance,
   PosCartItem,
   PosReceipt,
   PrimaryInventoryDocument496,
   Product,
+  ProductCategory,
   RetailOutlet,
   StoreTransfer,
   StoreTransferStage,
@@ -83,14 +88,27 @@ import {
   SEED_SHIFT_CASH_RECORDS,
 } from './data/payrollSeedData';
 import {
+  SEED_DISCOUNT_CARDS,
+  SEED_DISCOUNT_OUTLETS,
+  SEED_DISCOUNT_RULES,
+} from './data/discountSeedData';
+import { canManageDiscounts } from './utils/discountLogic';
+import {
   addEmployeeShiftOnServer,
   approveTechLossOnServer,
   archiveTransferToVaultOnServer,
   authenticateEmployee,
+  createDiscountCardOnServer,
+  createDiscountOutletOnServer,
+  createDiscountRuleOnServer,
   createEmployeeOnServer,
   createZReportOnServer,
+  deleteDiscountCardOnServer,
+  deleteDiscountOutletOnServer,
+  deleteDiscountRuleOnServer,
   exportLedgerTo1COnServer,
   fetchAuthSession,
+  fetchDiscountStateFromServer,
   fetchErpLedgerState,
   fetchFop3StateFromServer,
   fetchMyPayrollFromServer,
@@ -101,6 +119,9 @@ import {
   recordPosSaleOnServer,
   resetErpOperationalDataOnServer,
   switchEmployeeOnServer,
+  updateDiscountCardOnServer,
+  updateDiscountOutletOnServer,
+  updateDiscountRuleOnServer,
   updateEmployeeOnServer,
   updateFopConfigOnServer,
   upsertMonthlyPlanOnServer,
@@ -129,6 +150,7 @@ import { TransfersScreen } from './screens/TransfersScreen';
 import { ChatsScreen } from './screens/ChatsScreen';
 import { WarehouseScreen } from './screens/WarehouseScreen';
 import { PosScreen } from './screens/PosScreen';
+import { DiscountsScreen } from './screens/DiscountsScreen';
 import { FinanceScreen } from './screens/FinanceScreen';
 import { VaultScreen } from './screens/VaultScreen';
 import { StaffScreen } from './screens/StaffScreen';
@@ -217,6 +239,10 @@ export default function App() {
   const [techLossActs, setTechLossActs] = useState<BeerTechLossAct[]>(SEED_BEER_TECH_LOSS_ACTS);
   const [monthlyPlans, setMonthlyPlans] = useState<MonthlySalesPlan[]>(SEED_MONTHLY_SALES_PLANS);
   const [shiftRecords, setShiftRecords] = useState<EmployeeShiftCashRecord[]>(SEED_SHIFT_CASH_RECORDS);
+  const [discountOutlets, setDiscountOutlets] =
+    useState<DiscountOutletConfig[]>(SEED_DISCOUNT_OUTLETS);
+  const [discountRules, setDiscountRules] = useState<OutletDiscountRule[]>(SEED_DISCOUNT_RULES);
+  const [discountCards, setDiscountCards] = useState<DiscountCardRecord[]>(SEED_DISCOUNT_CARDS);
   const [myOutletActualsByMonth, setMyOutletActualsByMonth] = useState<
     Record<string, Record<RetailOutlet, number>> | undefined
   >(undefined);
@@ -438,6 +464,161 @@ export default function App() {
     if (!authUser) return;
     void refreshStaffPayrollFromServer();
   }, [authUser, userProfile.employeeId, userProfile.classId, refreshStaffPayrollFromServer]);
+
+  const refreshDiscountsFromServer = useCallback(async () => {
+    if (!authUser) return;
+    const state = await fetchDiscountStateFromServer();
+    if (state) {
+      setDiscountOutlets(state.outlets);
+      setDiscountRules(state.rules);
+      setDiscountCards(state.cards);
+    }
+  }, [authUser]);
+
+  useEffect(() => {
+    if (!authUser) return;
+    void refreshDiscountsFromServer();
+  }, [authUser, userProfile.employeeId, userProfile.classId, refreshDiscountsFromServer]);
+
+  const handleAddDiscountOutlet = useCallback(
+    async (payload: { outletName: string; address?: string; enabled?: boolean }) => {
+      if (!canManageDiscounts(userProfile.classId)) {
+        return { ok: false, message: 'Доступ лише для Власника та Керівника.' };
+      }
+      const res = await createDiscountOutletOnServer(payload);
+      if (!res.ok) return { ok: false, message: res.message };
+      setDiscountOutlets((prev) => [...prev, res.data]);
+      showToast(`Точку «${res.data.outletName}» додано до дисконтів`);
+      return { ok: true };
+    },
+    [userProfile.classId, showToast]
+  );
+
+  const handleToggleDiscountOutlet = useCallback(
+    async (outletId: string, nextEnabled: boolean) => {
+      const res = await updateDiscountOutletOnServer(outletId, { enabled: nextEnabled });
+      if (!res.ok) {
+        showToast(res.message);
+        return;
+      }
+      setDiscountOutlets((prev) => prev.map((o) => (o.id === outletId ? res.data : o)));
+      showToast(
+        nextEnabled
+          ? `Дисконт на точці «${res.data.outletName}» увімкнено`
+          : `Дисконт на точці «${res.data.outletName}» вимкнено`
+      );
+    },
+    [showToast]
+  );
+
+  const handleDeleteDiscountOutlet = useCallback(
+    async (outletId: string) => {
+      const res = await deleteDiscountOutletOnServer(outletId);
+      if (!res.ok) {
+        showToast(res.message);
+        return;
+      }
+      setDiscountOutlets((prev) => prev.filter((o) => o.id !== outletId));
+      setDiscountRules((prev) => prev.filter((r) => r.outletId !== outletId));
+      showToast('Точку видалено зі списку дисконтів');
+    },
+    [showToast]
+  );
+
+  const handleAddDiscountRule = useCallback(
+    async (payload: {
+      outletId: string;
+      title: string;
+      discountPercent: number;
+      categories: ProductCategory[];
+      identificationModes: DiscountIdentificationMode[];
+      minReceiptAmountUah: number;
+      validFromIso?: string;
+      validToIso?: string;
+      conditionsText?: string;
+    }) => {
+      if (!canManageDiscounts(userProfile.classId)) {
+        return { ok: false, message: 'Доступ лише для Власника та Керівника.' };
+      }
+      const res = await createDiscountRuleOnServer(payload);
+      if (!res.ok) return { ok: false, message: res.message };
+      setDiscountRules((prev) => [res.data, ...prev]);
+      showToast(`Додано дисконт ${res.data.discountPercent}% для ${res.data.outletName}`);
+      return { ok: true };
+    },
+    [userProfile.classId, showToast]
+  );
+
+  const handleToggleDiscountRule = useCallback(
+    async (ruleId: string, nextEnabled: boolean) => {
+      const res = await updateDiscountRuleOnServer(ruleId, { enabled: nextEnabled });
+      if (!res.ok) {
+        showToast(res.message);
+        return;
+      }
+      setDiscountRules((prev) => prev.map((r) => (r.id === ruleId ? res.data : r)));
+    },
+    [showToast]
+  );
+
+  const handleDeleteDiscountRule = useCallback(
+    async (ruleId: string) => {
+      const res = await deleteDiscountRuleOnServer(ruleId);
+      if (!res.ok) {
+        showToast(res.message);
+        return;
+      }
+      setDiscountRules((prev) => prev.filter((r) => r.id !== ruleId));
+      showToast('Дисконт видалено');
+    },
+    [showToast]
+  );
+
+  const handleAddDiscountCard = useCallback(
+    async (payload: {
+      holderName: string;
+      phone: string;
+      cardNumber: string;
+      barcode: string;
+      tierLabel?: string;
+      preferredOutlet?: string;
+    }) => {
+      if (!canManageDiscounts(userProfile.classId)) {
+        return { ok: false, message: 'Доступ лише для Власника та Керівника.' };
+      }
+      const res = await createDiscountCardOnServer(payload);
+      if (!res.ok) return { ok: false, message: res.message };
+      setDiscountCards((prev) => [res.data, ...prev]);
+      showToast(`Картку ${res.data.cardNumber} зареєстровано`);
+      return { ok: true };
+    },
+    [userProfile.classId, showToast]
+  );
+
+  const handleToggleDiscountCard = useCallback(
+    async (cardId: string, nextActive: boolean) => {
+      const res = await updateDiscountCardOnServer(cardId, { active: nextActive });
+      if (!res.ok) {
+        showToast(res.message);
+        return;
+      }
+      setDiscountCards((prev) => prev.map((c) => (c.id === cardId ? res.data : c)));
+    },
+    [showToast]
+  );
+
+  const handleDeleteDiscountCard = useCallback(
+    async (cardId: string) => {
+      const res = await deleteDiscountCardOnServer(cardId);
+      if (!res.ok) {
+        showToast(res.message);
+        return;
+      }
+      setDiscountCards((prev) => prev.filter((c) => c.id !== cardId));
+      showToast('Дисконтну картку видалено');
+    },
+    [showToast]
+  );
 
   const handleCreateEmployee = useCallback(
     async (payload: {
@@ -1013,7 +1194,13 @@ export default function App() {
   const handleRecordPosSale = (
     outlet: RetailOutlet,
     items: PosCartItem[],
-    paymentMethod: 'Готівка' | 'Картка'
+    paymentMethod: 'Готівка' | 'Картка',
+    discountInfo?: {
+      cardNumber: string;
+      holderName: string;
+      matchedBy: DiscountIdentificationMode;
+      discountTotalUah: number;
+    }
   ) => {
     const safeOutlet = resolvePosOutletForUser(userProfile, outlet);
     const nextNum =
@@ -1036,6 +1223,10 @@ export default function App() {
       items,
       total,
       paymentMethod,
+      discountCardNumber: discountInfo?.cardNumber,
+      discountCardHolder: discountInfo?.holderName,
+      discountLookupType: discountInfo?.matchedBy,
+      discountTotalUah: discountInfo?.discountTotalUah,
       exportedTo1C: false,
       offlineSaved: true,
     };
@@ -1051,7 +1242,9 @@ export default function App() {
         date: formatTodayUk(now),
         isoDate: todayIso,
         document: `Чек №${nextNum}`,
-        counterparty: `Роздріб · ${safeOutlet}`,
+        counterparty: discountInfo
+          ? `${discountInfo.holderName} · ${discountInfo.cardNumber}`
+          : `Роздріб · ${safeOutlet}`,
         type: 'Дохід',
         method: paymentMethod,
         amount: total,
@@ -1072,13 +1265,19 @@ export default function App() {
         return { ...p, stockTairova: Math.max(0, Math.round((p.stockTairova - sold.qty) * 100) / 100) };
       })
     );
-    showToast(`Чек №${nextNum} · ${safeOutlet} (${formatCurrencyUk(total, 2)}) збережено`);
+    showToast(
+      discountInfo
+        ? `Чек №${nextNum} · ${safeOutlet} (${formatCurrencyUk(total, 2)}, дисконт -${formatCurrencyUk(discountInfo.discountTotalUah, 2)}) збережено`
+        : `Чек №${nextNum} · ${safeOutlet} (${formatCurrencyUk(total, 2)}) збережено`
+    );
 
     void recordPosSaleOnServer({
       receiptId,
       receiptNumber: `№${nextNum}`,
       outlet: safeOutlet,
       paymentMethod,
+      discountCardNumber: discountInfo?.cardNumber,
+      discountTotalUah: discountInfo?.discountTotalUah,
       items: items.map((it) => ({
         productIdOrCode: it.productId,
         name: it.name,
@@ -1370,6 +1569,7 @@ export default function App() {
     warehouse: 'Склад',
     shipments: 'Відвантаження',
     pos: 'Каса',
+    discounts: 'Дисконт-система',
     finance: 'Фінанси',
     vault: 'Е-Архів (R2 WORM)',
     staff: 'Персонал',
@@ -1812,6 +2012,9 @@ export default function App() {
             receipts={posReceipts}
             fopConfig={fopConfig}
             locations={tradeLocations}
+            discountOutlets={discountOutlets}
+            discountRules={discountRules}
+            discountCards={discountCards}
             lockedOutlet={
               userProfile.classId === 'cashier' ? userProfile.assignedOutlet : undefined
             }
@@ -1819,6 +2022,25 @@ export default function App() {
             onRecordSale={handleRecordPosSale}
             onCloseShiftZReport={handleCloseShiftZReport}
             onExport1C={handleExport1C}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          />
+        )}
+
+        {effectiveScreen === 'discounts' && canManageDiscounts(userProfile.classId) && (
+          <DiscountsScreen
+            userClassId={userProfile.classId}
+            outlets={discountOutlets}
+            rules={discountRules}
+            cards={discountCards}
+            onAddOutlet={handleAddDiscountOutlet}
+            onToggleOutlet={handleToggleDiscountOutlet}
+            onDeleteOutlet={handleDeleteDiscountOutlet}
+            onAddRule={handleAddDiscountRule}
+            onToggleRule={handleToggleDiscountRule}
+            onDeleteRule={handleDeleteDiscountRule}
+            onAddCard={handleAddDiscountCard}
+            onToggleCard={handleToggleDiscountCard}
+            onDeleteCard={handleDeleteDiscountCard}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}

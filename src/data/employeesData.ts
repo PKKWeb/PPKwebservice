@@ -13,7 +13,7 @@ export const EMPLOYEE_CLASSES: Record<EmployeeClassId, EmployeeClassDefinition> 
     shortName: 'Власник',
     badgeColor: '#12141A',
     description: 'Повний юридичний і фінансовий контроль ФОП 3-ї групи: податкова конфігурація, КЕП/звітність, управлінський P&L, дивіденди та права доступу.',
-    accessSummary: 'Повний доступ до всіх 16 модулів системи (Податковий + Управлінський контури)',
+    accessSummary: 'Повний доступ до всіх 17 модулів системи (Податковий + Управлінський контури)',
     allowedScreens: [
       'home',
       'orders',
@@ -23,6 +23,7 @@ export const EMPLOYEE_CLASSES: Record<EmployeeClassId, EmployeeClassDefinition> 
       'products',
       'warehouse',
       'pos',
+      'discounts',
       'finance',
       'vault',
       'staff',
@@ -48,7 +49,7 @@ export const EMPLOYEE_CLASSES: Record<EmployeeClassId, EmployeeClassDefinition> 
     shortName: 'Керівник',
     badgeColor: '#7C3AED',
     description: 'Операційне управління мережею: замовлення, міжточечні переміщення, склад, контроль змін POS, операційний P&L та списання в межах норми (≤ 3%).',
-    accessSummary: 'Операційні модулі (Замовлення, Переміщення, Склад, Каса, Операційний P&L, Задачі, Чати)',
+    accessSummary: 'Операційні модулі (Замовлення, Переміщення, Склад, Каса, Дисконти, Операційний P&L, Задачі, Чати)',
     allowedScreens: [
       'home',
       'orders',
@@ -58,6 +59,7 @@ export const EMPLOYEE_CLASSES: Record<EmployeeClassId, EmployeeClassDefinition> 
       'products',
       'warehouse',
       'pos',
+      'discounts',
       'finance',
       'vault',
       'staff',

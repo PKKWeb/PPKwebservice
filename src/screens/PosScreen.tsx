@@ -13,9 +13,20 @@ import {
   X,
   FileCheck2,
   ShieldAlert,
+  BadgePercent,
+  SlidersHorizontal,
+  Zap,
+  Check,
+  ArrowUp,
+  ArrowDown,
+  RotateCcw,
 } from 'lucide-react';
 import type {
+  DiscountCardRecord,
+  DiscountIdentificationMode,
+  DiscountOutletConfig,
   FopEntityConfig,
+  OutletDiscountRule,
   PosCartItem,
   PosReceipt,
   Product,
@@ -25,16 +36,30 @@ import type {
 } from '../types/crm';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import {
-  calculatePosCartTotal,
   exportReceiptsTo1CCsv,
   getProductStockForOutlet,
   RETAIL_OUTLETS,
 } from '../utils/businessLogic';
 import {
+  calculateCartDiscounts,
+  DISCOUNT_IDENTIFICATION_LABELS,
+  lookupDiscountCard,
+} from '../utils/discountLogic';
+import {
   calculateFiscalReceiptBreakdown,
   round2,
   validateFop3SaleCompliance,
 } from '../utils/fop3Accounting';
+import {
+  getDefaultQuickProductIds,
+  getQuickProductIdsForOutlet,
+  loadQuickProductsMap,
+  moveQuickProductId,
+  resolveQuickProducts,
+  saveQuickProductsForOutlet,
+  toggleQuickProductId,
+  type QuickProductsByOutlet,
+} from '../utils/posQuickProducts';
 import { getTodayIso } from '../utils/dateUtils';
 import { MobileHeaderButton } from '../components/Sidebar';
 
@@ -43,12 +68,21 @@ interface PosScreenProps {
   receipts: PosReceipt[];
   fopConfig: FopEntityConfig;
   locations: TradeLocationRegistry[];
+  discountOutlets?: DiscountOutletConfig[];
+  discountRules?: OutletDiscountRule[];
+  discountCards?: DiscountCardRecord[];
   lockedOutlet?: RetailOutlet;
   cashierName?: string;
   onRecordSale: (
     outlet: RetailOutlet,
     items: PosCartItem[],
-    paymentMethod: 'Готівка' | 'Картка'
+    paymentMethod: 'Готівка' | 'Картка',
+    discountInfo?: {
+      cardNumber: string;
+      holderName: string;
+      matchedBy: DiscountIdentificationMode;
+      discountTotalUah: number;
+    }
   ) => void;
   onCloseShiftZReport: (
     outlet: RetailOutlet,
@@ -59,8 +93,9 @@ interface PosScreenProps {
   onOpenMobileMenu: () => void;
 }
 
-const POS_CATEGORIES: ('Усі' | ProductCategory)[] = [
-  'Усі',
+type PosCategoryFilter = 'Швидкі товари' | 'Усі' | ProductCategory;
+
+const PRODUCT_CATEGORY_LIST: ProductCategory[] = [
   'Пиво розливне',
   'Пиво пляшкове',
   'Риба',
@@ -69,11 +104,20 @@ const POS_CATEGORIES: ('Усі' | ProductCategory)[] = [
   'Чипси',
 ];
 
+const POS_CATEGORIES: PosCategoryFilter[] = [
+  'Швидкі товари',
+  'Усі',
+  ...PRODUCT_CATEGORY_LIST,
+];
+
 export const PosScreen: React.FC<PosScreenProps> = ({
   products,
   receipts,
   fopConfig,
   locations,
+  discountOutlets = [],
+  discountRules = [],
+  discountCards = [],
   lockedOutlet,
   cashierName,
   onRecordSale,
@@ -89,14 +133,27 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   }, [lockedOutlet]);
   const effectiveOutlet: RetailOutlet = lockedOutlet ?? outlet;
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState<'Усі' | ProductCategory>('Усі');
+  const [category, setCategory] = useState<PosCategoryFilter>('Швидкі товари');
   const [paymentMethod, setPaymentMethod] = useState<'Готівка' | 'Картка'>('Готівка');
   const [cart, setCart] = useState<PosCartItem[]>([]);
+  const [discountQuery, setDiscountQuery] = useState('');
+  const [appliedCardId, setAppliedCardId] = useState<string | null>(null);
+  const [appliedMatchedBy, setAppliedMatchedBy] = useState<DiscountIdentificationMode | null>(null);
+  const [discountLookupError, setDiscountLookupError] = useState<string | null>(null);
   const [complianceError, setComplianceError] = useState<string | null>(null);
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
   const [serviceInInput, setServiceInInput] = useState('2000');
   const [serviceOutInput, setServiceOutInput] = useState('0');
   const [closingShift, setClosingShift] = useState(false);
+
+  // Quick products state (per outlet) + settings modal
+  const [quickProductsMap, setQuickProductsMap] = useState<QuickProductsByOutlet>(() =>
+    loadQuickProductsMap()
+  );
+  const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  const [draftQuickIds, setDraftQuickIds] = useState<string[]>([]);
+  const [quickModalSearch, setQuickModalSearch] = useState('');
+  const [quickModalFilter, setQuickModalFilter] = useState<'Усі' | 'Обрані' | ProductCategory>('Усі');
 
   // Volume / Weight bottom sheet state
   const [sheetProduct, setSheetProduct] = useState<Product | null>(null);
@@ -122,6 +179,17 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
+  useEffect(() => {
+    if (!quickSettingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setQuickSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [quickSettingsOpen]);
+
   const nextReceiptNumber = receipts.length === 0 ? 1 : Math.max(0, ...receipts.map((r) => r.number)) + 1;
   const outletReceipts = useMemo(
     () => receipts.filter((r) => r.outlet === effectiveOutlet),
@@ -130,19 +198,90 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
   const getOutletStock = (p: Product) => getProductStockForOutlet(p, effectiveOutlet);
 
+  const quickProductIds = useMemo(
+    () => getQuickProductIdsForOutlet(effectiveOutlet, products, quickProductsMap),
+    [effectiveOutlet, products, quickProductsMap]
+  );
+
+  const quickProducts = useMemo(
+    () => resolveQuickProducts(products, quickProductIds),
+    [products, quickProductIds]
+  );
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return products.filter((p) => {
-      if (category !== 'Усі' && p.category !== category) return false;
-      if (!q) return true;
-      return p.name.toLowerCase().includes(q) || p.barcode.includes(q);
-    });
-  }, [products, search, category]);
+    const source =
+      category === 'Швидкі товари'
+        ? quickProducts
+        : category === 'Усі'
+          ? products
+          : products.filter((p) => p.category === category);
 
-  const cartTotal = calculatePosCartTotal(cart);
+    if (!q) return source;
+    return source.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.barcode.includes(q) ||
+        p.code1C.toLowerCase().includes(q)
+    );
+  }, [products, quickProducts, search, category]);
+
+  const openQuickSettingsModal = () => {
+    setDraftQuickIds(quickProductIds);
+    setQuickModalSearch('');
+    setQuickModalFilter('Усі');
+    setQuickSettingsOpen(true);
+  };
+
+  const handleSaveQuickProducts = () => {
+    const nextMap = saveQuickProductsForOutlet(effectiveOutlet, draftQuickIds);
+    setQuickProductsMap(nextMap);
+    setQuickSettingsOpen(false);
+    setCategory('Швидкі товари');
+  };
+
+  const quickModalVisibleProducts = useMemo(() => {
+    const q = quickModalSearch.trim().toLowerCase();
+    const baseList =
+      quickModalFilter === 'Обрані'
+        ? resolveQuickProducts(products, draftQuickIds)
+        : quickModalFilter === 'Усі'
+          ? products
+          : products.filter((p) => p.category === quickModalFilter);
+
+    if (!q) return baseList;
+    return baseList.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.barcode.includes(q) ||
+        p.code1C.toLowerCase().includes(q)
+    );
+  }, [products, draftQuickIds, quickModalFilter, quickModalSearch]);
+
+  const appliedDiscountCard = useMemo(
+    () => (appliedCardId ? discountCards.find((c) => c.id === appliedCardId) ?? null : null),
+    [discountCards, appliedCardId]
+  );
+
+  const cartDiscountEval = useMemo(
+    () =>
+      calculateCartDiscounts({
+        items: cart,
+        products,
+        outletName: effectiveOutlet,
+        card: appliedDiscountCard,
+        matchedBy: appliedMatchedBy,
+        outletConfigs: discountOutlets,
+        rules: discountRules,
+      }),
+    [cart, products, effectiveOutlet, appliedDiscountCard, appliedMatchedBy, discountOutlets, discountRules]
+  );
+
+  const effectiveCartItems = cartDiscountEval.discountedItems;
+  const cartTotal = cartDiscountEval.finalTotal;
   const cartBreakdown = useMemo(
-    () => calculateFiscalReceiptBreakdown(cart, products, fopConfig),
-    [cart, products, fopConfig]
+    () => calculateFiscalReceiptBreakdown(effectiveCartItems, products, fopConfig),
+    [effectiveCartItems, products, fopConfig]
   );
 
   const activeLocation = useMemo(
@@ -223,9 +362,36 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     );
   };
 
+  const handleApplyDiscountLookup = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const res = lookupDiscountCard(discountCards, discountQuery);
+    if (res.inactive) {
+      setAppliedCardId(null);
+      setAppliedMatchedBy(null);
+      setDiscountLookupError('Дисконтну картку деактивовано адміністратором.');
+      return;
+    }
+    if (!res.found || !res.card || !res.matchedBy) {
+      setAppliedCardId(null);
+      setAppliedMatchedBy(null);
+      setDiscountLookupError('Не знайдено картки, штрихкоду чи телефону.');
+      return;
+    }
+    setDiscountLookupError(null);
+    setAppliedCardId(res.card.id);
+    setAppliedMatchedBy(res.matchedBy);
+  };
+
+  const handleClearDiscount = () => {
+    setDiscountQuery('');
+    setAppliedCardId(null);
+    setAppliedMatchedBy(null);
+    setDiscountLookupError(null);
+  };
+
   const handleCompleteSale = () => {
-    if (cart.length === 0) return;
-    const compliance = validateFop3SaleCompliance(cart, products, 'retail_pos');
+    if (effectiveCartItems.length === 0) return;
+    const compliance = validateFop3SaleCompliance(effectiveCartItems, products, 'retail_pos');
     if (!compliance.allowed) {
       setComplianceError(
         `${compliance.blockReason ?? 'Операція заборонена'} (${compliance.legalBasis ?? 'ПКУ'})`
@@ -233,8 +399,18 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       return;
     }
     setComplianceError(null);
-    onRecordSale(effectiveOutlet, cart, paymentMethod);
+    const discountInfo =
+      appliedDiscountCard && appliedMatchedBy && cartDiscountEval.discountTotalUah > 0
+        ? {
+            cardNumber: appliedDiscountCard.cardNumber,
+            holderName: appliedDiscountCard.holderName,
+            matchedBy: appliedMatchedBy,
+            discountTotalUah: cartDiscountEval.discountTotalUah,
+          }
+        : undefined;
+    onRecordSale(effectiveOutlet, effectiveCartItems, paymentMethod, discountInfo);
     setCart([]);
+    handleClearDiscount();
     setIsMobileCartOpen(false);
   };
 
@@ -269,10 +445,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   return (
     <div className="space-y-4 pb-20 md:pb-16">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <MobileHeaderButton onOpen={onOpenMobileMenu} />
-          <h1 className="text-[28px] md:text-[40px] font-bold tracking-[-0.02em] leading-none truncate">
+          <h1 className="text-[26px] md:text-[30px] xl:text-[32px] font-bold tracking-[-0.02em] leading-none truncate">
             <span className="text-[#12141A] dark:text-white">Каса, </span>
             <span className="text-[#8A91A3] dark:text-[#A8B7CE]">
               точка «{effectiveOutlet.replace('Точка «', '').replace('»', '')}»
@@ -280,16 +456,16 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="px-3.5 py-1.5 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/20 text-[#7A5400] dark:text-[#FCD36A] border border-[#E5A924]/25 text-[12.5px] font-semibold inline-flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center lg:justify-end gap-2">
+          <span className="h-9 px-3 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/20 text-[#7A5400] dark:text-[#FCD36A] border border-[#E5A924]/25 text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap">
             <span className="w-2 h-2 rounded-full bg-[#D93829] dark:bg-[#FF7367]" />
-            офлайн: {outletReceipts.length} чеків локації
+            офлайн: {outletReceipts.length} чеків
           </span>
 
           {lockedOutlet ? (
             <span
               data-testid="pos-locked-outlet"
-              className="glass-card rounded-full h-10 px-4 text-[13px] font-semibold text-[#12141A] dark:text-white inline-flex items-center gap-2 whitespace-nowrap"
+              className="glass-card rounded-full h-9 px-3.5 text-[12.5px] font-semibold text-[#12141A] dark:text-white inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Lock className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
               <span>
@@ -302,7 +478,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               aria-label="Вибрати точку продажу"
               value={effectiveOutlet}
               onChange={(e) => setOutlet(e.target.value as RetailOutlet)}
-              className="hidden md:block glass-card rounded-full h-10 px-4 text-[13px] font-medium text-[#12141A] dark:text-white focus:outline-none cursor-pointer"
+              className="hidden md:block glass-card rounded-full h-9 px-3.5 text-[12.5px] font-medium text-[#12141A] dark:text-white focus:outline-none cursor-pointer"
             >
               {RETAIL_OUTLETS.map((ro) => (
                 <option key={ro} value={ro} className="bg-white text-[#12141A] dark:bg-[#162235] dark:text-white">
@@ -316,19 +492,31 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             type="button"
             data-testid="open-close-shift-btn"
             onClick={() => setCloseShiftOpen(true)}
-            className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[12.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
-            <FileCheck2 className="w-4 h-4 shrink-0" />
+            <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
             Закрити зміну (Z-звіт)
           </button>
 
           <button
             type="button"
             onClick={handleDownload1CCsv}
-            className="hidden md:inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 cursor-pointer whitespace-nowrap shrink-0"
+            className="hidden md:inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-medium text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Download className="w-4 h-4 shrink-0" />
+            <Download className="w-3.5 h-3.5 shrink-0" />
             Вивантажити в 1С
+          </button>
+
+          <button
+            type="button"
+            data-testid="pos-quick-settings-btn"
+            onClick={openQuickSettingsModal}
+            aria-label="Налаштування швидких товарів"
+            title="Налаштування швидких товарів для точки"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-medium text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#004B9B] focus-visible:outline-offset-2"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-[#004B9B] dark:text-[#7CD4F8]" />
+            <span>Швидкі товари</span>
           </button>
 
           {isMobileViewport && (
@@ -337,9 +525,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               data-testid="mobile-cart-open-btn"
               onClick={() => setIsMobileCartOpen(true)}
               aria-label={`Переглянути кошик (${cart.length} позицій)`}
-              className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
-              <ShoppingBag className="w-4 h-4 shrink-0" />
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
               <span>Кошик ({cart.length})</span>
             </button>
           )}
@@ -363,60 +551,121 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {POS_CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={`h-9 px-3.5 rounded-full text-[12.5px] font-medium cursor-pointer transition-colors inline-flex items-center justify-center whitespace-nowrap ${
-                  category === cat
-                    ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                    : 'glass-card text-[#5D6475] dark:text-[#B5BDCE]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {filteredProducts.map((p) => {
-              const stock = getOutletStock(p);
+            {POS_CATEGORIES.map((cat) => {
+              const isQuick = cat === 'Швидкі товари';
+              const active = category === cat;
               return (
                 <button
-                  key={p.id}
+                  key={cat}
                   type="button"
-                  onClick={() => handleTileClick(p)}
-                  className="glass-card rounded-[20px] p-4 min-h-[150px] min-w-0 overflow-hidden flex flex-col justify-between text-left hover:bg-white/90 dark:hover:bg-white/15 transition-all cursor-pointer group"
+                  data-testid={isQuick ? 'pos-quick-tab-desktop' : undefined}
+                  onClick={() => setCategory(cat)}
+                  className={`h-9 px-3.5 rounded-full text-[12.5px] font-medium cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                    active
+                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                      : 'glass-card text-[#5D6475] dark:text-[#B5BDCE]'
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-2 w-full min-w-0">
-                    <div className="text-[14px] font-bold text-[#12141A] dark:text-white leading-snug min-w-0 break-words">
-                      {p.name}
-                    </div>
-                    {(p.unit === 'л' || p.unit === 'кг' || p.unit === '50 г') && (
-                      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-bold leading-none shrink-0 whitespace-nowrap">
-                        {p.unit}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="space-y-1 pt-2 w-full min-w-0">
-                    {p.isExcise && p.uktzedCode && (
-                      <div className="font-mono text-[10.5px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] truncate tabular-nums">
-                        УКТ ЗЕД {p.uktzedCode} · Акциз 5%
-                      </div>
-                    )}
-                    <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums truncate">
-                      На точці: {formatQtyUk(stock, p.unit)}
-                    </div>
-                    <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums truncate">
-                      {formatCurrencyUk(p.price, 2)} / {p.unit}
-                    </div>
-                  </div>
+                  {isQuick && (
+                    <Zap
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        active
+                          ? 'text-[#FCD36A] dark:text-[#004B9B]'
+                          : 'text-[#004B9B] dark:text-[#7CD4F8]'
+                      }`}
+                    />
+                  )}
+                  <span>{cat}</span>
+                  {isQuick && (
+                    <span
+                      className={`tabular-nums text-[11px] font-semibold ${
+                        active
+                          ? 'text-white/80 dark:text-[#12141A]/75'
+                          : 'text-[#6C788C] dark:text-[#A8B7CE]'
+                      }`}
+                    >
+                      ({quickProducts.length})
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
+
+          {filteredProducts.length === 0 ? (
+            <div className="glass-card rounded-[20px] p-8 text-center space-y-3">
+              <div className="text-[15px] font-semibold text-[#12141A] dark:text-white">
+                {category === 'Швидкі товари' && quickProducts.length === 0
+                  ? `Швидкі товари для «${effectiveOutlet}» ще не вибрані`
+                  : 'За обраними умовами товари не знайдено'}
+              </div>
+              <p className="text-[13px] text-[#6C788C] dark:text-[#A8B7CE] max-w-[420px] mx-auto">
+                {category === 'Швидкі товари' && quickProducts.length === 0
+                  ? 'Додайте найпопулярніші позиції, щоб оформлювати чек в один дотик.'
+                  : 'Спробуйте змінити пошуковий запит або переключитись на вкладку «Усі».'}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {category === 'Швидкі товари' && (
+                  <button
+                    type="button"
+                    onClick={openQuickSettingsModal}
+                    className="h-9 px-4 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>Налаштувати швидкі товари</span>
+                  </button>
+                )}
+                {category !== 'Усі' && (
+                  <button
+                    type="button"
+                    onClick={() => setCategory('Усі')}
+                    className="h-9 px-4 rounded-full bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white text-[13px] font-medium cursor-pointer whitespace-nowrap"
+                  >
+                    Показати всі товари
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              {filteredProducts.map((p) => {
+                const stock = getOutletStock(p);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleTileClick(p)}
+                    className="glass-card rounded-[20px] p-4 min-h-[150px] min-w-0 overflow-hidden flex flex-col justify-between text-left hover:bg-white/90 dark:hover:bg-white/15 transition-all cursor-pointer group"
+                  >
+                    <div className="flex items-start justify-between gap-2 w-full min-w-0">
+                      <div className="text-[14px] font-bold text-[#12141A] dark:text-white leading-snug min-w-0 break-words">
+                        {p.name}
+                      </div>
+                      {(p.unit === 'л' || p.unit === 'кг' || p.unit === '50 г') && (
+                        <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-bold leading-none shrink-0 whitespace-nowrap">
+                          {p.unit}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-1 pt-2 w-full min-w-0">
+                      {p.isExcise && p.uktzedCode && (
+                        <div className="font-mono text-[10.5px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] truncate tabular-nums">
+                          УКТ ЗЕД {p.uktzedCode} · Акциз 5%
+                        </div>
+                      )}
+                      <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums truncate">
+                        На точці: {formatQtyUk(stock, p.unit)}
+                      </div>
+                      <div className="text-[15px] font-bold text-[#12141A] dark:text-white tabular-nums truncate">
+                        {formatCurrencyUk(p.price, 2)} / {p.unit}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right 1/3: Sticky Cart Card Чек № 148 */}
@@ -427,7 +676,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </h2>
             <button
               type="button"
-              onClick={() => setCart([])}
+              onClick={() => {
+                setCart([]);
+                handleClearDiscount();
+              }}
               aria-label="Очистити чек"
               className="w-8 h-8 rounded-full hover:bg-white/70 dark:hover:bg-white/15 inline-flex items-center justify-center text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#12141A] dark:hover:text-white cursor-pointer shrink-0"
             >
@@ -435,20 +687,34 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </button>
           </div>
 
-          {cart.length === 0 ? (
+          {effectiveCartItems.length === 0 ? (
             <div className="py-10 text-center text-[13.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
               Додайте позиції з каталогу ліворуч
             </div>
           ) : (
             <div className="divide-y divide-black/6 dark:divide-white/10 max-h-[300px] overflow-y-auto pr-1">
-              {cart.map((item) => (
+              {effectiveCartItems.map((item) => (
                 <div key={item.productId} className="py-3 space-y-2">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="text-[13.5px] font-semibold text-[#12141A] dark:text-white">
-                      {item.name}
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-semibold text-[#12141A] dark:text-white">
+                        {item.name}
+                      </div>
+                      {item.discountPercent ? (
+                        <div className="text-[11px] font-semibold text-[#2C7B45] dark:text-[#6EE091]">
+                          Дисконт -{item.discountPercent}% · {item.discountRuleTitle}
+                        </div>
+                      ) : null}
                     </div>
-                    <div className="text-[14px] font-bold text-[#12141A] dark:text-white tabular-nums shrink-0">
-                      {formatCurrencyUk(item.price * item.qty, 2)}
+                    <div className="text-right shrink-0">
+                      {item.originalPrice && item.originalPrice > item.price ? (
+                        <div className="text-[11px] line-through text-[#8A91A3] tabular-nums">
+                          {formatCurrencyUk(item.originalPrice * item.qty, 2)}
+                        </div>
+                      ) : null}
+                      <div className="text-[14px] font-bold text-[#12141A] dark:text-white tabular-nums">
+                        {formatCurrencyUk(item.price * item.qty, 2)}
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-2">
@@ -480,10 +746,85 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </div>
           )}
 
+          {/* Discount Lookup Block (Card / Barcode / Phone) */}
+          <div className="rounded-[14px] bg-white/75 dark:bg-white/5 border border-black/8 dark:border-white/10 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-semibold text-[#4B5263] dark:text-[#C5D2E6] inline-flex items-center gap-1.5">
+                <BadgePercent className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8]" />
+                <span>Дисконт гостя (картка / штрихкод / тел.)</span>
+              </span>
+              {appliedDiscountCard && (
+                <button
+                  type="button"
+                  data-testid="pos-discount-clear-btn"
+                  onClick={handleClearDiscount}
+                  className="text-[11px] font-semibold text-[#A82419] dark:text-[#FF8C82] hover:underline cursor-pointer"
+                >
+                  Скасувати
+                </button>
+              )}
+            </div>
+
+            <form onSubmit={handleApplyDiscountLookup} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                data-testid="pos-discount-input"
+                value={discountQuery}
+                onChange={(e) => setDiscountQuery(e.target.value)}
+                placeholder="ПК-1042, штрихкод або 067..."
+                className="flex-1 min-w-0 h-9 px-3 rounded-[10px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] text-[#12141A] dark:text-white focus:outline-none"
+              />
+              <button
+                type="submit"
+                data-testid="pos-discount-apply-btn"
+                className="h-9 px-3 rounded-[10px] bg-[#004B9B] hover:bg-[#063B7A] text-white text-[12px] font-semibold whitespace-nowrap cursor-pointer shrink-0"
+              >
+                Застосувати
+              </button>
+            </form>
+
+            {discountLookupError && (
+              <div className="text-[11.5px] font-medium text-[#A82419] dark:text-[#FF8C82]">
+                {discountLookupError}
+              </div>
+            )}
+
+            {appliedDiscountCard && (
+              <div
+                data-testid="pos-discount-applied-info"
+                className="text-[11.5px] space-y-0.5 text-[#2C7B45] dark:text-[#6EE091]"
+              >
+                <div className="font-semibold">
+                  {appliedDiscountCard.holderName} · {appliedDiscountCard.cardNumber} (
+                  {appliedMatchedBy ? DISCOUNT_IDENTIFICATION_LABELS[appliedMatchedBy] : 'Картка'})
+                </div>
+                {cartDiscountEval.appliedRules.length > 0 ? (
+                  <div className="tabular-nums">
+                    Знижка за категоріями: -{formatCurrencyUk(cartDiscountEval.discountTotalUah, 2)}
+                  </div>
+                ) : null}
+                {cartDiscountEval.ineligibleReasons.map((reason) => (
+                  <div key={reason} className="text-[#B87C0C] dark:text-[#FCD36A]">
+                    {reason}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="pt-3 border-t border-black/8 dark:border-white/10 space-y-3">
+            {cartDiscountEval.discountTotalUah > 0 && (
+              <div className="flex items-center justify-between text-[12px] text-[#2C7B45] dark:text-[#6EE091] font-semibold tabular-nums">
+                <span>Знижка за дисконтом ({appliedDiscountCard?.cardNumber})</span>
+                <span>-{formatCurrencyUk(cartDiscountEval.discountTotalUah, 2)}</span>
+              </div>
+            )}
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-[14px] text-[#8A91A3] dark:text-[#A8B7CE]">Разом</span>
-              <span className="text-[clamp(24px,2.1vw,32px)] font-bold tracking-tight text-[#12141A] dark:text-white tabular-nums truncate">
+              <span
+                data-testid="pos-cart-total"
+                className="text-[clamp(24px,2.1vw,32px)] font-bold tracking-tight text-[#12141A] dark:text-white tabular-nums truncate"
+              >
                 {formatCurrencyUk(cartTotal, 2)}
               </span>
             </div>
@@ -624,43 +965,80 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-              {POS_CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategory(cat)}
-                  className={`h-8 px-3 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                    category === cat
-                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
-                      : 'glass-card text-[#5D6475] dark:text-[#B5BDCE]'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
+              {POS_CATEGORIES.map((cat) => {
+                const isQuick = cat === 'Швидкі товари';
+                const active = category === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    data-testid={isQuick ? 'pos-quick-tab-mobile' : undefined}
+                    onClick={() => setCategory(cat)}
+                    className={`h-8 px-3 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
+                      active
+                        ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                        : 'glass-card text-[#5D6475] dark:text-[#B5BDCE]'
+                    }`}
+                  >
+                    {isQuick && (
+                      <Zap
+                        className={`w-3 h-3 shrink-0 ${
+                          active
+                            ? 'text-[#FCD36A] dark:text-[#004B9B]'
+                            : 'text-[#004B9B] dark:text-[#7CD4F8]'
+                        }`}
+                      />
+                    )}
+                    <span>{cat}</span>
+                    {isQuick && (
+                      <span className="tabular-nums opacity-75">({quickProducts.length})</span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="glass-card rounded-[20px] divide-y divide-black/6 dark:divide-white/10">
-              {filteredProducts.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handleTileClick(p)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-white/50 dark:hover:bg-white/5 transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-semibold text-[#12141A] dark:text-white truncate">
-                      {p.name}
-                    </div>
-                    <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
-                      Залишок: {formatQtyUk(getOutletStock(p), p.unit)}
-                    </div>
+              {filteredProducts.length === 0 ? (
+                <div className="p-6 text-center space-y-2.5">
+                  <div className="text-[13.5px] font-semibold text-[#12141A] dark:text-white">
+                    {category === 'Швидкі товари' && quickProducts.length === 0
+                      ? 'Швидкі товари ще не вибрані'
+                      : 'Нічого не знайдено'}
                   </div>
-                  <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white tabular-nums shrink-0">
-                    {formatCurrencyUk(p.price, 2)} / {p.unit}
-                  </div>
-                </button>
-              ))}
+                  {category === 'Швидкі товари' && (
+                    <button
+                      type="button"
+                      onClick={openQuickSettingsModal}
+                      className="h-9 px-4 rounded-full bg-[#004B9B] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>Налаштувати швидкі</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredProducts.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleTileClick(p)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-white/50 dark:hover:bg-white/5 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-semibold text-[#12141A] dark:text-white truncate">
+                        {p.name}
+                      </div>
+                      <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
+                        Залишок: {formatQtyUk(getOutletStock(p), p.unit)}
+                      </div>
+                    </div>
+                    <div className="text-[13.5px] font-bold text-[#12141A] dark:text-white tabular-nums shrink-0">
+                      {formatCurrencyUk(p.price, 2)} / {p.unit}
+                    </div>
+                  </button>
+                ))
+              )}
             </div>
           </>
         )}
@@ -754,7 +1132,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   {cart.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setCart([])}
+                      onClick={() => {
+                        setCart([]);
+                        handleClearDiscount();
+                      }}
                       aria-label="Очистити кошик"
                       className="w-10 h-10 rounded-full bg-white/80 dark:bg-white/10 text-[#8A91A3] dark:text-[#A8B7CE] hover:text-[#D93829] dark:hover:text-[#FF8C82] flex items-center justify-center cursor-pointer"
                     >
@@ -772,7 +1153,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                 </div>
               </div>
 
-              {cart.length === 0 ? (
+              {effectiveCartItems.length === 0 ? (
                 <div className="py-10 text-center space-y-3">
                   <div className="text-[14px] text-[#8A91A3] dark:text-[#A8B7CE]">
                     Кошик порожній — додайте позиції з каталогу
@@ -791,14 +1172,28 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               ) : (
                 <>
                   <div className="divide-y divide-black/6 dark:divide-white/10 overflow-y-auto pr-1 flex-1 min-h-0">
-                    {cart.map((item) => (
+                    {effectiveCartItems.map((item) => (
                       <div key={item.productId} className="py-3 space-y-2">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="text-[14px] font-semibold text-[#12141A] dark:text-white min-w-0">
-                            {item.name}
+                          <div className="min-w-0">
+                            <div className="text-[14px] font-semibold text-[#12141A] dark:text-white">
+                              {item.name}
+                            </div>
+                            {item.discountPercent ? (
+                              <div className="text-[11px] font-semibold text-[#2C7B45] dark:text-[#6EE091]">
+                                Дисконт -{item.discountPercent}%
+                              </div>
+                            ) : null}
                           </div>
-                          <div className="text-[14.5px] font-bold text-[#12141A] dark:text-white tabular-nums shrink-0">
-                            {formatCurrencyUk(item.price * item.qty, 2)}
+                          <div className="text-right shrink-0">
+                            {item.originalPrice && item.originalPrice > item.price ? (
+                              <div className="text-[11px] line-through text-[#8A91A3] tabular-nums">
+                                {formatCurrencyUk(item.originalPrice * item.qty, 2)}
+                              </div>
+                            ) : null}
+                            <div className="text-[14.5px] font-bold text-[#12141A] dark:text-white tabular-nums">
+                              {formatCurrencyUk(item.price * item.qty, 2)}
+                            </div>
                           </div>
                         </div>
                         <div className="flex items-center justify-between gap-2">
@@ -830,6 +1225,35 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   </div>
 
                   <div className="pt-3 border-t border-black/8 dark:border-white/10 space-y-3 shrink-0">
+                    <form onSubmit={handleApplyDiscountLookup} className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={discountQuery}
+                        onChange={(e) => setDiscountQuery(e.target.value)}
+                        placeholder="Картка, штрихкод або телефон…"
+                        className="flex-1 min-w-0 h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="h-10 px-3.5 rounded-[12px] bg-[#004B9B] text-white text-[12.5px] font-semibold whitespace-nowrap cursor-pointer shrink-0"
+                      >
+                        Дисконт
+                      </button>
+                    </form>
+                    {appliedDiscountCard && (
+                      <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[#2C7B45] dark:text-[#6EE091]">
+                        <span className="truncate">
+                          {appliedDiscountCard.holderName} · -{formatCurrencyUk(cartDiscountEval.discountTotalUah, 2)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleClearDiscount}
+                          className="text-[#A82419] dark:text-[#FF8C82] cursor-pointer shrink-0"
+                        >
+                          Скинути
+                        </button>
+                      </div>
+                    )}
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="text-[14px] text-[#8A91A3] dark:text-[#A8B7CE]">Разом</span>
                       <span className="text-[26px] font-bold tracking-tight text-[#12141A] dark:text-white tabular-nums">
@@ -1101,6 +1525,213 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                   className="h-10 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
                 >
                   {closingShift ? 'Фіксація…' : 'Сформувати WORM Z-звіт'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Quick Products Configuration Modal */}
+      {quickSettingsOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[84] flex items-end md:items-center justify-center p-0 md:p-4 bg-[#12141A]/45 dark:bg-black/65 backdrop-blur-sm"
+            onClick={() => setQuickSettingsOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Налаштування швидких товарів"
+              data-testid="pos-quick-settings-modal"
+              onClick={(e) => e.stopPropagation()}
+              className="glass-card w-full max-w-[680px] rounded-t-[24px] md:rounded-[24px] p-5 md:p-6 space-y-4 shadow-2xl bg-white dark:bg-[#162235] border border-black/10 dark:border-white/15 max-h-[90vh] flex flex-col"
+            >
+              <div className="flex items-start justify-between gap-3 shrink-0">
+                <div>
+                  <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[#004B9B] dark:text-[#7CD4F8]">
+                    Швидкий доступ на касі
+                  </div>
+                  <h3 className="text-[19px] font-bold text-[#12141A] dark:text-white mt-0.5">
+                    Налаштування швидких товарів · {effectiveOutlet}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuickSettingsOpen(false)}
+                  aria-label="Закрити налаштування швидких товарів"
+                  className="w-9 h-9 rounded-full bg-black/5 dark:bg-white/10 text-[#12141A] dark:text-white flex items-center justify-center cursor-pointer hover:bg-black/10 dark:hover:bg-white/20 transition-colors shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <span className="text-[13px] font-semibold text-[#12141A] dark:text-white tabular-nums">
+                  Обрано позицій: {draftQuickIds.length}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="pos-quick-reset-defaults-btn"
+                    onClick={() => setDraftQuickIds(getDefaultQuickProductIds(products))}
+                    className="h-8 px-3 rounded-full bg-[#F4F7FB] dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white hover:bg-black/5 dark:hover:bg-white/15 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                    <span>Типові</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pos-quick-clear-btn"
+                    disabled={draftQuickIds.length === 0}
+                    onClick={() => setDraftQuickIds([])}
+                    className="h-8 px-3 rounded-full bg-[#F4F7FB] dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12px] font-medium text-[#A82419] dark:text-[#FF8C82] hover:bg-black/5 dark:hover:bg-white/15 cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                  >
+                    Очистити
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 shrink-0">
+                <div className="h-10 px-3.5 rounded-[12px] bg-[#F4F7FB] dark:bg-white/10 border border-black/10 dark:border-white/15 flex items-center gap-2">
+                  <Search className="w-4 h-4 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
+                  <input
+                    type="text"
+                    data-testid="pos-quick-modal-search"
+                    value={quickModalSearch}
+                    onChange={(e) => setQuickModalSearch(e.target.value)}
+                    placeholder="Пошук товару за назвою, кодом або штрихкодом…"
+                    className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#A8B7CE] focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['Усі', 'Обрані', ...PRODUCT_CATEGORY_LIST] as const).map((filterItem) => {
+                    const active = quickModalFilter === filterItem;
+                    return (
+                      <button
+                        key={filterItem}
+                        type="button"
+                        onClick={() => setQuickModalFilter(filterItem)}
+                        className={`h-8 px-3 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                            : 'bg-[#F4F7FB] dark:bg-white/10 border border-black/8 dark:border-white/10 text-[#5D6475] dark:text-[#B5BDCE]'
+                        }`}
+                      >
+                        {filterItem === 'Обрані' ? `Обрані (${draftQuickIds.length})` : filterItem}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex-1 min-h-[220px] overflow-y-auto rounded-[16px] border border-black/10 dark:border-white/10 divide-y divide-black/6 dark:divide-white/10 bg-[#FAFBFD] dark:bg-white/5">
+                {quickModalVisibleProducts.length === 0 ? (
+                  <div className="py-12 px-4 text-center text-[13.5px] text-[#6C788C] dark:text-[#A8B7CE]">
+                    {quickModalFilter === 'Обрані' && draftQuickIds.length === 0
+                      ? 'Жодного товару не обрано. Перейдіть на «Усі» та виберіть потрібні позиції.'
+                      : 'За цим фільтром товари не знайдено.'}
+                  </div>
+                ) : (
+                  <>
+                    {quickModalVisibleProducts.slice(0, 150).map((p) => {
+                      const orderIdx = draftQuickIds.indexOf(p.id);
+                      const isSelected = orderIdx !== -1;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                            isSelected
+                              ? 'bg-[#EAF2FF]/70 dark:bg-[#004B9B]/20'
+                              : 'hover:bg-black/[0.03] dark:hover:bg-white/5'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            data-testid={`quick-product-toggle-${p.id}`}
+                            onClick={() => setDraftQuickIds((prev) => toggleQuickProductId(prev, p.id))}
+                            className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
+                          >
+                            <span
+                              className={`w-5 h-5 rounded-[6px] border flex items-center justify-center shrink-0 transition-colors ${
+                                isSelected
+                                  ? 'bg-[#004B9B] border-[#004B9B] text-white'
+                                  : 'bg-white dark:bg-white/10 border-black/20 dark:border-white/25'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-3.5 h-3.5" strokeWidth={2.5} />}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[13.5px] font-semibold text-[#12141A] dark:text-white truncate">
+                                {p.name}
+                              </div>
+                              <div className="text-[11.5px] text-[#6C788C] dark:text-[#A8B7CE] truncate tabular-nums">
+                                {p.category} · {formatCurrencyUk(p.price, 2)} / {p.unit}
+                              </div>
+                            </div>
+                          </button>
+
+                          {isSelected && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className="text-[11.5px] font-mono font-semibold text-[#004B9B] dark:text-[#7CD4F8] tabular-nums px-1.5">
+                                #{orderIdx + 1}
+                              </span>
+                              {quickModalFilter === 'Обрані' && draftQuickIds.length > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={orderIdx === 0}
+                                    onClick={() =>
+                                      setDraftQuickIds((prev) => moveQuickProductId(prev, p.id, 'up'))
+                                    }
+                                    aria-label={`Підняти ${p.name}`}
+                                    className="w-7 h-7 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-white/10 text-[#12141A] dark:text-white flex items-center justify-center cursor-pointer disabled:opacity-35"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={orderIdx === draftQuickIds.length - 1}
+                                    onClick={() =>
+                                      setDraftQuickIds((prev) => moveQuickProductId(prev, p.id, 'down'))
+                                    }
+                                    aria-label={`Опустити ${p.name}`}
+                                    className="w-7 h-7 rounded-full border border-black/10 dark:border-white/15 bg-white dark:bg-white/10 text-[#12141A] dark:text-white flex items-center justify-center cursor-pointer disabled:opacity-35"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {quickModalVisibleProducts.length > 150 && (
+                      <div className="px-4 py-2.5 text-center text-[12px] text-[#6C788C] dark:text-[#A8B7CE]">
+                        Показано перші 150 із {quickModalVisibleProducts.length} позицій — уточніть пошук
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setQuickSettingsOpen(false)}
+                  className="h-10 px-4 rounded-full bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white cursor-pointer"
+                >
+                  Скасувати
+                </button>
+                <button
+                  type="button"
+                  data-testid="pos-quick-save-btn"
+                  onClick={handleSaveQuickProducts}
+                  className="h-10 px-5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-semibold cursor-pointer tabular-nums whitespace-nowrap"
+                >
+                  Зберегти ({draftQuickIds.length})
                 </button>
               </div>
             </div>

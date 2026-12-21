@@ -7,6 +7,7 @@ export type NavScreenId =
   | 'products'
   | 'warehouse'
   | 'pos'
+  | 'discounts'
   | 'finance'
   | 'staff'
   | 'vault'
@@ -289,6 +290,10 @@ export interface PosCartItem {
   unit: ProductUnit;
   price: number;
   qty: number;
+  originalPrice?: number;
+  discountPercent?: number;
+  discountRuleId?: string;
+  discountRuleTitle?: string;
 }
 
 export interface PosReceipt {
@@ -316,6 +321,11 @@ export interface PosReceipt {
   isReturn?: boolean;
   /** Ознака наявності акта про повернення (> 100 грн) */
   returnActNumber?: string;
+  /** Застосований дисконт (картка / штрихкод / телефон) */
+  discountCardNumber?: string;
+  discountCardHolder?: string;
+  discountLookupType?: DiscountIdentificationMode;
+  discountTotalUah?: number;
 }
 
 export interface FinanceOperation {
@@ -942,3 +952,68 @@ export interface DpsBundleChecklistItem {
   foundCount: number;
   ready: boolean;
 }
+
+// ============================================================================
+// Дисконтна система (картки, штрихкоди, телефон, категорії товарів і точки)
+// ============================================================================
+
+export type DiscountIdentificationMode = 'card' | 'barcode' | 'phone';
+
+export interface DiscountOutletConfig {
+  id: string;
+  outletName: string;
+  address?: string;
+  enabled: boolean;
+  createdAtIso: string;
+  createdBy: string;
+}
+
+export interface OutletDiscountRule {
+  id: string;
+  outletId: string;
+  outletName: string;
+  title: string;
+  discountPercent: number;
+  categories: ProductCategory[];
+  identificationModes: DiscountIdentificationMode[];
+  minReceiptAmountUah: number;
+  validFromIso?: string;
+  validToIso?: string;
+  conditionsText?: string;
+  enabled: boolean;
+  createdBy: string;
+  updatedAtIso: string;
+}
+
+export interface DiscountCardRecord {
+  id: string;
+  clientId?: string;
+  holderName: string;
+  phone: string;
+  cardNumber: string;
+  barcode: string;
+  tierLabel: string;
+  preferredOutlet?: string;
+  active: boolean;
+  issuedAtIso: string;
+}
+
+export interface DiscountSystemState {
+  outlets: DiscountOutletConfig[];
+  rules: OutletDiscountRule[];
+  cards: DiscountCardRecord[];
+}
+
+export interface CartDiscountEvaluation {
+  matchedCard: DiscountCardRecord | null;
+  matchedBy: DiscountIdentificationMode | null;
+  outletConfigured: boolean;
+  outletEnabled: boolean;
+  subtotalBeforeDiscount: number;
+  discountTotalUah: number;
+  finalTotal: number;
+  appliedRules: OutletDiscountRule[];
+  ineligibleReasons: string[];
+  discountedItems: PosCartItem[];
+}
+

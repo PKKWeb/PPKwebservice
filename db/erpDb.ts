@@ -5,6 +5,15 @@ import {
   resolveDatabaseUrl,
   resolvePgSslConfig,
 } from './uploadCatalog.ts';
+import type {
+  DiscountCardRecord,
+  DiscountIdentificationMode,
+  DiscountOutletConfig,
+  DiscountSystemState,
+  OutletDiscountRule,
+  ProductCategory,
+} from '../src/types/crm.ts';
+import { cloneSeedDiscountState } from '../src/data/discountSeedData.ts';
 
 const { Pool } = pg;
 
@@ -183,6 +192,48 @@ CREATE INDEX IF NOT EXISTS idx_erp_receipt_items_receipt ON public.erp_receipt_i
 CREATE INDEX IF NOT EXISTS idx_erp_transactions_occurred_at ON public.erp_transactions (occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_erp_transactions_receipt ON public.erp_transactions (receipt_id);
 CREATE INDEX IF NOT EXISTS idx_erp_logs_created_at ON public.erp_activity_logs (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.discount_outlets (
+  outlet_id TEXT PRIMARY KEY,
+  outlet_name TEXT NOT NULL UNIQUE,
+  address TEXT NOT NULL DEFAULT '',
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.discount_rules (
+  rule_id TEXT PRIMARY KEY,
+  outlet_id TEXT NOT NULL REFERENCES public.discount_outlets(outlet_id) ON UPDATE CASCADE ON DELETE CASCADE,
+  outlet_name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  discount_percent INTEGER NOT NULL CHECK (discount_percent >= 1 AND discount_percent <= 99),
+  categories_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  identification_modes_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  min_receipt_amount_uah NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (min_receipt_amount_uah >= 0),
+  valid_from_iso TEXT,
+  valid_to_iso TEXT,
+  conditions_text TEXT NOT NULL DEFAULT '',
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.discount_cards (
+  card_id TEXT PRIMARY KEY,
+  client_id TEXT,
+  holder_name TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  card_number TEXT NOT NULL UNIQUE,
+  barcode TEXT NOT NULL UNIQUE,
+  tier_label TEXT NOT NULL DEFAULT 'Постійний гість',
+  preferred_outlet TEXT,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  issued_at_iso TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_discount_rules_outlet ON public.discount_rules (outlet_id);
+CREATE INDEX IF NOT EXISTS idx_discount_cards_barcode ON public.discount_cards (barcode);
 `;
 
 let sharedPool: pg.Pool | null = null;
@@ -310,6 +361,68 @@ export async function ensureErpSchema(connectionString?: string): Promise<pg.Poo
          ('shift-erp-default', 'erp-system', 'office-all', 'erp', 'OPEN')
        ON CONFLICT (shift_id) DO NOTHING`
     );
+
+    const discOutletCount = await client.query<{ cnt: string }>(
+      'SELECT COUNT(*)::text AS cnt FROM public.discount_outlets'
+    );
+    if (Number(discOutletCount.rows[0]?.cnt ?? 0) === 0) {
+      const seeds = cloneSeedDiscountState();
+      for (const o of seeds.outlets) {
+        await client.query(
+          `INSERT INTO public.discount_outlets (outlet_id, outlet_name, address, enabled, created_by, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (outlet_id) DO NOTHING`,
+          [o.id, o.outletName, o.address ?? '', o.enabled, o.createdBy, o.createdAtIso]
+        );
+      }
+      for (const r of seeds.rules) {
+        await client.query(
+          `INSERT INTO public.discount_rules (
+             rule_id, outlet_id, outlet_name, title, discount_percent, categories_json,
+             identification_modes_json, min_receipt_amount_uah, valid_from_iso, valid_to_iso,
+             conditions_text, enabled, created_by, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $14)
+           ON CONFLICT (rule_id) DO NOTHING`,
+          [
+            r.id,
+            r.outletId,
+            r.outletName,
+            r.title,
+            r.discountPercent,
+            JSON.stringify(r.categories),
+            JSON.stringify(r.identificationModes),
+            r.minReceiptAmountUah,
+            r.validFromIso ?? null,
+            r.validToIso ?? null,
+            r.conditionsText ?? '',
+            r.enabled,
+            r.createdBy,
+            r.updatedAtIso,
+          ]
+        );
+      }
+      for (const c of seeds.cards) {
+        await client.query(
+          `INSERT INTO public.discount_cards (
+             card_id, client_id, holder_name, phone, card_number, barcode,
+             tier_label, preferred_outlet, active, issued_at_iso
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           ON CONFLICT (card_id) DO NOTHING`,
+          [
+            c.id,
+            c.clientId ?? null,
+            c.holderName,
+            c.phone,
+            c.cardNumber,
+            c.barcode,
+            c.tierLabel,
+            c.preferredOutlet ?? null,
+            c.active,
+            c.issuedAtIso,
+          ]
+        );
+      }
+    }
 
     await client.query('COMMIT');
     schemaEnsured = true;
@@ -1222,3 +1335,235 @@ export async function getAssistantEnvironmentContext(
     })),
   };
 }
+
+export async function loadDiscountStateFromDb(
+  connectionString?: string
+): Promise<DiscountSystemState | null> {
+  const pool = await ensureErpSchema(connectionString);
+  if (!pool) return null;
+
+  const [outletsRes, rulesRes, cardsRes] = await Promise.all([
+    pool.query<{
+      outlet_id: string;
+      outlet_name: string;
+      address: string;
+      enabled: boolean;
+      created_by: string;
+      created_at: Date;
+    }>(
+      `SELECT outlet_id, outlet_name, address, enabled, created_by, created_at
+       FROM public.discount_outlets
+       ORDER BY created_at ASC`
+    ),
+    pool.query<{
+      rule_id: string;
+      outlet_id: string;
+      outlet_name: string;
+      title: string;
+      discount_percent: number;
+      categories_json: ProductCategory[];
+      identification_modes_json: DiscountIdentificationMode[];
+      min_receipt_amount_uah: string;
+      valid_from_iso: string | null;
+      valid_to_iso: string | null;
+      conditions_text: string;
+      enabled: boolean;
+      created_by: string;
+      updated_at: Date;
+    }>(
+      `SELECT rule_id, outlet_id, outlet_name, title, discount_percent, categories_json,
+              identification_modes_json, min_receipt_amount_uah::text, valid_from_iso, valid_to_iso,
+              conditions_text, enabled, created_by, updated_at
+       FROM public.discount_rules
+       ORDER BY updated_at DESC`
+    ),
+    pool.query<{
+      card_id: string;
+      client_id: string | null;
+      holder_name: string;
+      phone: string;
+      card_number: string;
+      barcode: string;
+      tier_label: string;
+      preferred_outlet: string | null;
+      active: boolean;
+      issued_at_iso: string;
+    }>(
+      `SELECT card_id, client_id, holder_name, phone, card_number, barcode,
+              tier_label, preferred_outlet, active, issued_at_iso
+       FROM public.discount_cards
+       ORDER BY issued_at_iso DESC, card_number ASC`
+    ),
+  ]);
+
+  return {
+    outlets: outletsRes.rows.map((o) => ({
+      id: o.outlet_id,
+      outletName: o.outlet_name,
+      address: o.address || undefined,
+      enabled: o.enabled,
+      createdBy: o.created_by,
+      createdAtIso: o.created_at.toISOString(),
+    })),
+    rules: rulesRes.rows.map((r) => ({
+      id: r.rule_id,
+      outletId: r.outlet_id,
+      outletName: r.outlet_name,
+      title: r.title,
+      discountPercent: Number(r.discount_percent),
+      categories: Array.isArray(r.categories_json) ? r.categories_json : [],
+      identificationModes: Array.isArray(r.identification_modes_json)
+        ? r.identification_modes_json
+        : ['card', 'barcode', 'phone'],
+      minReceiptAmountUah: Number(r.min_receipt_amount_uah) || 0,
+      validFromIso: r.valid_from_iso ?? undefined,
+      validToIso: r.valid_to_iso ?? undefined,
+      conditionsText: r.conditions_text || undefined,
+      enabled: r.enabled,
+      createdBy: r.created_by,
+      updatedAtIso: r.updated_at.toISOString(),
+    })),
+    cards: cardsRes.rows.map((c) => ({
+      id: c.card_id,
+      clientId: c.client_id ?? undefined,
+      holderName: c.holder_name,
+      phone: c.phone,
+      cardNumber: c.card_number,
+      barcode: c.barcode,
+      tierLabel: c.tier_label,
+      preferredOutlet: c.preferred_outlet ?? undefined,
+      active: c.active,
+      issuedAtIso: c.issued_at_iso,
+    })),
+  };
+}
+
+export async function upsertDiscountOutletInDb(
+  outlet: DiscountOutletConfig,
+  connectionString?: string
+): Promise<void> {
+  const pool = await ensureErpSchema(connectionString);
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO public.discount_outlets (outlet_id, outlet_name, address, enabled, created_by, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (outlet_id) DO UPDATE SET
+       outlet_name = EXCLUDED.outlet_name,
+       address = EXCLUDED.address,
+       enabled = EXCLUDED.enabled`,
+    [
+      outlet.id,
+      outlet.outletName,
+      outlet.address ?? '',
+      outlet.enabled,
+      outlet.createdBy,
+      outlet.createdAtIso,
+    ]
+  );
+}
+
+export async function deleteDiscountOutletInDb(
+  outletId: string,
+  connectionString?: string
+): Promise<void> {
+  const pool = await ensureErpSchema(connectionString);
+  if (!pool) return;
+  await pool.query('DELETE FROM public.discount_outlets WHERE outlet_id = $1', [outletId]);
+}
+
+export async function upsertDiscountRuleInDb(
+  rule: OutletDiscountRule,
+  connectionString?: string
+): Promise<void> {
+  const pool = await ensureErpSchema(connectionString);
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO public.discount_rules (
+       rule_id, outlet_id, outlet_name, title, discount_percent, categories_json,
+       identification_modes_json, min_receipt_amount_uah, valid_from_iso, valid_to_iso,
+       conditions_text, enabled, created_by, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $14)
+     ON CONFLICT (rule_id) DO UPDATE SET
+       outlet_id = EXCLUDED.outlet_id,
+       outlet_name = EXCLUDED.outlet_name,
+       title = EXCLUDED.title,
+       discount_percent = EXCLUDED.discount_percent,
+       categories_json = EXCLUDED.categories_json,
+       identification_modes_json = EXCLUDED.identification_modes_json,
+       min_receipt_amount_uah = EXCLUDED.min_receipt_amount_uah,
+       valid_from_iso = EXCLUDED.valid_from_iso,
+       valid_to_iso = EXCLUDED.valid_to_iso,
+       conditions_text = EXCLUDED.conditions_text,
+       enabled = EXCLUDED.enabled,
+       updated_at = EXCLUDED.updated_at`,
+    [
+      rule.id,
+      rule.outletId,
+      rule.outletName,
+      rule.title,
+      rule.discountPercent,
+      JSON.stringify(rule.categories),
+      JSON.stringify(rule.identificationModes),
+      rule.minReceiptAmountUah,
+      rule.validFromIso ?? null,
+      rule.validToIso ?? null,
+      rule.conditionsText ?? '',
+      rule.enabled,
+      rule.createdBy,
+      rule.updatedAtIso,
+    ]
+  );
+}
+
+export async function deleteDiscountRuleInDb(
+  ruleId: string,
+  connectionString?: string
+): Promise<void> {
+  const pool = await ensureErpSchema(connectionString);
+  if (!pool) return;
+  await pool.query('DELETE FROM public.discount_rules WHERE rule_id = $1', [ruleId]);
+}
+
+export async function upsertDiscountCardInDb(
+  card: DiscountCardRecord,
+  connectionString?: string
+): Promise<void> {
+  const pool = await ensureErpSchema(connectionString);
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO public.discount_cards (
+       card_id, client_id, holder_name, phone, card_number, barcode,
+       tier_label, preferred_outlet, active, issued_at_iso
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     ON CONFLICT (card_id) DO UPDATE SET
+       holder_name = EXCLUDED.holder_name,
+       phone = EXCLUDED.phone,
+       card_number = EXCLUDED.card_number,
+       barcode = EXCLUDED.barcode,
+       tier_label = EXCLUDED.tier_label,
+       preferred_outlet = EXCLUDED.preferred_outlet,
+       active = EXCLUDED.active`,
+    [
+      card.id,
+      card.clientId ?? null,
+      card.holderName,
+      card.phone,
+      card.cardNumber,
+      card.barcode,
+      card.tierLabel,
+      card.preferredOutlet ?? null,
+      card.active,
+      card.issuedAtIso,
+    ]
+  );
+}
+
+export async function deleteDiscountCardInDb(
+  cardId: string,
+  connectionString?: string
+): Promise<void> {
+  const pool = await ensureErpSchema(connectionString);
+  if (!pool) return;
+  await pool.query('DELETE FROM public.discount_cards WHERE card_id = $1', [cardId]);
+}
+

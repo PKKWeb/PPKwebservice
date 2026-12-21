@@ -999,6 +999,204 @@ test('Document Vault R2/WORM API enforces RBAC, magic-bytes validation, WORM del
   });
 });
 
+test('GET /api/catalog/products falls back cleanly to CSV catalog when DATABASE_URL is unreachable', async () => {
+  await withTestServer(async (baseUrl) => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = 'postgresql://user:pass@127.0.0.1:1/pinta_unavailable?sslmode=disable';
+    const baseHeaders = {
+      Origin: baseUrl,
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    try {
+      const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({ selectedEmployeeId: 'emp-1', password: '' }),
+      });
+      assert.equal(loginRes.status, 200);
+      const loginJson = (await loginRes.json()) as { accessToken: string };
+
+      const catalogRes = await fetch(`${baseUrl}/api/catalog/products?limit=25`, {
+        headers: {
+          ...baseHeaders,
+          Authorization: `Bearer ${loginJson.accessToken}`,
+        },
+      });
+      assert.equal(catalogRes.status, 200);
+      const catalogJson = (await catalogRes.json()) as {
+        ok: boolean;
+        source: string;
+        total: number;
+        rows: unknown[];
+        notice?: string;
+      };
+      assert.equal(catalogJson.ok, true);
+      assert.equal(catalogJson.source, 'csv-fallback');
+      assert.equal(catalogJson.rows.length, 25);
+      assert.ok(catalogJson.total >= 1000);
+      assert.ok(typeof catalogJson.notice === 'string' && catalogJson.notice.length > 0);
+    } finally {
+      if (prevDbUrl === undefined) {
+        delete process.env.DATABASE_URL;
+      } else {
+        process.env.DATABASE_URL = prevDbUrl;
+      }
+    }
+  });
+});
+
+test('Discount System RBAC strictly limits configuration to Owner & Manager while allowing Cashier POS lookup', async () => {
+  await withTestServer(async (baseUrl) => {
+    const baseHeaders = {
+      Origin: baseUrl,
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+
+    const loginAs = async (employeeId: string): Promise<string> => {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({ selectedEmployeeId: employeeId, password: '' }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { accessToken: string };
+      return body.accessToken;
+    };
+
+    const ownerToken = await loginAs('emp-1'); // Власник
+    const managerToken = await loginAs('emp-2'); // Керівник
+    const warehouseToken = await loginAs('emp-3'); // Комірник
+    const cashierCenterToken = await loginAs('emp-4'); // Касир (Центр)
+    const accountantToken = await loginAs('emp-5'); // Бухгалтер
+
+    // 1. Cashier, Warehouse Keeper, and Accountant CANNOT create/delete outlets, rules, or cards (403)
+    for (const [roleName, token] of [
+      ['cashier', cashierCenterToken],
+      ['warehouse', warehouseToken],
+      ['accountant', accountantToken],
+    ] as const) {
+      const addOutletRes = await fetch(`${baseUrl}/api/erp/discounts/outlets`, {
+        method: 'POST',
+        headers: { ...baseHeaders, Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ outletName: `Точка «Тест-${roleName}»` }),
+      });
+      assert.equal(addOutletRes.status, 403, `${roleName} must get 403 on add outlet`);
+
+      const addRuleRes = await fetch(`${baseUrl}/api/erp/discounts/rules`, {
+        method: 'POST',
+        headers: { ...baseHeaders, Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          outletId: 'disc-outlet-center',
+          title: 'Заборонений дисконт',
+          discountPercent: 10,
+          categories: ['Пиво розливне'],
+        }),
+      });
+      assert.equal(addRuleRes.status, 403, `${roleName} must get 403 on add rule`);
+
+      const delRuleRes = await fetch(`${baseUrl}/api/erp/discounts/rules/drule-center-beer`, {
+        method: 'DELETE',
+        headers: { ...baseHeaders, Authorization: `Bearer ${token}` },
+      });
+      assert.equal(delRuleRes.status, 403, `${roleName} must get 403 on delete rule`);
+
+      const addCardRes = await fetch(`${baseUrl}/api/erp/discounts/cards`, {
+        method: 'POST',
+        headers: { ...baseHeaders, Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          holderName: 'Неавторизований',
+          phone: '+380 67 000 11 22',
+          cardNumber: 'ПК-9001',
+          barcode: '2900009001001',
+        }),
+      });
+      assert.equal(addCardRes.status, 403, `${roleName} must get 403 on add card`);
+    }
+
+    // 2. Warehouse keeper & Accountant receive 403 on GET /api/erp/discounts and lookup
+    for (const token of [warehouseToken, accountantToken]) {
+      const getRes = await fetch(`${baseUrl}/api/erp/discounts`, {
+        headers: { ...baseHeaders, Authorization: `Bearer ${token}` },
+      });
+      assert.equal(getRes.status, 403);
+    }
+
+    // 3. Manager & Owner CAN add an outlet, add a category discount rule, add a card, and delete a discount rule
+    const createOutletRes = await fetch(`${baseUrl}/api/erp/discounts/outlets`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({
+        outletName: 'Точка «Аркадія»',
+        address: 'м. Одеса, вул. Генуезька, 24',
+      }),
+    });
+    assert.equal(createOutletRes.status, 201);
+    const createdOutletJson = (await createOutletRes.json()) as {
+      data: { id: string; outletName: string };
+    };
+
+    const createRuleRes = await fetch(`${baseUrl}/api/erp/discounts/rules`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${managerToken}` },
+      body: JSON.stringify({
+        outletId: createdOutletJson.data.id,
+        title: 'Пляжний вікенд -15% на рибу і чипси',
+        discountPercent: 15,
+        categories: ['Риба', 'Чипси'],
+        identificationModes: ['card', 'barcode', 'phone'],
+        minReceiptAmountUah: 300,
+      }),
+    });
+    assert.equal(createRuleRes.status, 201);
+    const createdRuleJson = (await createRuleRes.json()) as {
+      data: { id: string; discountPercent: number; categories: string[] };
+    };
+    assert.equal(createdRuleJson.data.discountPercent, 15);
+    assert.deepEqual(createdRuleJson.data.categories, ['Риба', 'Чипси']);
+
+    // 4. Cashier CAN fetch scoped discounts and look up guest by phone / barcode / card
+    const cashierListRes = await fetch(`${baseUrl}/api/erp/discounts`, {
+      headers: { ...baseHeaders, Authorization: `Bearer ${cashierCenterToken}` },
+    });
+    assert.equal(cashierListRes.status, 200);
+    const cashierListJson = (await cashierListRes.json()) as {
+      data: {
+        outlets: Array<{ outletName: string }>;
+        rules: Array<{ outletName: string }>;
+      };
+    };
+    assert.ok(cashierListJson.data.outlets.every((o) => o.outletName === 'Точка «Центр»'));
+    assert.ok(cashierListJson.data.rules.every((r) => r.outletName === 'Точка «Центр»'));
+
+    const lookupRes = await fetch(`${baseUrl}/api/erp/discounts/lookup`, {
+      method: 'POST',
+      headers: { ...baseHeaders, Authorization: `Bearer ${cashierCenterToken}` },
+      body: JSON.stringify({ query: '0677181463', outlet: 'Точка «Таїрова»' }),
+    });
+    assert.equal(lookupRes.status, 200);
+    const lookupJson = (await lookupRes.json()) as {
+      data: { found: boolean; matchedBy: string; outletName: string };
+    };
+    assert.equal(lookupJson.data.found, true);
+    assert.equal(lookupJson.data.matchedBy, 'phone');
+    // Server locks cashier lookup outlet to their assignedOutlet ('Точка «Центр»')
+    assert.equal(lookupJson.data.outletName, 'Точка «Центр»');
+
+    // 5. Owner deletes the newly created discount rule («Видалити дисконт»)
+    const ownerDelRuleRes = await fetch(
+      `${baseUrl}/api/erp/discounts/rules/${createdRuleJson.data.id}`,
+      {
+        method: 'DELETE',
+        headers: { ...baseHeaders, Authorization: `Bearer ${ownerToken}` },
+      }
+    );
+    assert.equal(ownerDelRuleRes.status, 200);
+  });
+});
+
+
 
 
 

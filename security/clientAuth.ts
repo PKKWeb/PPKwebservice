@@ -425,6 +425,8 @@ export async function recordPosSaleOnServer(payload: {
   receiptNumber: string;
   outlet: string;
   paymentMethod: 'Готівка' | 'Картка';
+  discountCardNumber?: string;
+  discountTotalUah?: number;
   items: Array<{
     productIdOrCode: string;
     name: string;
@@ -809,6 +811,34 @@ export async function fetchVaultStatusFromServer(): Promise<
   }
 }
 
+export async function syncVaultToR2OnServer(): Promise<
+  | {
+      ok: true;
+      data: { uploaded: number; alreadyExists: number; failed: number; errors: string[] };
+    }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch('/api/vault/sync-r2', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({}),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: { uploaded: number; alreadyExists: number; failed: number; errors: string[] };
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося синхронізувати документи з Cloudflare R2.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при синхронізації з Cloudflare R2.' };
+  }
+}
+
 export async function fetchVaultDocumentsFromServer(filters?: {
   category?: import('../src/types/crm').VaultDocCategory;
   locationId?: import('../src/types/crm').VaultLocationId;
@@ -1064,6 +1094,274 @@ export async function archiveTransferToVaultOnServer(
     return json.data;
   } catch {
     return null;
+  }
+}
+
+export async function fetchDiscountStateFromServer(): Promise<
+  import('../src/types/crm').DiscountSystemState | null
+> {
+  try {
+    const res = await fetch('/api/erp/discounts', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').DiscountSystemState;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function createDiscountOutletOnServer(payload: {
+  outletName: string;
+  address?: string;
+  enabled?: boolean;
+}): Promise<
+  | { ok: true; data: import('../src/types/crm').DiscountOutletConfig }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch('/api/erp/discounts/outlets', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').DiscountOutletConfig;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося додати точку до дисконтної програми.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при додаванні точки.' };
+  }
+}
+
+export async function updateDiscountOutletOnServer(
+  outletId: string,
+  payload: { outletName?: string; address?: string; enabled?: boolean }
+): Promise<
+  | { ok: true; data: import('../src/types/crm').DiscountOutletConfig }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(`/api/erp/discounts/outlets/${encodeURIComponent(outletId)}`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').DiscountOutletConfig;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося оновити точку дисконту.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при оновленні точки.' };
+  }
+}
+
+export async function deleteDiscountOutletOnServer(
+  outletId: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/erp/discounts/outlets/${encodeURIComponent(outletId)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+    });
+    const json = await safeParseJson<{ ok?: boolean; message?: string }>(res);
+    if (!res.ok || !json?.ok) {
+      return { ok: false, message: json?.message || 'Не вдалося видалити точку з дисконтної програми.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при видаленні точки.' };
+  }
+}
+
+export async function createDiscountRuleOnServer(payload: {
+  outletId: string;
+  title: string;
+  discountPercent: number;
+  categories: import('../src/types/crm').ProductCategory[];
+  identificationModes?: import('../src/types/crm').DiscountIdentificationMode[];
+  minReceiptAmountUah?: number;
+  validFromIso?: string;
+  validToIso?: string;
+  conditionsText?: string;
+  enabled?: boolean;
+}): Promise<
+  | { ok: true; data: import('../src/types/crm').OutletDiscountRule }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch('/api/erp/discounts/rules', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').OutletDiscountRule;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося додати дисконт на точку.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при додаванні дисконту.' };
+  }
+}
+
+export async function updateDiscountRuleOnServer(
+  ruleId: string,
+  payload: {
+    title?: string;
+    discountPercent?: number;
+    categories?: import('../src/types/crm').ProductCategory[];
+    identificationModes?: import('../src/types/crm').DiscountIdentificationMode[];
+    minReceiptAmountUah?: number;
+    validFromIso?: string | null;
+    validToIso?: string | null;
+    conditionsText?: string;
+    enabled?: boolean;
+  }
+): Promise<
+  | { ok: true; data: import('../src/types/crm').OutletDiscountRule }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(`/api/erp/discounts/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').OutletDiscountRule;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося оновити правило дисконту.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при оновленні правила дисконту.' };
+  }
+}
+
+export async function deleteDiscountRuleOnServer(
+  ruleId: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/erp/discounts/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+    });
+    const json = await safeParseJson<{ ok?: boolean; message?: string }>(res);
+    if (!res.ok || !json?.ok) {
+      return { ok: false, message: json?.message || 'Не вдалося видалити дисконт.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при видаленні дисконту.' };
+  }
+}
+
+export async function createDiscountCardOnServer(payload: {
+  holderName: string;
+  phone: string;
+  cardNumber: string;
+  barcode: string;
+  tierLabel?: string;
+  preferredOutlet?: string;
+}): Promise<
+  | { ok: true; data: import('../src/types/crm').DiscountCardRecord }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch('/api/erp/discounts/cards', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').DiscountCardRecord;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося зареєструвати дисконтну картку.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при створенні дисконтної картки.' };
+  }
+}
+
+export async function updateDiscountCardOnServer(
+  cardId: string,
+  payload: { active?: boolean; tierLabel?: string }
+): Promise<
+  | { ok: true; data: import('../src/types/crm').DiscountCardRecord }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(`/api/erp/discounts/cards/${encodeURIComponent(cardId)}`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').DiscountCardRecord;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося оновити дисконтну картку.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при оновленні картки.' };
+  }
+}
+
+export async function deleteDiscountCardOnServer(
+  cardId: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(`/api/erp/discounts/cards/${encodeURIComponent(cardId)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+    });
+    const json = await safeParseJson<{ ok?: boolean; message?: string }>(res);
+    if (!res.ok || !json?.ok) {
+      return { ok: false, message: json?.message || 'Не вдалося видалити дисконтну картку.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при видаленні картки.' };
   }
 }
 

@@ -24,6 +24,7 @@ import {
   X,
   LogOut,
   Archive,
+  BadgePercent,
 } from 'lucide-react';
 import type { EmployeeClassId, NavScreenId } from '../types/crm';
 import { getOrderedMainNavIds } from '../utils/businessLogic';
@@ -93,6 +94,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     products: { label: 'Товари', icon: Package },
     warehouse: { label: 'Склад', icon: Boxes },
     pos: { label: 'Каса', icon: Store },
+    discounts: { label: 'Дисконти', icon: BadgePercent },
     finance: { label: 'Фінанси', icon: BarChart2 },
     vault: { label: 'Е-Архів', icon: Archive },
     staff: { label: 'Персонал', icon: UserCog },

@@ -164,14 +164,23 @@ export const ProductsScreen: React.FC<{
         credentials: 'same-origin',
         headers: getAuthHeaders(false),
       });
-      const json = (await res.json()) as CatalogProductsResponse & { error?: { message?: string } };
+      const json = (await res.json()) as CatalogProductsResponse & {
+        notice?: string;
+        message?: string;
+        error?: string | { message?: string };
+      };
       if (!res.ok || !json.ok) {
-        setCatalogNotice(json.error?.message ?? 'Не вдалося завантажити каталог.');
+        const errMsg =
+          json.message ?? (typeof json.error === 'object' ? json.error?.message : undefined);
+        setCatalogNotice(errMsg ?? 'Не вдалося завантажити каталог.');
         return;
       }
       setFullCatalog(json.rows ?? []);
       setCategoryCounts(json.categoryCounts ?? {});
       setCatalogSource(json.source ?? null);
+      if (json.notice) {
+        setCatalogNotice(json.notice);
+      }
     } catch {
       setCatalogNotice('Помилка зʼєднання при завантаженні каталогу.');
     } finally {
@@ -197,11 +206,14 @@ export const ProductsScreen: React.FC<{
       });
       const json = (await res.json()) as {
         ok?: boolean;
+        message?: string;
         data?: { upsertedCount: number; totalRowsInTable: number; weighted50gCount: number };
-        error?: { message?: string };
+        error?: string | { message?: string };
       };
       if (!res.ok || !json.ok || !json.data) {
-        setCatalogNotice(json.error?.message ?? 'Не вдалося синхронізувати каталог із PostgreSQL.');
+        const errMsg =
+          json.message ?? (typeof json.error === 'object' ? json.error?.message : undefined);
+        setCatalogNotice(errMsg ?? 'Не вдалося синхронізувати каталог із PostgreSQL.');
         return;
       }
       setCatalogNotice(

@@ -47,7 +47,8 @@ export function resolvePgSslConfig(connectionString: string): pg.PoolConfig['ssl
   if (
     lower.includes('sslmode=disable') ||
     lower.includes('@localhost') ||
-    lower.includes('@127.0.0.1')
+    lower.includes('@127.0.0.1') ||
+    process.env.DATABASE_SSL_MODE?.trim().toLowerCase() === 'disable'
   ) {
     return false;
   }
@@ -55,7 +56,162 @@ export function resolvePgSslConfig(connectionString: string): pg.PoolConfig['ssl
   return { rejectUnauthorized: strict };
 }
 
+function isServerNoSslError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /does not support ssl/i.test(msg);
+}
+
+function allowsNonSslRetry(connectionString: string): boolean {
+  const lower = connectionString.toLowerCase();
+  if (process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true') return false;
+  if (lower.includes('sslmode=verify-ca') || lower.includes('sslmode=verify-full')) {
+    return false;
+  }
+  return true;
+}
+
+async function openCatalogPool(
+  dbUrl: string,
+  timeoutMs: number,
+  max: number
+): Promise<pg.Pool> {
+  const ssl = resolvePgSslConfig(dbUrl);
+  const pool = new Pool({
+    connectionString: dbUrl,
+    ssl,
+    connectionTimeoutMillis: timeoutMs,
+    max,
+  });
+  try {
+    await pool.query('SELECT 1');
+    return pool;
+  } catch (err) {
+    await pool.end().catch(() => {});
+    if (ssl !== false && isServerNoSslError(err) && allowsNonSslRetry(dbUrl)) {
+      const plainPool = new Pool({
+        connectionString: dbUrl,
+        ssl: false,
+        connectionTimeoutMillis: timeoutMs,
+        max,
+      });
+      await plainPool.query('SELECT 1');
+      return plainPool;
+    }
+    throw err;
+  }
+}
+
+function parseSqlTupleFields(line: string): Array<string | null> | null {
+  const trimmed = line.trim().replace(/[;,]$/, '');
+  if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) {
+    return null;
+  }
+  const inner = trimmed.slice(1, -1);
+  const fields: Array<string | null> = [];
+  let i = 0;
+
+  while (i < inner.length) {
+    while (i < inner.length && /\s/.test(inner[i])) i += 1;
+    if (i >= inner.length) break;
+
+    if (inner[i] === "'") {
+      i += 1;
+      let val = '';
+      while (i < inner.length) {
+        if (inner[i] === "'" && inner[i + 1] === "'") {
+          val += "'";
+          i += 2;
+        } else if (inner[i] === "'") {
+          i += 1;
+          break;
+        } else {
+          val += inner[i];
+          i += 1;
+        }
+      }
+      fields.push(val);
+    } else {
+      let token = '';
+      while (i < inner.length && inner[i] !== ',') {
+        token += inner[i];
+        i += 1;
+      }
+      const norm = token.trim();
+      fields.push(norm.toUpperCase() === 'NULL' ? null : norm);
+    }
+
+    while (i < inner.length && /\s/.test(inner[i])) i += 1;
+    if (inner[i] === ',') {
+      i += 1;
+    }
+  }
+
+  return fields.length === 10 ? fields : null;
+}
+
+export function loadCatalogRowsFromSql(sqlPath: string = DEFAULT_CATALOG_SQL_PATH): CatalogProductRow[] {
+  const rawSql = fs.readFileSync(sqlPath, 'utf8');
+  const rows: CatalogProductRow[] = [];
+
+  for (const line of rawSql.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("('")) continue;
+    const fields = parseSqlTupleFields(trimmed);
+    if (!fields) continue;
+
+    const [
+      code,
+      barcode,
+      name,
+      category,
+      unit,
+      priceStr,
+      pricePer50gStr,
+      packWeightStr,
+      originalUnit,
+      originalPriceStr,
+    ] = fields;
+
+    const price = priceStr !== null ? Number(priceStr) : NaN;
+    const originalPrice = originalPriceStr !== null ? Number(originalPriceStr) : NaN;
+    if (
+      !code ||
+      !barcode ||
+      !name ||
+      !category ||
+      !unit ||
+      !originalUnit ||
+      !Number.isFinite(price) ||
+      !Number.isFinite(originalPrice)
+    ) {
+      continue;
+    }
+
+    rows.push({
+      code,
+      barcode,
+      name,
+      category,
+      unit,
+      price,
+      pricePer50g: pricePer50gStr !== null ? Number(pricePer50gStr) : null,
+      packWeightGrams: packWeightStr !== null ? Math.round(Number(packWeightStr)) : null,
+      originalUnit,
+      originalPrice,
+    });
+  }
+
+  return rows;
+}
+
 export function loadCatalogRowsFromCsv(csvPath: string = DEFAULT_CATALOG_CSV_PATH): CatalogProductRow[] {
+  if (fs.existsSync(csvPath)) {
+    const raw = fs.readFileSync(csvPath, 'utf8');
+    return parseBeerCatalogCsv(raw);
+  }
+  if (csvPath === DEFAULT_CATALOG_CSV_PATH && fs.existsSync(DEFAULT_CATALOG_SQL_PATH)) {
+    return loadCatalogRowsFromSql(DEFAULT_CATALOG_SQL_PATH);
+  }
   const raw = fs.readFileSync(csvPath, 'utf8');
   return parseBeerCatalogCsv(raw);
 }
@@ -93,12 +249,7 @@ export async function uploadCatalogToPostgres(
     throw new Error('DATABASE_URL is not configured in environment variables.');
   }
 
-  const pool = new Pool({
-    connectionString: dbUrl,
-    ssl: resolvePgSslConfig(dbUrl),
-    connectionTimeoutMillis: 15_000,
-    max: 4,
-  });
+  const pool = await openCatalogPool(dbUrl, 15_000, 4);
 
   const client = await pool.connect();
   try {
@@ -193,12 +344,7 @@ export async function getCatalogPostgresSummary(
     return null;
   }
 
-  const pool = new Pool({
-    connectionString: dbUrl,
-    ssl: resolvePgSslConfig(dbUrl),
-    connectionTimeoutMillis: 5_000,
-    max: 2,
-  });
+  const pool = await openCatalogPool(dbUrl, 5_000, 2);
 
   try {
     const res = await pool.query<{ category: string; count: string; weighted_50g: string }>(
@@ -223,6 +369,12 @@ export async function getCatalogPostgresSummary(
     }
 
     return { totalRows, weighted50gCount, categoryCounts };
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === '42P01') {
+      return { totalRows: 0, weighted50gCount: 0, categoryCounts: {} };
+    }
+    throw err;
   } finally {
     await pool.end();
   }
@@ -239,14 +391,9 @@ export async function queryCatalogProductsFromPostgres(options: {
     throw new Error('DATABASE_URL is not configured.');
   }
 
-  const pool = new Pool({
-    connectionString: dbUrl,
-    ssl: resolvePgSslConfig(dbUrl),
-    connectionTimeoutMillis: 10_000,
-    max: 3,
-  });
+  let pool = await openCatalogPool(dbUrl, 10_000, 3);
 
-  try {
+  const runQuery = async (activePool: pg.Pool): Promise<CatalogQueryResult> => {
     const whereClauses: string[] = [];
     const params: Array<string | number> = [];
 
@@ -265,11 +412,11 @@ export async function queryCatalogProductsFromPostgres(options: {
     const offset = Math.max(options.offset ?? 0, 0);
 
     const [countResult, catResult] = await Promise.all([
-      pool.query<{ total: string }>(
+      activePool.query<{ total: string }>(
         `SELECT COUNT(*)::text AS total FROM public.catalog_products ${whereSql}`,
         params
       ),
-      pool.query<{ category: string; count: string }>(
+      activePool.query<{ category: string; count: string }>(
         `SELECT category, COUNT(*)::text AS count
          FROM public.catalog_products
          GROUP BY category
@@ -278,7 +425,7 @@ export async function queryCatalogProductsFromPostgres(options: {
     ]);
 
     const listParams = [...params, limit, offset];
-    const dataResult = await pool.query<{
+    const dataResult = await activePool.query<{
       code: string;
       barcode: string;
       name: string;
@@ -321,8 +468,31 @@ export async function queryCatalogProductsFromPostgres(options: {
       total: Number(countResult.rows[0]?.total ?? rows.length),
       categoryCounts,
     };
+  };
+
+  try {
+    try {
+      const initial = await runQuery(pool);
+      const isUnfiltered = !options.search?.trim() && !options.category?.trim();
+      if (isUnfiltered && initial.total === 0) {
+        const csvRows = loadCatalogRowsFromCsv();
+        if (csvRows.length > 0) {
+          await uploadCatalogToPostgres(csvRows, dbUrl);
+          return await runQuery(pool);
+        }
+      }
+      return initial;
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === '42P01') {
+        const csvRows = loadCatalogRowsFromCsv();
+        await uploadCatalogToPostgres(csvRows, dbUrl);
+        return await runQuery(pool);
+      }
+      throw err;
+    }
   } finally {
-    await pool.end();
+    await pool.end().catch(() => {});
   }
 }
 

@@ -63,6 +63,7 @@ export const STANDARD_MAIN_NAV_ORDER: NavScreenId[] = [
   'products',
   'warehouse',
   'pos',
+  'discounts',
   'finance',
   'vault',
   'staff',
