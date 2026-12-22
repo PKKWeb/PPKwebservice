@@ -1,0 +1,3 @@
+# Prevent Vercel from bundling unit tests inside api/ as serverless functions
+api/*.test.ts
+**/*.test.ts
