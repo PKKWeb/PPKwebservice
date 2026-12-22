@@ -888,6 +888,10 @@ export interface VaultOcrExtractedData {
   hasExciseGoods: boolean;
   confidencePct: number;
   engine: 'gemini_vision' | 'xml_parser' | 'filename_heuristic';
+  modelUsed?: string;
+  fallbackReason?: string;
+  errorMessage?: string;
+  appliedToDocument?: boolean;
   extractedAtIso: string;
   rawSummary: string;
 }
@@ -916,6 +920,7 @@ export interface VaultDocumentRecord {
   ocrStatus: VaultOcrStatus;
   ocrText?: string;
   ocrExtracted?: VaultOcrExtractedData;
+  ocrError?: string;
   tags: string[];
   uploadedByEmpId: string;
   uploadedByName?: string;

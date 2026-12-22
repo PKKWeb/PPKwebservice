@@ -21,6 +21,11 @@ import {
   Lock,
   ArrowLeft,
   ChevronRight,
+  Bell,
+  Volume2,
+  VolumeX,
+  CheckCircle2,
+  Smartphone,
 } from 'lucide-react';
 import type {
   AutomationRule,
@@ -33,6 +38,19 @@ import { EMPLOYEE_CLASS_ORDER } from '../data/employeesData';
 import { MobileHeaderButton } from '../components/Sidebar';
 import { changePasswordOnServer } from '../../security/clientAuth';
 import { useConfirm } from '../components/ConfirmDialog';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  getBrowserNotificationPermission,
+  isValidHHMM,
+  playNotificationChime,
+  requestBrowserNotificationPermission,
+  sendBrowserNotification,
+  type BrowserNotificationPermissionState,
+  type NotificationPreferences,
+} from '../utils/notificationPrefs';
+import { useLocale } from '../contexts/LocaleContext';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 
 interface SettingsScreenProps {
   rules: AutomationRule[];
@@ -52,6 +70,10 @@ interface SettingsScreenProps {
   productsCount?: number;
   canResetErpData?: boolean;
   onResetErpData?: () => Promise<void>;
+  notificationPrefs?: NotificationPreferences;
+  onSaveNotificationPrefs?: (
+    next: Omit<NotificationPreferences, 'updatedAtIso'>
+  ) => Promise<{ ok: boolean; message: string; data?: NotificationPreferences }>;
 }
 
 const SETTINGS_MENU = [
@@ -118,8 +140,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   productsCount = 0,
   canResetErpData = false,
   onResetErpData,
+  notificationPrefs,
+  onSaveNotificationPrefs,
 }) => {
   const confirm = useConfirm();
+  const { locale, setLocale, saveStatus: localeSaveStatus, t } = useLocale();
+  const { isInstalled } = usePWAInstall();
   const [activeSection, setActiveSection] = useState('classes');
   const [mobilePanel, setMobilePanel] = useState<'list' | 'detail'>('list');
   const [activeAutoCat, setActiveAutoCat] = useState('Повідомлення клієнтам');
@@ -132,7 +158,73 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [pwdStatus, setPwdStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [pwdSaving, setPwdSaving] = useState(false);
   const [resettingData, setResettingData] = useState(false);
+  const [notifDraft, setNotifDraft] = useState<NotificationPreferences>(
+    () => notificationPrefs ?? { ...DEFAULT_NOTIFICATION_PREFS }
+  );
+  const [notifPermission, setNotifPermission] = useState<BrowserNotificationPermissionState>(() =>
+    getBrowserNotificationPermission()
+  );
+  const [notifSaving, setNotifSaving] = useState(false);
+  const [notifStatus, setNotifStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (notificationPrefs) {
+      setNotifDraft(notificationPrefs);
+    }
+  }, [notificationPrefs]);
+
+  const handleRequestPushPermission = async () => {
+    const perm = await requestBrowserNotificationPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      setNotifDraft((prev) => ({ ...prev, browserPushEnabled: true }));
+      setNotifStatus({ ok: true, text: 'Дозвіл на браузерні сповіщення надано. Не забудьте зберегти.' });
+    } else if (perm === 'denied') {
+      setNotifDraft((prev) => ({ ...prev, browserPushEnabled: false }));
+      setNotifStatus({ ok: false, text: 'Сповіщення заблоковано в налаштуваннях браузера.' });
+    } else if (perm === 'unsupported') {
+      setNotifStatus({ ok: false, text: 'Цей браузер не підтримує Web Notifications API.' });
+    }
+  };
+
+  const handleSaveNotifPrefs = async () => {
+    setNotifStatus(null);
+    if (notifDraft.quietHoursEnabled) {
+      if (!isValidHHMM(notifDraft.quietStart) || !isValidHHMM(notifDraft.quietEnd)) {
+        setNotifStatus({
+          ok: false,
+          text: 'Вкажіть коректний час тихих годин у форматі HH:MM (наприклад, 20:00 та 08:00).',
+        });
+        return;
+      }
+    }
+    const payload = {
+      browserPushEnabled: notifDraft.browserPushEnabled,
+      soundEnabled: notifDraft.soundEnabled,
+      soundVolume: Math.max(0, Math.min(100, Math.round(notifDraft.soundVolume))),
+      quietHoursEnabled: notifDraft.quietHoursEnabled,
+      quietStart: notifDraft.quietStart.trim(),
+      quietEnd: notifDraft.quietEnd.trim(),
+      notifyNewOrder: notifDraft.notifyNewOrder,
+      notifyChatMessage: notifDraft.notifyChatMessage,
+      notifySystemError: notifDraft.notifySystemError,
+      notifyDailyReport: notifDraft.notifyDailyReport,
+      syncTelegramStock: notifDraft.syncTelegramStock,
+      offlineReceiptCache: notifDraft.offlineReceiptCache,
+    };
+    setNotifSaving(true);
+    try {
+      if (onSaveNotificationPrefs) {
+        const res = await onSaveNotificationPrefs(payload);
+        setNotifStatus({ ok: res.ok, text: res.message });
+      } else {
+        setNotifStatus({ ok: true, text: 'Параметри сповіщень оновлено.' });
+      }
+    } finally {
+      setNotifSaving(false);
+    }
+  };
 
   const activeMenuItem = SETTINGS_MENU.find((m) => m.id === activeSection) ?? SETTINGS_MENU[0];
   const ActiveSectionIcon = activeMenuItem?.icon;
@@ -170,7 +262,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       >
         <MobileHeaderButton onOpen={onOpenMobileMenu} />
         <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none text-[#12141A] dark:text-white">
-          Налаштування
+          {t('settings.title')}
         </h1>
       </div>
 
@@ -572,11 +664,103 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="text-[20px] font-bold text-[#12141A] dark:text-white">
-                    Загальні налаштування системи
+                    {t('settings.generalTitle')}
                   </h2>
                   <p className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
-                    Основні параметри роботи CRM, робочі години роздрібних точок, валюта та часовий пояс.
+                    {t('settings.generalDesc')}
                   </p>
+                </div>
+              </div>
+
+              {/* Interface Language & PWA App Cards (core-099..core-110) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div
+                  data-testid="settings-language-card"
+                  className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 md:p-5 space-y-3 border border-white dark:border-white/15 min-w-0"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <Globe className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="text-[14.5px] font-bold text-[#12141A] dark:text-white">
+                        {t('settings.languageTitle')}
+                      </div>
+                      <p className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9] mt-0.5">
+                        {t('settings.languageDesc')}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="settings-lang-uk"
+                      onClick={() => setLocale('uk')}
+                      className={`flex-1 h-9 px-3 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                        locale === 'uk'
+                          ? 'bg-[#004B9B] text-white dark:bg-white dark:text-[#12141A]'
+                          : 'bg-black/5 dark:bg-white/10 text-[#12141A] dark:text-white hover:bg-black/10 dark:hover:bg-white/15'
+                      }`}
+                    >
+                      UA · Українська
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="settings-lang-en"
+                      onClick={() => setLocale('en')}
+                      className={`flex-1 h-9 px-3 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                        locale === 'en'
+                          ? 'bg-[#004B9B] text-white dark:bg-white dark:text-[#12141A]'
+                          : 'bg-black/5 dark:bg-white/10 text-[#12141A] dark:text-white hover:bg-black/10 dark:hover:bg-white/15'
+                      }`}
+                    >
+                      EN · English
+                    </button>
+                  </div>
+                  {localeSaveStatus !== 'idle' && (
+                    <div
+                      data-testid="settings-lang-status"
+                      className="text-[12px] font-medium text-[#2C7B45] dark:text-[#6EE091] flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {localeSaveStatus === 'saving'
+                          ? t('common.loading')
+                          : localeSaveStatus === 'server'
+                          ? t('settings.languageSavedServer')
+                          : t('settings.languageSavedLocal')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  data-testid="settings-pwa-card"
+                  className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 md:p-5 space-y-3 border border-white dark:border-white/15 min-w-0 flex flex-col justify-between"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Smartphone className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-[14.5px] font-bold text-[#12141A] dark:text-white">
+                          {t('settings.pwaTitle')}
+                        </div>
+                        <p className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9] mt-0.5">
+                          {t('settings.pwaDesc')}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span
+                      className={`text-[12px] font-semibold ${
+                        isInstalled
+                          ? 'text-[#2C7B45] dark:text-[#6EE091]'
+                          : 'text-[#004B9B] dark:text-[#7CD4F8]'
+                      }`}
+                    >
+                      {isInstalled ? t('settings.pwaInstalled') : t('settings.pwaReady')}
+                    </span>
+                    <PWAInstallButton />
+                  </div>
                 </div>
               </div>
 
@@ -620,41 +804,302 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
                 <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-1.5 border border-white dark:border-white/15 min-w-0">
                   <label className="block text-[12px] font-semibold text-[#8A91A3] dark:text-[#A8B7CE]">
-                    Робочі години автовідправки сповіщень
+                    Тихі години сповіщень (HH:MM)
                   </label>
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
-                      defaultValue="08:00"
-                      className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-medium text-[#12141A] dark:text-white text-center focus:outline-none"
+                      value={notifDraft.quietStart}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({ ...prev, quietStart: e.target.value }))
+                      }
+                      placeholder="20:00"
+                      maxLength={5}
+                      data-testid="notif-quiet-start"
+                      className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-mono font-medium text-[#12141A] dark:text-white text-center focus:outline-none"
                     />
                     <span className="text-[#8A91A3]">—</span>
                     <input
                       type="text"
-                      defaultValue="20:00"
-                      className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-medium text-[#12141A] dark:text-white text-center focus:outline-none"
+                      value={notifDraft.quietEnd}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({ ...prev, quietEnd: e.target.value }))
+                      }
+                      placeholder="08:00"
+                      maxLength={5}
+                      data-testid="notif-quiet-end"
+                      className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13.5px] font-mono font-medium text-[#12141A] dark:text-white text-center focus:outline-none"
                     />
                   </div>
+                  <label className="flex items-center gap-2 pt-1 text-[12px] text-[#5D6475] dark:text-[#B8C5D9] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={notifDraft.quietHoursEnabled}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({ ...prev, quietHoursEnabled: e.target.checked }))
+                      }
+                      className="accent-[#12141A] dark:accent-[#1FA4DC] rounded"
+                    />
+                    <span>Не турбувати у тихі години</span>
+                  </label>
                 </div>
               </div>
 
-              <div className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 space-y-3 border border-white dark:border-white/15">
-                <div className="text-[14px] font-bold text-[#12141A] dark:text-white">
-                  Додаткові параметри роздрібної мережі
+              {/* Real Push & Sound Notifications Block (#95–#98) */}
+              <div
+                data-testid="settings-notifications-card"
+                className="rounded-[18px] bg-white/85 dark:bg-white/10 p-4 md:p-5 space-y-4 border border-white dark:border-white/15"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Bell className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-[14.5px] font-bold text-[#12141A] dark:text-white">
+                        Push та звукові сповіщення
+                      </div>
+                      <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9]">
+                        Зберігаються на сервері для вашого профілю та в локальному кеші браузера.
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                      notifPermission === 'granted'
+                        ? 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091]'
+                        : notifPermission === 'denied'
+                        ? 'bg-[#FEE2E2] dark:bg-[#7F1D1D]/40 text-[#991B1B] dark:text-[#FCA5A5]'
+                        : 'bg-black/6 dark:bg-white/12 text-[#5D6475] dark:text-[#C5D2E6]'
+                    }`}
+                  >
+                    {notifPermission === 'granted'
+                      ? 'Дозволено'
+                      : notifPermission === 'denied'
+                      ? 'Заблоковано'
+                      : notifPermission === 'unsupported'
+                      ? 'Не підтримується'
+                      : 'Не запитано'}
+                  </span>
                 </div>
-                <div className="space-y-2.5 text-[13px]">
+
+                {/* Browser Push Toggle + Test */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[14px] bg-black/4 dark:bg-white/6 p-3.5">
+                  <label className="flex items-center gap-2.5 cursor-pointer text-[13px] font-medium text-[#12141A] dark:text-white min-w-0">
+                    <input
+                      type="checkbox"
+                      data-testid="notif-push-toggle"
+                      checked={notifDraft.browserPushEnabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        if (checked && notifPermission === 'default') {
+                          void handleRequestPushPermission();
+                          return;
+                        }
+                        setNotifDraft((prev) => ({ ...prev, browserPushEnabled: checked }));
+                      }}
+                      className="accent-[#12141A] dark:accent-[#1FA4DC] rounded shrink-0"
+                    />
+                    <span>Браузерні push-сповіщення (Web Notifications)</span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {notifPermission !== 'granted' && notifPermission !== 'unsupported' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRequestPushPermission()}
+                        className="h-8 px-3 rounded-full bg-white dark:bg-white/12 border border-black/10 dark:border-white/15 text-[12px] font-semibold text-[#12141A] dark:text-white cursor-pointer hover:opacity-90"
+                      >
+                        Запитати дозвіл
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="notif-test-push"
+                      onClick={() => {
+                        const ok = sendBrowserNotification(
+                          'Пивна Кают Компанія',
+                          'Тестове браузерне сповіщення працює коректно.',
+                          { ...notifDraft, browserPushEnabled: true },
+                          { bypassQuietHours: true, tag: 'pkk-test' }
+                        );
+                        setNotifStatus(
+                          ok
+                            ? { ok: true, text: 'Тестове сповіщення надіслано в систему.' }
+                            : {
+                                ok: false,
+                                text:
+                                  notifPermission === 'granted'
+                                    ? 'Не вдалося показати сповіщення у поточному середовищі.'
+                                    : 'Спочатку надайте дозвіл на сповіщення у браузері.',
+                              }
+                        );
+                      }}
+                      className="h-8 px-3 rounded-full bg-white dark:bg-white/12 border border-black/10 dark:border-white/15 text-[12px] font-medium text-[#004B9B] dark:text-[#7CD4F8] cursor-pointer hover:opacity-90"
+                    >
+                      Тест push
+                    </button>
+                  </div>
+                </div>
+
+                {/* Sound Toggle + Volume Slider */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[14px] bg-black/4 dark:bg-white/6 p-3.5">
+                  <label className="flex items-center gap-2.5 cursor-pointer text-[13px] font-medium text-[#12141A] dark:text-white min-w-0">
+                    <input
+                      type="checkbox"
+                      data-testid="notif-sound-toggle"
+                      checked={notifDraft.soundEnabled}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({ ...prev, soundEnabled: e.target.checked }))
+                      }
+                      className="accent-[#12141A] dark:accent-[#1FA4DC] rounded shrink-0"
+                    />
+                    {notifDraft.soundEnabled ? (
+                      <Volume2 className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-[#8A91A3] shrink-0" />
+                    )}
+                    <span>Звукові сигнали подій</span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={notifDraft.soundVolume}
+                      disabled={!notifDraft.soundEnabled}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({
+                          ...prev,
+                          soundVolume: Number(e.target.value),
+                        }))
+                      }
+                      aria-label="Гучність сповіщень"
+                      className="w-28 accent-[#004B9B] dark:accent-[#1FA4DC] disabled:opacity-40 cursor-pointer"
+                    />
+                    <span className="text-[12px] font-mono tabular-nums text-[#5D6475] dark:text-[#B8C5D9] w-9 text-right">
+                      {notifDraft.soundVolume}%
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="notif-test-sound"
+                      onClick={() => {
+                        const played = playNotificationChime(notifDraft.soundVolume, 'info');
+                        setNotifStatus(
+                          played
+                            ? { ok: true, text: 'Звуковий сигнал відтворено.' }
+                            : { ok: false, text: 'Увімкніть гучність > 0% для перевірки звуку.' }
+                        );
+                      }}
+                      className="h-8 px-3 rounded-full bg-white dark:bg-white/12 border border-black/10 dark:border-white/15 text-[12px] font-medium text-[#12141A] dark:text-white cursor-pointer hover:opacity-90"
+                    >
+                      Тест звуку
+                    </button>
+                  </div>
+                </div>
+
+                {/* Event Categories */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[13px]">
                   <label className="flex items-center gap-2.5 cursor-pointer text-[#12141A] dark:text-white">
-                    <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
-                    <span>Зберігати офлайн-чеки в локальному сховищі браузера (IndexedDB / LocalStorage)</span>
+                    <input
+                      type="checkbox"
+                      checked={notifDraft.notifyNewOrder}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({ ...prev, notifyNewOrder: e.target.checked }))
+                      }
+                      className="accent-[#12141A] dark:accent-[#1FA4DC] rounded"
+                    />
+                    <span>Нові замовлення та переміщення</span>
                   </label>
                   <label className="flex items-center gap-2.5 cursor-pointer text-[#12141A] dark:text-white">
-                    <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
-                    <span>Автоматично синхронізувати залишки в літрах та кегах із Telegram-ботом</span>
+                    <input
+                      type="checkbox"
+                      checked={notifDraft.notifyChatMessage}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({ ...prev, notifyChatMessage: e.target.checked }))
+                      }
+                      className="accent-[#12141A] dark:accent-[#1FA4DC] rounded"
+                    />
+                    <span>Нові повідомлення у чатах</span>
                   </label>
                   <label className="flex items-center gap-2.5 cursor-pointer text-[#12141A] dark:text-white">
-                    <input type="checkbox" defaultChecked className="accent-[#12141A] dark:accent-[#1FA4DC] rounded" />
-                    <span>Надсилати власнику щоденний звіт о 21:00 у Telegram</span>
+                    <input
+                      type="checkbox"
+                      checked={notifDraft.notifySystemError}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({ ...prev, notifySystemError: e.target.checked }))
+                      }
+                      className="accent-[#12141A] dark:accent-[#1FA4DC] rounded"
+                    />
+                    <span>Помилки інтеграцій, ПРРО та R2</span>
                   </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer text-[#12141A] dark:text-white">
+                    <input
+                      type="checkbox"
+                      checked={notifDraft.notifyDailyReport}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({ ...prev, notifyDailyReport: e.target.checked }))
+                      }
+                      className="accent-[#12141A] dark:accent-[#1FA4DC] rounded"
+                    />
+                    <span>Щоденний звіт власнику о 21:00</span>
+                  </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer text-[#12141A] dark:text-white">
+                    <input
+                      type="checkbox"
+                      checked={notifDraft.offlineReceiptCache}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({
+                          ...prev,
+                          offlineReceiptCache: e.target.checked,
+                        }))
+                      }
+                      className="accent-[#12141A] dark:accent-[#1FA4DC] rounded"
+                    />
+                    <span>Зберігати офлайн-чеки локально</span>
+                  </label>
+                  <label className="flex items-center gap-2.5 cursor-pointer text-[#12141A] dark:text-white">
+                    <input
+                      type="checkbox"
+                      checked={notifDraft.syncTelegramStock}
+                      onChange={(e) =>
+                        setNotifDraft((prev) => ({
+                          ...prev,
+                          syncTelegramStock: e.target.checked,
+                        }))
+                      }
+                      className="accent-[#12141A] dark:accent-[#1FA4DC] rounded"
+                    />
+                    <span>Синхронізувати залишки з Telegram</span>
+                  </label>
+                </div>
+
+                {notifStatus && (
+                  <div
+                    data-testid="notif-status-message"
+                    className={`text-[12.5px] font-medium flex items-center gap-1.5 ${
+                      notifStatus.ok
+                        ? 'text-[#2C7B45] dark:text-[#6EE091]'
+                        : 'text-[#A82419] dark:text-[#FF9E96]'
+                    }`}
+                  >
+                    {notifStatus.ok && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+                    <span>{notifStatus.text}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-black/6 dark:border-white/10">
+                  <span className="text-[11.5px] text-[#6C788C] dark:text-[#96A8C2]">
+                    {notifDraft.updatedAtIso
+                      ? `Оновлено: ${notifDraft.updatedAtIso.slice(0, 16).replace('T', ' ')}`
+                      : 'Використовуються стандартні налаштування'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={notifSaving}
+                    data-testid="notif-save-btn"
+                    onClick={() => void handleSaveNotifPrefs()}
+                    className="h-9 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-semibold inline-flex items-center justify-center cursor-pointer hover:opacity-90 disabled:opacity-50"
+                  >
+                    {notifSaving ? 'Збереження…' : 'Зберегти налаштування'}
+                  </button>
                 </div>
               </div>
             </div>

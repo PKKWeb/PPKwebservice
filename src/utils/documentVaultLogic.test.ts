@@ -7,6 +7,12 @@ import {
   canAccessVaultDocument,
   computeRetentionPolicy,
   filterAccessibleVaultDocuments,
+  getOcrEngineLabelUk,
+  isSupportedOcrMimeType,
+  isValidIsoDate,
+  normalizeEdrpou,
+  normalizeUktzedCodes,
+  normalizeVaultOcrFields,
   resolveVaultLocationId,
   type VaultAccessActor,
 } from './documentVaultLogic.ts';
@@ -289,3 +295,104 @@ test('Section 6.2 RBAC Matrix isolates Cashier outlet, blocks Manager from taxes
   assert.equal(zCheck?.foundCount, 1);
   assert.equal(zCheck?.ready, true);
 });
+
+test('isSupportedOcrMimeType accepts multimodal and text formats and rejects binaries/HTML', () => {
+  assert.equal(isSupportedOcrMimeType('application/pdf'), true);
+  assert.equal(isSupportedOcrMimeType('image/jpeg; charset=binary'), true);
+  assert.equal(isSupportedOcrMimeType('image/png'), true);
+  assert.equal(isSupportedOcrMimeType('image/webp'), true);
+  assert.equal(isSupportedOcrMimeType('application/xml'), true);
+  assert.equal(isSupportedOcrMimeType('text/xml'), true);
+  assert.equal(isSupportedOcrMimeType('text/csv; charset=utf-8'), true);
+  assert.equal(isSupportedOcrMimeType('text/plain'), true);
+
+  assert.equal(isSupportedOcrMimeType('application/x-msdownload'), false);
+  assert.equal(isSupportedOcrMimeType('text/html'), false);
+  assert.equal(isSupportedOcrMimeType('application/pkcs7-signature'), false);
+  assert.equal(isSupportedOcrMimeType('application/zip'), false);
+  assert.equal(isSupportedOcrMimeType(''), false);
+});
+
+test('isValidIsoDate, normalizeEdrpou, and normalizeUktzedCodes validate OCR inputs strictly', () => {
+  assert.equal(isValidIsoDate('2026-12-21'), true);
+  assert.equal(isValidIsoDate('2024-02-29'), true);
+  assert.equal(isValidIsoDate('2026-02-29'), false);
+  assert.equal(isValidIsoDate('2026-13-01'), false);
+  assert.equal(isValidIsoDate('21.12.2026'), false);
+  assert.equal(isValidIsoDate(null), false);
+
+  assert.equal(normalizeEdrpou('33742108'), '33742108');
+  assert.equal(normalizeEdrpou('ЄДРПОУ: 3374 210895'), '3374210895');
+  assert.equal(normalizeEdrpou('12345'), undefined);
+  assert.equal(normalizeEdrpou('12345678901'), undefined);
+  assert.equal(normalizeEdrpou(''), undefined);
+
+  assert.deepEqual(
+    normalizeUktzedCodes(['2203 00 01 00', '2203000100', '2206-00-39', '12', 2204101100, 'abc']),
+    ['2203000100', '22060039', '2204101100']
+  );
+  assert.deepEqual(normalizeUktzedCodes(null), []);
+});
+
+test('normalizeVaultOcrFields sanitizes AI/XML output, preserves fallback fields, and detects excise codes', () => {
+  const normalized = normalizeVaultOcrFields(
+    {
+      documentNumber: '  РН-458  ',
+      documentDateIso: '2026-12-20',
+      counterpartyName: 'ТОВ «Бровар»',
+      counterpartyEdrpou: '4012 3456',
+      amountUah: '15 400,55',
+      uktzedCodes: ['2203 00 09 00', '2203000900'],
+      rawSummary: '  Видаткова   накладна на  пиво  ',
+    },
+    {
+      documentNumber: 'OLD-1',
+      documentDateIso: '2026-01-01',
+      counterpartyName: 'Старий',
+      counterpartyEdrpou: '11112222',
+      amountUah: 100,
+      title: 'Fallback Title',
+    }
+  );
+  assert.equal(normalized.documentNumber, 'РН-458');
+  assert.equal(normalized.documentDateIso, '2026-12-20');
+  assert.equal(normalized.counterpartyName, 'ТОВ «Бровар»');
+  assert.equal(normalized.counterpartyEdrpou, '40123456');
+  assert.equal(normalized.amountUah, 15400.55);
+  assert.deepEqual(normalized.uktzedCodes, ['2203000900']);
+  assert.equal(normalized.hasExciseGoods, true);
+  assert.equal(normalized.rawSummary, 'Видаткова накладна на пиво');
+
+  const fallbackResult = normalizeVaultOcrFields(
+    {
+      documentDateIso: 'invalid-date',
+      counterpartyEdrpou: '999',
+      amountUah: -50,
+      hasExciseGoods: false,
+      uktzedCodes: [],
+    },
+    {
+      documentNumber: 'KEEP-99',
+      documentDateIso: '2026-05-05',
+      counterpartyName: 'Fallback CP',
+      counterpartyEdrpou: '33742108',
+      amountUah: 2500,
+      title: 'Fallback Title',
+    }
+  );
+  assert.equal(fallbackResult.documentNumber, 'KEEP-99');
+  assert.equal(fallbackResult.documentDateIso, '2026-05-05');
+  assert.equal(fallbackResult.counterpartyName, 'Fallback CP');
+  assert.equal(fallbackResult.counterpartyEdrpou, '33742108');
+  assert.equal(fallbackResult.amountUah, 2500);
+  assert.equal(fallbackResult.hasExciseGoods, false);
+  assert.equal(fallbackResult.rawSummary, 'Fallback Title');
+});
+
+test('getOcrEngineLabelUk returns Ukrainian labels for all OCR engines', () => {
+  assert.equal(getOcrEngineLabelUk('gemini_vision'), 'Gemini AI (Vision / PDF)');
+  assert.equal(getOcrEngineLabelUk('xml_parser'), 'XML-парсер');
+  assert.equal(getOcrEngineLabelUk('filename_heuristic'), 'Евристичний парсер тексту');
+  assert.equal(getOcrEngineLabelUk(undefined), 'Не виконано');
+});
+

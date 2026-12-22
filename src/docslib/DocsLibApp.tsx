@@ -7,6 +7,7 @@ import {
   Clock,
   FileText,
   Filter,
+  LayoutGrid,
   Lock,
   LogOut,
   Menu,
@@ -30,6 +31,7 @@ import {
 } from './DocsLibApi.ts';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { GraphCanvas } from './components/GraphCanvas.tsx';
+import { ProjectProgressView } from './components/ProjectProgressView.tsx';
 import {
   extractTocFromMarkdown,
   MarkdownRenderer,
@@ -85,7 +87,8 @@ const STATUS_META: Record<
 type ParsedRoute =
   | { view: 'doc'; slug: string }
   | { view: 'graph'; focus?: string }
-  | { view: 'search'; q: string };
+  | { view: 'search'; q: string }
+  | { view: 'progress' };
 
 function parseDocsRoute(pathname: string, search: string): ParsedRoute {
   const clean = pathname.replace(/\/+$/, '') || '/docslib';
@@ -93,6 +96,9 @@ function parseDocsRoute(pathname: string, search: string): ParsedRoute {
   if (clean === '/docslib/graph') {
     const focus = qs.get('focus')?.trim() || undefined;
     return { view: 'graph', focus };
+  }
+  if (clean === '/docslib/progress') {
+    return { view: 'progress' };
   }
   if (clean === '/docslib/search') {
     return { view: 'search', q: qs.get('q') ?? '' };
@@ -527,6 +533,21 @@ export const DocsLibApp: React.FC = () => {
           <Network className="w-3.5 h-3.5" />
           <span>Увесь граф знань</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('/docslib/progress')}
+          className={`mt-1.5 w-full px-3 py-2 rounded-lg text-[12.5px] font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+            route.view === 'progress'
+              ? 'bg-[#8B6BFF] text-white'
+              : lightMode
+              ? 'bg-[#EEF0F4] text-[#353A45] hover:bg-[#E4E7EE]'
+              : 'bg-[#1D1F23] text-[#E7E8EA] hover:bg-[#262930]'
+          }`}
+        >
+          <LayoutGrid className="w-3.5 h-3.5" />
+          <span>Прогрес проєкту</span>
+        </button>
       </div>
 
       {/* Tree */}
@@ -708,6 +729,8 @@ export const DocsLibApp: React.FC = () => {
             <span className="text-[13.5px] font-semibold truncate">
               {route.view === 'graph'
                 ? 'Граф знань'
+                : route.view === 'progress'
+                ? 'Прогрес проєкту'
                 : route.view === 'search'
                 ? 'Пошук'
                 : docDetail?.object.title ?? 'Knowledge Base'}
@@ -721,6 +744,14 @@ export const DocsLibApp: React.FC = () => {
               className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
             >
               <Search className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/docslib/progress')}
+              aria-label="Прогрес проєкту"
+              className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+            >
+              <LayoutGrid className="w-4 h-4" />
             </button>
             <button
               type="button"
@@ -1397,6 +1428,15 @@ export const DocsLibApp: React.FC = () => {
               </div>
             </div>
           </main>
+        )}
+
+        {/* ROUTE: PROJECT PROGRESS TRACKER (30x60 GUI) */}
+        {route.view === 'progress' && (
+          <ProjectProgressView
+            lightMode={lightMode}
+            viewerName={bootstrap.viewer.displayName}
+            onNavigateSlug={navigateSlug}
+          />
         )}
       </div>
 

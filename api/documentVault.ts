@@ -20,11 +20,20 @@ import {
 } from '../db/documentVaultDb.ts';
 import { resolveDatabaseUrl } from '../db/uploadCatalog.ts';
 import {
+  isGeminiAuthFailure,
+  markGeminiAuthRejected,
+  resolveApiKey,
+} from './geminiConfig.ts';
+import {
   buildDpsBundleChecklist,
   buildVaultStorageKey,
   canAccessVaultDocument,
   computeRetentionPolicy,
   filterAccessibleVaultDocuments,
+  isSupportedOcrMimeType,
+  normalizeVaultOcrFields,
+  OCR_MAX_INLINE_BYTES,
+  OCR_MULTIMODAL_MIMES,
   resolveLocationLabelFromVaultId,
   resolveVaultLocationId,
   VAULT_ALLOWED_MIME_TYPES,
@@ -634,6 +643,7 @@ export class DocumentVaultService {
   private s3ConfigKey = '';
   private r2SeedSyncedKey = '';
   private pgHydrated = false;
+  private pgHydratePromise: Promise<void> | null = null;
   private provideAiClient?: () => GoogleGenAI | null;
 
   constructor(options?: {
@@ -674,6 +684,11 @@ export class DocumentVaultService {
     return { client: this.s3Client, cfg };
   }
 
+  private deterministicSeedDocId(storageKey: string): string {
+    const hex = crypto.createHash('sha256').update(`pkk-vault-seed:${storageKey}`).digest('hex');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  }
+
   private seedInitialCompanyVault(): void {
     const cfg = resolveR2Config();
     const fopRnokpp = DEFAULT_FOP_ENTITY_CONFIG.rnokpp;
@@ -681,7 +696,6 @@ export class DocumentVaultService {
     // 1. Seed 20-OPP + Alcohol Licenses for all 3 outlets (01_legal_and_licenses)
     for (const loc of SEED_TRADE_LOCATIONS) {
       const locId = resolveVaultLocationId(loc.outletName);
-      const docId = crypto.randomUUID();
       const licPdf = buildMinimalPdfBuffer(
         `ALCOHOL LICENSE ${loc.alcoholLicenseNumber} / 20-OPP ${loc.form20OppId}`,
         [
@@ -700,6 +714,7 @@ export class DocumentVaultService {
         locationId: locId,
         fileName: `License_${loc.alcoholLicenseNumber}_20OPP_${locId}.pdf`,
       });
+      const docId = this.deterministicSeedDocId(storageKey);
       const ret = computeRetentionPolicy('license', loc.alcoholLicenseValidFrom, loc.alcoholLicenseValidTo);
       const sha = crypto.createHash('sha256').update(licPdf).digest('hex');
       const rec: VaultDocumentRecord = {
@@ -751,7 +766,7 @@ export class DocumentVaultService {
       const ret = computeRetentionPolicy('z_report', z.shiftDateIso);
       const sha = crypto.createHash('sha256').update(xmlBuf).digest('hex');
       const rec: VaultDocumentRecord = {
-        id: crypto.randomUUID(),
+        id: this.deterministicSeedDocId(storageKey),
         docCategory: 'z_report',
         docSubtype: 'z_xml',
         title: `Фіскальний Z-звіт ${z.fiscalZNumber} (${z.outlet})`,
@@ -806,7 +821,7 @@ export class DocumentVaultService {
       const ret = computeRetentionPolicy('primary_496', d496.docDateIso);
       const sha = crypto.createHash('sha256').update(pdfBuf).digest('hex');
       const rec: VaultDocumentRecord = {
-        id: crypto.randomUUID(),
+        id: this.deterministicSeedDocId(storageKey),
         docCategory: 'primary_496',
         docSubtype: 'supplier_invoice',
         title: `Видаткова накладна ${d496.docNumber} · ${d496.supplierOrRoute}`,
@@ -874,7 +889,7 @@ export class DocumentVaultService {
         0
       );
       this.documents.push({
-        id: crypto.randomUUID(),
+        id: this.deterministicSeedDocId(storageKey),
         docCategory: 'transfer',
         docSubtype: 'outlet_to_outlet',
         title: `Накладна переміщення ${sampleTransfer.number} (${sampleTransfer.fromOutlet} → ${sampleTransfer.toOutlet})`,
@@ -925,7 +940,7 @@ export class DocumentVaultService {
     });
     const hrRet = computeRetentionPolicy('hr', hrDate);
     this.documents.push({
-      id: crypto.randomUUID(),
+      id: this.deterministicSeedDocId(hrKey),
       docCategory: 'hr',
       docSubtype: 'employment_contract',
       title: 'Трудовий договір · Ірина Савченко (Касир «Центр»)',
@@ -955,29 +970,38 @@ export class DocumentVaultService {
 
   private async hydrateFromPostgresIfNeeded(): Promise<void> {
     if (this.pgHydrated || !resolveDatabaseUrl()) return;
-    this.pgHydrated = true;
-    try {
-      const pool = await ensureDocumentVaultSchema();
-      if (!pool) return;
-      const existing = await listVaultDocumentsPg();
-      if (existing && existing.length > 0) {
-        // Merge persisted PG rows without duplicating seeded storage keys
-        const byKey = new Map(this.documents.map((d) => [d.storageKey, d]));
-        for (const row of existing) {
-          byKey.set(row.storageKey, row);
-        }
-        this.documents = Array.from(byKey.values()).sort((a, b) =>
-          b.documentDateIso.localeCompare(a.documentDateIso)
-        );
-      } else {
-        // Persist initial seed metadata to user's PostgreSQL catalog so 4 tables are populated right away
-        for (const doc of this.documents) {
-          await insertVaultDocumentPg(doc);
-        }
-      }
-    } catch {
-      // Ignore PG unavailability, continue with in-memory catalog
+    if (this.pgHydratePromise) {
+      await this.pgHydratePromise;
+      return;
     }
+    this.pgHydratePromise = (async () => {
+      try {
+        const pool = await ensureDocumentVaultSchema();
+        if (!pool) return;
+        const existing = await listVaultDocumentsPg();
+        if (existing && existing.length > 0) {
+          // Merge persisted PG rows without duplicating seeded storage keys
+          const byKey = new Map(this.documents.map((d) => [d.storageKey, d]));
+          for (const row of existing) {
+            byKey.set(row.storageKey, row);
+          }
+          this.documents = Array.from(byKey.values()).sort((a, b) =>
+            b.documentDateIso.localeCompare(a.documentDateIso)
+          );
+        } else {
+          // Persist initial seed metadata to user's PostgreSQL catalog so 4 tables are populated right away
+          for (const doc of this.documents) {
+            await insertVaultDocumentPg(doc);
+          }
+        }
+        this.pgHydrated = true;
+      } catch {
+        // Ignore PG unavailability, continue with in-memory catalog
+      } finally {
+        this.pgHydratePromise = null;
+      }
+    })();
+    await this.pgHydratePromise;
   }
 
   async getStatus(): Promise<VaultStatusInfo> {
@@ -1601,6 +1625,30 @@ export class DocumentVaultService {
     return this.documents.find((d) => d.id === id);
   }
 
+  async getDocumentByIdAsync(id: string): Promise<VaultDocumentRecord | undefined> {
+    await this.hydrateFromPostgresIfNeeded();
+    const local = this.documents.find((d) => d.id === id);
+    if (local) return local;
+    if (resolveDatabaseUrl()) {
+      try {
+        const existing = await listVaultDocumentsPg();
+        if (existing && existing.length > 0) {
+          const byKey = new Map(this.documents.map((d) => [d.storageKey, d]));
+          for (const row of existing) {
+            byKey.set(row.storageKey, row);
+          }
+          this.documents = Array.from(byKey.values()).sort((a, b) =>
+            b.documentDateIso.localeCompare(a.documentDateIso)
+          );
+          return this.documents.find((d) => d.id === id);
+        }
+      } catch {
+        // Fall back to in-memory result if PG lookup fails
+      }
+    }
+    return undefined;
+  }
+
   async uploadDocument(params: {
     actor: VaultAccessActor & { name: string };
     docCategory: VaultDocCategory;
@@ -2188,13 +2236,33 @@ export class DocumentVaultService {
   async runOcrExtraction(
     documentId: string,
     actor: VaultAccessActor & { name: string },
-    ipAddress?: string
+    ipAddress?: string,
+    options?: { applyMetadata?: boolean }
   ): Promise<VaultDocumentRecord> {
     await this.hydrateFromPostgresIfNeeded();
     const doc = this.getDocumentById(documentId);
     if (!doc) throw new Error('Документ не знайдено.');
+    if (!canAccessVaultDocument(actor, doc, 'ocr') && actor.classId !== 'owner') {
+      throw new Error('Запуск OCR-розпізнавання доступний Бухгалтеру, Керівнику або Власнику.');
+    }
+
+    const mimeNormalized = (doc.mimeType || '').split(';')[0].trim().toLowerCase();
+    if (!isSupportedOcrMimeType(mimeNormalized)) {
+      const msg = `Формат «${mimeNormalized || 'невідомий'}» не підтримується для OCR (дозволено PDF, JPG, PNG, WEBP, XML, CSV, TXT).`;
+      doc.ocrStatus = 'failed';
+      doc.ocrError = msg;
+      await this.recordAudit({
+        documentId: doc.id,
+        actor,
+        action: 'ocr_extract',
+        ipAddress,
+        details: `OCR відхилено: ${msg}`,
+      });
+      throw new Error(msg);
+    }
 
     let buffer = this.objectBuffers.get(doc.storageKey);
+    let r2ReadError: string | undefined;
     if (!buffer) {
       const { client, cfg } = this.getS3Client();
       if (client && cfg.configured) {
@@ -2205,81 +2273,144 @@ export class DocumentVaultService {
           if (obj.Body) {
             buffer = Buffer.from(await obj.Body.transformToByteArray());
           }
-        } catch {
-          // Ignore R2 read error and fallback to metadata heuristics
+        } catch (err) {
+          r2ReadError = err instanceof Error ? err.message : 'Помилка читання файлу з R2.';
         }
       }
     }
 
     let extracted: VaultOcrExtractedData | null = null;
+    let fallbackReason: string | undefined;
     const ai = this.provideAiClient?.();
+    const isMultimodal = OCR_MULTIMODAL_MIMES.has(mimeNormalized);
 
-    if (
-      ai &&
-      buffer &&
-      (doc.mimeType === 'application/pdf' ||
-        doc.mimeType === 'image/jpeg' ||
-        doc.mimeType === 'image/png' ||
-        doc.mimeType === 'image/webp')
-    ) {
-      try {
-        const resp = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: [
-            {
-              inlineData: {
-                mimeType: doc.mimeType,
+    if (isMultimodal) {
+      if (!ai) {
+        fallbackReason = 'Gemini AI не налаштований на сервері — виконано резервний текстовий аналіз метаданих.';
+      } else if (!buffer) {
+        fallbackReason = r2ReadError
+          ? `Файл не вдалося прочитати зі сховища R2 (${r2ReadError.slice(0, 120)}) — виконано аналіз метаданих.`
+          : 'Бінарний вміст файлу відсутній локально та в R2 — виконано аналіз метаданих.';
+      } else if (buffer.byteLength > OCR_MAX_INLINE_BYTES) {
+        fallbackReason = `Файл перевищує ліміт inline OCR (15 МБ) — виконано резервний текстовий аналіз.`;
+      } else {
+        const ocrModel = 'gemini-helium';
+        const inputBlock =
+          mimeNormalized === 'application/pdf'
+            ? {
+                type: 'document' as const,
+                mime_type: mimeNormalized,
                 data: buffer.toString('base64'),
+              }
+            : {
+                type: 'image' as const,
+                mime_type: mimeNormalized,
+                data: buffer.toString('base64'),
+              };
+
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const interaction = await ai.interactions.create({
+              model: ocrModel,
+              input: [
+                inputBlock,
+                {
+                  type: 'text',
+                  text: 'Extract Ukrainian supplier invoice, waybill (Наказ №496), Z-report, license, or tax document fields strictly as JSON. Use YYYY-MM-DD for documentDateIso, 8-10 digits only for counterpartyEdrpou, numeric total for amountUah, and 4-10 digit UKT ZED codes (e.g. 2203000900) in uktzedCodes. Write rawSummary briefly in Ukrainian (max 350 chars).',
+                },
+              ],
+              store: false,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: {
+                  type: 'object',
+                  properties: {
+                    documentNumber: { type: 'string' },
+                    documentDateIso: { type: 'string' },
+                    counterpartyName: { type: 'string' },
+                    counterpartyEdrpou: { type: 'string' },
+                    amountUah: { type: 'number' },
+                    uktzedCodes: { type: 'array', items: { type: 'string' } },
+                    hasExciseGoods: { type: 'boolean' },
+                    rawSummary: { type: 'string' },
+                  },
+                  required: ['uktzedCodes', 'hasExciseGoods', 'rawSummary'],
+                },
               },
-            },
-            {
-              text: 'Extract Ukrainian supplier invoice / tax document fields strictly as JSON: {"documentNumber": string|null, "documentDateIso": "YYYY-MM-DD"|null, "counterpartyName": string|null, "counterpartyEdrpou": string|null, "amountUah": number|null, "uktzedCodes": string[], "hasExciseGoods": boolean, "rawSummary": string}.',
-            },
-          ],
-          config: {
-            responseMimeType: 'application/json',
-          },
-        });
-        const rawJson = resp.text?.trim();
-        if (rawJson) {
-          const parsed = JSON.parse(rawJson) as Partial<VaultOcrExtractedData>;
-          extracted = {
-            documentNumber: parsed.documentNumber ?? doc.documentNumber,
-            documentDateIso: parsed.documentDateIso ?? doc.documentDateIso,
-            counterpartyName: parsed.counterpartyName ?? doc.counterpartyName,
-            counterpartyEdrpou: parsed.counterpartyEdrpou ?? doc.counterpartyEdrpou,
-            amountUah:
-              typeof parsed.amountUah === 'number' && Number.isFinite(parsed.amountUah)
-                ? parsed.amountUah
-                : doc.amountUah,
-            uktzedCodes: Array.isArray(parsed.uktzedCodes) ? parsed.uktzedCodes.slice(0, 12) : [],
-            hasExciseGoods: Boolean(parsed.hasExciseGoods),
-            confidencePct: 96,
-            engine: 'gemini_vision',
-            extractedAtIso: new Date().toISOString(),
-            rawSummary: String(parsed.rawSummary || doc.title).slice(0, 420),
-          };
+            });
+
+            const rawJson = interaction.output_text?.trim();
+            if (!rawJson) {
+              fallbackReason = 'Gemini AI повернув порожню відповідь — виконано резервний аналіз.';
+              break;
+            }
+            const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+            const normalized = normalizeVaultOcrFields(parsed, {
+              documentNumber: doc.documentNumber,
+              documentDateIso: doc.documentDateIso,
+              counterpartyName: doc.counterpartyName,
+              counterpartyEdrpou: doc.counterpartyEdrpou,
+              amountUah: doc.amountUah,
+              title: doc.title,
+            });
+            extracted = {
+              ...normalized,
+              confidencePct: 96,
+              engine: 'gemini_vision',
+              modelUsed: ocrModel,
+              extractedAtIso: new Date().toISOString(),
+            };
+            fallbackReason = undefined;
+            break;
+          } catch (err) {
+            if (isGeminiAuthFailure(err)) {
+              markGeminiAuthRejected(resolveApiKey());
+              fallbackReason = 'Ключ Gemini AI недійсний або не має доступу — виконано резервний текстовий аналіз.';
+              break;
+            }
+            const status = (err as { status?: number })?.status;
+            const retryable = status === 429 || (typeof status === 'number' && status >= 500);
+            if (retryable && attempt === 0) {
+              await new Promise((r) => setTimeout(r, 450));
+              continue;
+            }
+            fallbackReason =
+              status === 429
+                ? 'Перевищено ліміт запитів Gemini AI — виконано резервний текстовий аналіз.'
+                : 'Тимчасова помилка сервісу Gemini AI — виконано резервний текстовий аналіз.';
+            break;
+          }
         }
-      } catch {
-        // Fallback to deterministic parser below
       }
     }
 
     if (!extracted) {
-      const textSample = buffer ? buffer.toString('utf8') : doc.title;
-      extracted = extractStructuredOcrFromText(
-        `${doc.title} ${doc.documentNumber ?? ''} ${doc.counterpartyName ?? ''} ${doc.counterpartyEdrpou ?? ''} ${textSample}`,
-        doc.title
-      );
-      if (!extracted.documentNumber && doc.documentNumber) {
-        extracted.documentNumber = doc.documentNumber;
-      }
-      if (!extracted.counterpartyEdrpou && doc.counterpartyEdrpou) {
-        extracted.counterpartyEdrpou = doc.counterpartyEdrpou;
-      }
-      if (!extracted.amountUah && doc.amountUah !== undefined) {
-        extracted.amountUah = doc.amountUah;
-      }
+      const textSample = buffer
+        ? isMultimodal
+          ? ''
+          : buffer.toString('utf8').slice(0, 200_000)
+        : doc.title;
+      const baseText = `${doc.title} ${doc.documentNumber ?? ''} ${doc.counterpartyName ?? ''} ${doc.counterpartyEdrpou ?? ''} ${textSample}`;
+      const heuristic = extractStructuredOcrFromText(baseText, doc.title);
+      const normalized = normalizeVaultOcrFields(heuristic as unknown as Record<string, unknown>, {
+        documentNumber: doc.documentNumber,
+        documentDateIso: doc.documentDateIso,
+        counterpartyName: doc.counterpartyName,
+        counterpartyEdrpou: doc.counterpartyEdrpou,
+        amountUah: doc.amountUah,
+        title: doc.title,
+      });
+      extracted = {
+        ...normalized,
+        confidencePct: fallbackReason ? Math.min(heuristic.confidencePct, 74) : heuristic.confidencePct,
+        engine:
+          !isMultimodal && textSample.trim().startsWith('<')
+            ? 'xml_parser'
+            : heuristic.engine,
+        fallbackReason,
+        extractedAtIso: new Date().toISOString(),
+      };
     }
 
     const ocrText = [
@@ -2292,14 +2423,27 @@ export class DocumentVaultService {
       .filter(Boolean)
       .join(' ');
 
+    const shouldApply = Boolean(options?.applyMetadata);
+    extracted.appliedToDocument = shouldApply;
+
     doc.ocrStatus = 'completed';
+    doc.ocrError = undefined;
     doc.ocrExtracted = extracted;
     doc.ocrText = ocrText;
-    if (!doc.counterpartyEdrpou && extracted.counterpartyEdrpou) {
-      doc.counterpartyEdrpou = extracted.counterpartyEdrpou;
-    }
-    if (!doc.documentNumber && extracted.documentNumber) {
-      doc.documentNumber = extracted.documentNumber;
+
+    if (shouldApply) {
+      if (extracted.documentDateIso) doc.documentDateIso = extracted.documentDateIso;
+      if (extracted.counterpartyName) doc.counterpartyName = extracted.counterpartyName;
+      if (extracted.counterpartyEdrpou) doc.counterpartyEdrpou = extracted.counterpartyEdrpou;
+      if (extracted.documentNumber) doc.documentNumber = extracted.documentNumber;
+      if (typeof extracted.amountUah === 'number') doc.amountUah = extracted.amountUah;
+    } else {
+      if (!doc.counterpartyEdrpou && extracted.counterpartyEdrpou) {
+        doc.counterpartyEdrpou = extracted.counterpartyEdrpou;
+      }
+      if (!doc.documentNumber && extracted.documentNumber) {
+        doc.documentNumber = extracted.documentNumber;
+      }
     }
 
     await updateVaultDocumentOcrPg({
@@ -2307,10 +2451,12 @@ export class DocumentVaultService {
       ocrStatus: 'completed',
       ocrText,
       ocrExtracted: extracted,
+      documentDateIso: extracted.documentDateIso,
       counterpartyEdrpou: extracted.counterpartyEdrpou,
       counterpartyName: extracted.counterpartyName,
       documentNumber: extracted.documentNumber,
       amountUah: extracted.amountUah,
+      overwriteMetadata: shouldApply,
     }).catch(() => {});
 
     await this.recordAudit({
@@ -2318,7 +2464,64 @@ export class DocumentVaultService {
       actor,
       action: 'ocr_extract',
       ipAddress,
-      details: `OCR (${extracted.engine}) · УКТ ЗЕД: ${extracted.uktzedCodes.join(', ') || '—'}`,
+      details: `OCR (${extracted.engine}${extracted.modelUsed ? ` · ${extracted.modelUsed}` : ''})${
+        extracted.fallbackReason ? ' [fallback]' : ''
+      }${shouldApply ? ' [реквізити застосовано]' : ''} · УКТ ЗЕД: ${
+        extracted.uktzedCodes.join(', ') || '—'
+      }`,
+    });
+
+    return doc;
+  }
+
+  async applyOcrMetadataToDocument(
+    documentId: string,
+    actor: VaultAccessActor & { name: string },
+    ipAddress?: string
+  ): Promise<VaultDocumentRecord> {
+    await this.hydrateFromPostgresIfNeeded();
+    const doc = this.getDocumentById(documentId);
+    if (!doc) throw new Error('Документ не знайдено.');
+    if (!canAccessVaultDocument(actor, doc, 'ocr') && actor.classId !== 'owner') {
+      throw new Error('Застосування OCR-реквізитів доступне Бухгалтеру, Керівнику або Власнику.');
+    }
+    if (!doc.ocrExtracted) {
+      throw new Error('Спочатку виконайте OCR-розпізнавання документа.');
+    }
+
+    const ex = doc.ocrExtracted;
+    if (ex.documentDateIso) doc.documentDateIso = ex.documentDateIso;
+    if (ex.counterpartyName) doc.counterpartyName = ex.counterpartyName;
+    if (ex.counterpartyEdrpou) doc.counterpartyEdrpou = ex.counterpartyEdrpou;
+    if (ex.documentNumber) doc.documentNumber = ex.documentNumber;
+    if (typeof ex.amountUah === 'number') doc.amountUah = ex.amountUah;
+
+    doc.ocrExtracted = {
+      ...ex,
+      appliedToDocument: true,
+    };
+
+    await updateVaultDocumentOcrPg({
+      documentId: doc.id,
+      ocrStatus: doc.ocrStatus,
+      ocrText: doc.ocrText ?? '',
+      ocrExtracted: doc.ocrExtracted,
+      documentDateIso: ex.documentDateIso,
+      counterpartyEdrpou: ex.counterpartyEdrpou,
+      counterpartyName: ex.counterpartyName,
+      documentNumber: ex.documentNumber,
+      amountUah: ex.amountUah,
+      overwriteMetadata: true,
+    }).catch(() => {});
+
+    await this.recordAudit({
+      documentId: doc.id,
+      actor,
+      action: 'ocr_extract',
+      ipAddress,
+      details: `Застосовано OCR-реквізити до картки документа (№ ${ex.documentNumber ?? '—'}, ЄДРПОУ ${
+        ex.counterpartyEdrpou ?? '—'
+      })`,
     });
 
     return doc;

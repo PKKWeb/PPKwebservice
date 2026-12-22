@@ -5,6 +5,11 @@ import '@chatscope/chat-ui-kit-styles/dist/default/styles.min.css';
 import './index.css';
 import { isSimSalesPath } from './simsales/simSalesEngine.ts';
 import { ConfirmProvider } from './components/ConfirmDialog.tsx';
+import { registerSW } from 'virtual:pwa-register';
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  registerSW({ immediate: true });
+}
 
 const SimSalesPage = lazy(() =>
   import('./simsales/SimSalesPage.tsx').then((m) => ({ default: m.SimSalesPage }))

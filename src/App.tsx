@@ -138,8 +138,24 @@ import {
   updateDiscountRuleOnServer,
   updateEmployeeOnServer,
   updateFopConfigOnServer,
+  fetchNotificationPrefsFromServer,
+  saveNotificationPrefsOnServer,
+  fetchLocalePrefFromServer,
+  saveLocalePrefOnServer,
   upsertMonthlyPlanOnServer,
 } from '../security/clientAuth';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  isWithinQuietHours,
+  loadNotificationPrefs,
+  playNotificationChime,
+  saveNotificationPrefsLocal,
+  sendBrowserNotification,
+  type NotificationPreferences,
+} from './utils/notificationPrefs';
+import { LocaleProvider } from './contexts/LocaleContext';
+import { loadLocalePreference, normalizeLocale, type AppLocale } from './utils/i18n';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { isSafeDocsLibPath } from './docslib/utils/safeReturnUrl';
 import {
   addDaysIso,
@@ -163,27 +179,61 @@ import {
 } from './components/DateRangeCalendarPopover';
 import { UserProfileModal } from './components/UserProfileModal';
 import { useConfirm } from './components/ConfirmDialog';
+import { ChunkErrorBoundary, ScreenFallback } from './components/ChunkFallback';
 import { HomeScreen } from './screens/HomeScreen';
-import { OrdersScreen } from './screens/OrdersScreen';
-import { OrderDetailScreen } from './screens/OrderDetailScreen';
-import { TransfersScreen } from './screens/TransfersScreen';
-import { ChatsScreen } from './screens/ChatsScreen';
-import { WarehouseScreen } from './screens/WarehouseScreen';
-import { PosScreen } from './screens/PosScreen';
-import { DiscountsScreen } from './screens/DiscountsScreen';
-import { FinanceScreen } from './screens/FinanceScreen';
-import { VaultScreen } from './screens/VaultScreen';
-import { StaffScreen } from './screens/StaffScreen';
-import { TasksScreen } from './screens/TasksScreen';
-import { AssistantScreen } from './screens/AssistantScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
 import { LoginScreen } from './screens/LoginScreen';
-import {
-  ClientsScreen,
-  ErrorsScreen,
-  ProductsScreen,
-  TrashScreen,
-} from './screens/ClientsAndCatalogScreens';
+
+const OrdersScreen = lazy(() =>
+  import('./screens/OrdersScreen').then((m) => ({ default: m.OrdersScreen }))
+);
+const OrderDetailScreen = lazy(() =>
+  import('./screens/OrderDetailScreen').then((m) => ({ default: m.OrderDetailScreen }))
+);
+const TransfersScreen = lazy(() =>
+  import('./screens/TransfersScreen').then((m) => ({ default: m.TransfersScreen }))
+);
+const ChatsScreen = lazy(() =>
+  import('./screens/ChatsScreen').then((m) => ({ default: m.ChatsScreen }))
+);
+const WarehouseScreen = lazy(() =>
+  import('./screens/WarehouseScreen').then((m) => ({ default: m.WarehouseScreen }))
+);
+const PosScreen = lazy(() =>
+  import('./screens/PosScreen').then((m) => ({ default: m.PosScreen }))
+);
+const DiscountsScreen = lazy(() =>
+  import('./screens/DiscountsScreen').then((m) => ({ default: m.DiscountsScreen }))
+);
+const FinanceScreen = lazy(() =>
+  import('./screens/FinanceScreen').then((m) => ({ default: m.FinanceScreen }))
+);
+const VaultScreen = lazy(() =>
+  import('./screens/VaultScreen').then((m) => ({ default: m.VaultScreen }))
+);
+const StaffScreen = lazy(() =>
+  import('./screens/StaffScreen').then((m) => ({ default: m.StaffScreen }))
+);
+const TasksScreen = lazy(() =>
+  import('./screens/TasksScreen').then((m) => ({ default: m.TasksScreen }))
+);
+const AssistantScreen = lazy(() =>
+  import('./screens/AssistantScreen').then((m) => ({ default: m.AssistantScreen }))
+);
+const SettingsScreen = lazy(() =>
+  import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen }))
+);
+const ClientsScreen = lazy(() =>
+  import('./screens/ClientsAndCatalogScreens').then((m) => ({ default: m.ClientsScreen }))
+);
+const ErrorsScreen = lazy(() =>
+  import('./screens/ClientsAndCatalogScreens').then((m) => ({ default: m.ErrorsScreen }))
+);
+const ProductsScreen = lazy(() =>
+  import('./screens/ClientsAndCatalogScreens').then((m) => ({ default: m.ProductsScreen }))
+);
+const TrashScreen = lazy(() =>
+  import('./screens/ClientsAndCatalogScreens').then((m) => ({ default: m.TrashScreen }))
+);
 
 const POS_STORAGE_KEY = 'pinta_pos_receipts_v2';
 const THEME_STORAGE_KEY = 'pinta_dark_mode_v1';
@@ -279,6 +329,10 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>(() => ({
+    ...DEFAULT_NOTIFICATION_PREFS,
+  }));
+  const [localePref, setLocalePref] = useState<AppLocale>(() => loadLocalePreference('default'));
 
   // Domain state
   const [dashboardPeriod, setDashboardPeriod] = useState<DashboardPeriod>('quarter');
@@ -423,9 +477,82 @@ export default function App() {
   const currentEmployeeAssistantConvs =
     assistantsByEmployee[userProfile.employeeId] ?? assistantsByEmployee['emp-1'] ?? [];
 
+  useEffect(() => {
+    const empId = userProfile.employeeId || 'default';
+    setNotificationPrefs(loadNotificationPrefs(empId));
+    setLocalePref(loadLocalePreference(empId));
+    if (!authUser) return;
+    let cancelled = false;
+    void fetchNotificationPrefsFromServer().then((serverPrefs) => {
+      if (cancelled || !serverPrefs) return;
+      setNotificationPrefs(serverPrefs);
+      saveNotificationPrefsLocal(empId, serverPrefs);
+    });
+    void fetchLocalePrefFromServer().then((serverLocale) => {
+      if (cancelled || !serverLocale) return;
+      setLocalePref(normalizeLocale(serverLocale));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userProfile.employeeId, authUser]);
+
+  const handlePersistLocaleRemote = useCallback(
+    async (nextLocale: AppLocale): Promise<boolean> => {
+      const normalized = normalizeLocale(nextLocale);
+      setLocalePref(normalized);
+      if (!authUser) return false;
+      const res = await saveLocalePrefOnServer(normalized);
+      return res.ok;
+    },
+    [authUser]
+  );
+
+  const handleSaveNotificationPrefs = useCallback(
+    async (
+      next: Omit<NotificationPreferences, 'updatedAtIso'>
+    ): Promise<{ ok: boolean; message: string; data?: NotificationPreferences }> => {
+      const empId = userProfile.employeeId || 'default';
+      const localRecord: NotificationPreferences = {
+        ...next,
+        updatedAtIso: new Date().toISOString(),
+      };
+      setNotificationPrefs(localRecord);
+      saveNotificationPrefsLocal(empId, localRecord);
+      const res = await saveNotificationPrefsOnServer(next);
+      if (res.ok) {
+        setNotificationPrefs(res.data);
+        saveNotificationPrefsLocal(empId, res.data);
+        return { ok: true, message: 'Налаштування сповіщень збережено на сервері', data: res.data };
+      }
+      return {
+        ok: true,
+        message: `Збережено локально (${res.message})`,
+        data: localRecord,
+      };
+    },
+    [userProfile.employeeId]
+  );
+
+  const notificationPrefsRef = useRef<NotificationPreferences>(notificationPrefs);
+  useEffect(() => {
+    notificationPrefsRef.current = notificationPrefs;
+  }, [notificationPrefs]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2800);
+    const prefs = notificationPrefsRef.current;
+    const lower = msg.toLowerCase();
+    const isErr = lower.includes('помилк') || lower.includes('заборонен') || lower.includes('не вдалося');
+    if (prefs.soundEnabled && !isWithinQuietHours(prefs)) {
+      if (isErr || lower.includes('створено') || lower.includes('прийнято')) {
+        playNotificationChime(prefs.soundVolume, isErr ? 'warning' : 'info');
+      }
+    }
+    if (isErr && prefs.notifySystemError) {
+      sendBrowserNotification('Пивна Кают Компанія — Помилка', msg, prefs, { tag: 'pkk-error' });
+    }
   }, []);
 
   useEffect(() => {
@@ -2451,6 +2578,11 @@ export default function App() {
   const isFixedWorkspace = effectiveScreen === 'chats' || effectiveScreen === 'assistant';
 
   return (
+    <LocaleProvider
+      employeeId={userProfile.employeeId}
+      initialLocale={localePref}
+      onPersistRemote={handlePersistLocaleRemote}
+    >
     <div className="emerald-shell-canvas h-screen overflow-hidden flex p-3 min-[860px]:p-[16px]">
       <Sidebar
         activeScreen={effectiveScreen}
@@ -2610,6 +2742,8 @@ export default function App() {
               : 'flex-1 min-h-0 overflow-y-auto thin-scroll px-4 pt-4 pb-28 min-[860px]:px-7 min-[860px]:py-5 min-[860px]:pb-16'
           }
         >
+        <ChunkErrorBoundary key={effectiveScreen}>
+        <Suspense fallback={<ScreenFallback />}>
         {effectiveScreen === 'home' && (
           <HomeScreen
             period={dashboardPeriod}
@@ -3070,6 +3204,8 @@ export default function App() {
             productsCount={products.length}
             canResetErpData={userProfile.classId === 'owner'}
             onResetErpData={handleResetErpData}
+            notificationPrefs={notificationPrefs}
+            onSaveNotificationPrefs={handleSaveNotificationPrefs}
           />
         )}
 
@@ -3095,6 +3231,8 @@ export default function App() {
             onEmptyTrash={() => void handleEmptyTrash()}
           />
         )}
+        </Suspense>
+        </ChunkErrorBoundary>
         </div>
       </main>
 
@@ -3152,6 +3290,8 @@ export default function App() {
           </button>
         )}
 
+      <OfflineIndicator />
+
       {/* Subtle Toast */}
       {toast && (
         <div
@@ -3166,5 +3306,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </LocaleProvider>
   );
 }

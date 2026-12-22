@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Archive,
+  Check,
   CheckCircle2,
   Cloud,
   Database,
@@ -13,6 +14,7 @@ import {
   FolderArchive,
   FolderOpen,
   History,
+  Loader2,
   Lock,
   RefreshCw,
   ScanText,
@@ -21,6 +23,7 @@ import {
   Sparkles,
   Upload,
   X,
+  XCircle,
   AlertTriangle,
 } from 'lucide-react';
 import type {
@@ -38,6 +41,8 @@ import {
   buildDpsBundleChecklist,
   canAccessVaultCategory,
   canAccessVaultDocument,
+  getOcrEngineLabelUk,
+  isSupportedOcrMimeType,
   resolveLocationLabelFromVaultId,
   resolveVaultLocationId,
   VAULT_ALLOWED_MIME_TYPES,
@@ -47,6 +52,7 @@ import {
 import { formatDateUkFromIso, getTodayIso, addDaysIso } from '../utils/dateUtils';
 import { formatCurrencyUk } from '../utils/formatters';
 import {
+  applyVaultOcrMetadataOnServer,
   buildDpsBundleOnServer,
   downloadVaultFolderManifestFromServer,
   fetchVaultAuditLogsFromServer,
@@ -271,6 +277,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
   // Active row actions loading
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
+  const [ocrBusyDocId, setOcrBusyDocId] = useState<string | null>(null);
   const [syncingR2, setSyncingR2] = useState(false);
 
   const loadVaultData = useCallback(async () => {
@@ -406,18 +413,103 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   };
 
   const handleRunOcr = async (doc: VaultDocumentRecord) => {
+    if (!isSupportedOcrMimeType(doc.mimeType)) {
+      onNotify(
+        `Формат ${doc.mimeType || 'невідомий'} не підтримується для OCR. Доступні PDF, JPG, PNG, WEBP, XML, CSV, TXT.`
+      );
+      return;
+    }
+
+    const isVerified =
+      doc.verificationStatus === 'approved_by_owner' ||
+      doc.verificationStatus === 'verified_by_accountant';
+    const isReRun = doc.ocrStatus === 'completed' && Boolean(doc.ocrExtracted);
+
+    if (isReRun || isVerified) {
+      const ok = await confirm({
+        title: isReRun ? 'Повторно запустити OCR-аналіз?' : 'Запустити OCR на верифікованому документі?',
+        message: isReRun
+          ? 'Попередні результати OCR будуть оновлені новими даними розпізнавання. Зміна зафіксується у журналі аудиту.'
+          : 'Документ уже верифікований. Результати OCR збережуться окремо від основних реквізитів, доки ви їх явно не застосуєте.',
+        details: [
+          `Документ: ${doc.title}`,
+          `Формат: ${doc.mimeType}`,
+          `Поточний рушій: ${getOcrEngineLabelUk(doc.ocrExtracted?.engine)}`,
+          `Статус верифікації: ${formatVerificationLabel(doc.verificationStatus)}`,
+        ],
+        confirmLabel: 'Запустити OCR',
+        cancelLabel: 'Скасувати',
+        tone: isVerified ? 'warning' : 'primary',
+      });
+      if (!ok) return;
+    }
+
     setBusyDocId(doc.id);
+    setOcrBusyDocId(doc.id);
     const res = await runVaultOcrOnServer(doc.id);
     setBusyDocId(null);
+    setOcrBusyDocId(null);
     if (!res.ok) {
       onNotify(res.message);
+      void loadVaultData();
+      if (inspectDoc?.id === doc.id) {
+        const audit = await fetchVaultAuditLogsFromServer(doc.id);
+        if (audit) setInspectAuditLogs(audit);
+      }
       return;
     }
     setDocs((prev) => prev.map((d) => (d.id === doc.id ? res.data : d)));
     setInspectDoc(res.data);
     const audit = await fetchVaultAuditLogsFromServer(doc.id);
     if (audit) setInspectAuditLogs(audit);
-    onNotify(`OCR-екстракцію завершено (${res.data.ocrExtracted?.engine ?? 'xml'})`);
+    const engineLabel = getOcrEngineLabelUk(res.data.ocrExtracted?.engine);
+    const fallbackNote = res.data.ocrExtracted?.fallbackReason
+      ? ` (резервний режим: ${res.data.ocrExtracted.fallbackReason})`
+      : '';
+    onNotify(`OCR завершено: ${engineLabel}${fallbackNote}`);
+  };
+
+  const handleApplyOcrMetadata = async (doc: VaultDocumentRecord) => {
+    const ext = doc.ocrExtracted;
+    if (!ext) return;
+
+    const isVerified =
+      doc.verificationStatus === 'approved_by_owner' ||
+      doc.verificationStatus === 'verified_by_accountant';
+
+    const ok = await confirm({
+      title: 'Застосувати OCR-реквізити до документа?',
+      message:
+        'Поля картки документа будуть оновлені значеннями з останнього OCR-розпізнавання (порожні OCR-поля не затирають поточні дані).',
+      details: [
+        `Номер: ${doc.documentNumber || '—'} → ${ext.documentNumber || doc.documentNumber || '—'}`,
+        `Дата: ${doc.documentDateIso} → ${ext.documentDateIso || doc.documentDateIso}`,
+        `Контрагент: ${doc.counterpartyName || '—'} → ${ext.counterpartyName || doc.counterpartyName || '—'}`,
+        `ЄДРПОУ: ${doc.counterpartyEdrpou || '—'} → ${ext.counterpartyEdrpou || doc.counterpartyEdrpou || '—'}`,
+        `Сума: ${typeof doc.amountUah === 'number' ? formatCurrencyUk(doc.amountUah, 2) : '—'} → ${typeof ext.amountUah === 'number' ? formatCurrencyUk(ext.amountUah, 2) : typeof doc.amountUah === 'number' ? formatCurrencyUk(doc.amountUah, 2) : '—'}`,
+      ],
+      confirmLabel: 'Застосувати реквізити',
+      cancelLabel: 'Скасувати',
+      tone: isVerified ? 'warning' : 'primary',
+      requireAckCheckbox: isVerified,
+      ackLabel: 'Я підтверджую оновлення реквізитів уже верифікованого документа',
+    });
+    if (!ok) return;
+
+    setBusyDocId(doc.id);
+    setOcrBusyDocId(doc.id);
+    const res = await applyVaultOcrMetadataOnServer(doc.id);
+    setBusyDocId(null);
+    setOcrBusyDocId(null);
+    if (!res.ok) {
+      onNotify(res.message);
+      return;
+    }
+    setDocs((prev) => prev.map((d) => (d.id === doc.id ? res.data : d)));
+    if (inspectDoc?.id === doc.id) setInspectDoc(res.data);
+    const audit = await fetchVaultAuditLogsFromServer(doc.id);
+    if (audit) setInspectAuditLogs(audit);
+    onNotify(`OCR-реквізити застосовано до «${doc.title}»`);
   };
 
   const handleOpenInspect = async (doc: VaultDocumentRecord) => {
@@ -1038,7 +1130,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     canAccessVaultDocument(actor, doc, 'verify') &&
                     doc.verificationStatus !== 'approved_by_owner';
                   const canRunOcr = canAccessVaultDocument(actor, doc, 'ocr');
+                  const ocrSupported = isSupportedOcrMimeType(doc.mimeType);
                   const isBusy = busyDocId === doc.id;
+                  const isOcrBusy = ocrBusyDocId === doc.id;
                   const meta = VAULT_CATEGORY_META[doc.docCategory];
 
                   return (
@@ -1130,15 +1224,54 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                             {formatVerificationLabel(doc.verificationStatus)}
                           </div>
 
-                          {doc.ocrStatus === 'completed' && doc.ocrExtracted ? (
-                            <div className="text-[11.5px] text-[#004B9B] dark:text-[#7CD4F8]">
-                              OCR OK
-                              {doc.ocrExtracted.uktzedCodes.length > 0
-                                ? ` · УКТ ЗЕД ${doc.ocrExtracted.uktzedCodes.join(', ')}`
-                                : ''}
+                          {isOcrBusy ? (
+                            <div className="text-[11.5px] font-medium text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center gap-1">
+                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                              Аналіз OCR…
+                            </div>
+                          ) : doc.ocrStatus === 'completed' && doc.ocrExtracted ? (
+                            <div className="space-y-0.5">
+                              <div className="text-[11.5px] text-[#004B9B] dark:text-[#7CD4F8] inline-flex flex-wrap items-center gap-1">
+                                <span className="font-semibold">OCR OK</span>
+                                <span className="text-[#5D6475] dark:text-[#B8C5D9]">
+                                  ·{' '}
+                                  {doc.ocrExtracted.engine === 'gemini_vision'
+                                    ? 'Gemini AI'
+                                    : doc.ocrExtracted.engine === 'xml_parser'
+                                    ? 'XML'
+                                    : 'Евристика'}
+                                </span>
+                                {doc.ocrExtracted.hasExciseGoods && (
+                                  <span className="text-[#B45309] dark:text-[#FBBF24] font-medium">
+                                    · Акциз
+                                  </span>
+                                )}
+                              </div>
+                              {doc.ocrExtracted.uktzedCodes.length > 0 && (
+                                <div className="text-[11px] font-mono text-[#6C788C] dark:text-[#96A8C2]">
+                                  УКТ ЗЕД {doc.ocrExtracted.uktzedCodes.join(', ')}
+                                </div>
+                              )}
+                              {doc.ocrExtracted.fallbackReason && (
+                                <div
+                                  className="text-[10.5px] text-[#B45309] dark:text-[#FBBF24] inline-flex items-center gap-1"
+                                  title={doc.ocrExtracted.fallbackReason}
+                                >
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  Резервний режим
+                                </div>
+                              )}
+                            </div>
+                          ) : doc.ocrStatus === 'failed' ? (
+                            <div
+                              className="text-[11.5px] font-medium text-[#D93829] dark:text-[#FCA5A5] inline-flex items-center gap-1"
+                              title={doc.ocrError || 'Помилка OCR-обробки'}
+                            >
+                              <XCircle className="w-3 h-3 shrink-0" />
+                              OCR помилка
                             </div>
                           ) : (
-                            <div className="text-[11.5px] text-[#8A91A3]">
+                            <div className="text-[11.5px] text-[#8A91A3] dark:text-[#94A3B8]">
                               OCR: {doc.ocrStatus === 'pending' ? 'очікує' : 'не виконано'}
                             </div>
                           )}
@@ -1175,14 +1308,22 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                           {canRunOcr && (
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || isOcrBusy || !ocrSupported}
                               data-testid={`vault-ocr-${doc.id}`}
                               onClick={() => void handleRunOcr(doc)}
-                              className="h-8 px-2.5 rounded-[10px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-white dark:hover:bg-white/15 disabled:opacity-50"
-                              title="Екстрагувати ЄДРПОУ, номер, суму та УКТ ЗЕД"
+                              className="h-8 px-2.5 rounded-[10px] bg-white/90 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-white dark:hover:bg-white/15 disabled:opacity-50 disabled:cursor-not-allowed"
+                              title={
+                                ocrSupported
+                                  ? 'Екстрагувати номер, дату, ЄДРПОУ, суму та УКТ ЗЕД'
+                                  : `Формат ${doc.mimeType} не підтримується для OCR`
+                              }
                             >
-                              <ScanText className="w-3 h-3 shrink-0" />
-                              OCR
+                              {isOcrBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                              ) : (
+                                <ScanText className="w-3 h-3 shrink-0" />
+                              )}
+                              {isOcrBusy ? 'Аналіз…' : 'OCR'}
                             </button>
                           )}
 
@@ -1672,60 +1813,201 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               </div>
 
               {/* OCR Metadata Block */}
-              <div className="rounded-[16px] bg-white/80 dark:bg-white/8 border border-black/8 dark:border-white/12 p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-bold text-[#12141A] dark:text-white inline-flex items-center gap-1.5">
-                    <ScanText className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8]" />
-                    OCR та структуровані реквізити (Етап 2)
+              <div
+                aria-busy={ocrBusyDocId === inspectDoc.id}
+                className="rounded-[16px] bg-white/85 dark:bg-white/8 border border-black/10 dark:border-white/12 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-bold text-[#12141A] dark:text-white inline-flex items-center gap-1.5 min-w-0">
+                    <ScanText className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8] shrink-0" />
+                    OCR та структуровані реквізити
                   </span>
                   {canAccessVaultDocument(actor, inspectDoc, 'ocr') && (
-                    <button
-                      type="button"
-                      onClick={() => void handleRunOcr(inspectDoc)}
-                      className="text-[12px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] hover:underline cursor-pointer"
-                    >
-                      Перерахувати OCR
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {inspectDoc.ocrExtracted && !inspectDoc.ocrExtracted.appliedToDocument && (
+                        <button
+                          type="button"
+                          disabled={ocrBusyDocId === inspectDoc.id || busyDocId === inspectDoc.id}
+                          data-testid="vault-ocr-apply-btn"
+                          onClick={() => void handleApplyOcrMetadata(inspectDoc)}
+                          className="h-7 px-2.5 rounded-[8px] bg-[#004B9B] hover:bg-[#063B7A] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <Check className="w-3 h-3 shrink-0" />
+                          Застосувати реквізити
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={
+                          ocrBusyDocId === inspectDoc.id ||
+                          busyDocId === inspectDoc.id ||
+                          !isSupportedOcrMimeType(inspectDoc.mimeType)
+                        }
+                        data-testid="vault-ocr-rerun-btn"
+                        onClick={() => void handleRunOcr(inspectDoc)}
+                        className="h-7 px-2.5 rounded-[8px] bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#004B9B] dark:text-[#7CD4F8] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-black/5 dark:hover:bg-white/15 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {ocrBusyDocId === inspectDoc.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                        ) : (
+                          <RefreshCw className="w-3 h-3 shrink-0" />
+                        )}
+                        {ocrBusyDocId === inspectDoc.id ? 'Розпізнавання…' : 'Перерахувати OCR'}
+                      </button>
+                    </div>
                   )}
                 </div>
+
+                {!isSupportedOcrMimeType(inspectDoc.mimeType) && (
+                  <div className="rounded-[12px] bg-[#FEF3C7] dark:bg-[#78350F]/30 border border-[#F59E0B]/30 px-3 py-2 text-[11.5px] text-[#92400E] dark:text-[#FDE68A] flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Формат <strong className="font-mono">{inspectDoc.mimeType}</strong> не
+                      підтримується для OCR. Завантажте PDF, JPG, PNG, WEBP, XML, CSV або TXT.
+                    </span>
+                  </div>
+                )}
+
+                {(inspectDoc.ocrStatus === 'failed' || inspectDoc.ocrError) && (
+                  <div
+                    data-testid="vault-ocr-error-banner"
+                    className="rounded-[12px] bg-[#FEE2E2] dark:bg-[#7F1D1D]/30 border border-[#EF4444]/30 px-3 py-2 text-[12px] text-[#991B1B] dark:text-[#FCA5A5] flex items-start gap-2 break-words"
+                  >
+                    <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="font-semibold">Помилка OCR-обробки</div>
+                      <div className="text-[11.5px] opacity-90">
+                        {inspectDoc.ocrError || 'Не вдалося розпізнати вміст документа.'}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {inspectDoc.ocrExtracted?.fallbackReason && (
+                  <div
+                    data-testid="vault-ocr-fallback-banner"
+                    className="rounded-[12px] bg-[#FEF3C7] dark:bg-[#78350F]/30 border border-[#F59E0B]/30 px-3 py-2 text-[11.5px] text-[#92400E] dark:text-[#FDE68A] flex items-start gap-2 break-words"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <strong>Резервний режим:</strong> {inspectDoc.ocrExtracted.fallbackReason}
+                    </div>
+                  </div>
+                )}
+
                 {inspectDoc.ocrExtracted ? (
-                  <div className="grid grid-cols-2 gap-2 text-[12px]">
-                    <div>
-                      <span className="text-[#8A91A3]">Номер:</span>{' '}
-                      <strong className="text-[#12141A] dark:text-white">
-                        {inspectDoc.ocrExtracted.documentNumber ?? '—'}
-                      </strong>
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                      <div className="text-[#5D6475] dark:text-[#B8C5D9] min-w-0 break-words">
+                        Рушій:{' '}
+                        <strong className="text-[#12141A] dark:text-white">
+                          {getOcrEngineLabelUk(inspectDoc.ocrExtracted.engine)}
+                        </strong>
+                        {inspectDoc.ocrExtracted.modelUsed && (
+                          <span className="font-mono text-[11px] text-[#6C788C] dark:text-[#96A8C2]">
+                            {' '}
+                            ({inspectDoc.ocrExtracted.modelUsed})
+                          </span>
+                        )}
+                      </div>
+                      {inspectDoc.ocrExtracted.appliedToDocument && (
+                        <span className="text-[#166534] dark:text-[#6EE091] font-semibold inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          Застосовано до документа
+                        </span>
+                      )}
                     </div>
-                    <div>
-                      <span className="text-[#8A91A3]">ЄДРПОУ:</span>{' '}
-                      <strong className="font-mono text-[#12141A] dark:text-white">
-                        {inspectDoc.ocrExtracted.counterpartyEdrpou ?? '—'}
-                      </strong>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[12px]">
+                      <div className="min-w-0 break-words">
+                        <span className="text-[#6C788C] dark:text-[#96A8C2]">Номер:</span>{' '}
+                        <strong className="text-[#12141A] dark:text-white">
+                          {inspectDoc.ocrExtracted.documentNumber ?? '—'}
+                        </strong>
+                      </div>
+                      <div className="min-w-0 break-words">
+                        <span className="text-[#6C788C] dark:text-[#96A8C2]">Дата документа:</span>{' '}
+                        <strong className="tabular-nums text-[#12141A] dark:text-white">
+                          {inspectDoc.ocrExtracted.documentDateIso
+                            ? formatDateUkFromIso(inspectDoc.ocrExtracted.documentDateIso)
+                            : '—'}
+                        </strong>
+                      </div>
+                      <div className="min-w-0 break-words">
+                        <span className="text-[#6C788C] dark:text-[#96A8C2]">Контрагент:</span>{' '}
+                        <strong className="text-[#12141A] dark:text-white">
+                          {inspectDoc.ocrExtracted.counterpartyName ?? '—'}
+                        </strong>
+                      </div>
+                      <div className="min-w-0 break-words">
+                        <span className="text-[#6C788C] dark:text-[#96A8C2]">ЄДРПОУ:</span>{' '}
+                        <strong className="font-mono text-[#12141A] dark:text-white">
+                          {inspectDoc.ocrExtracted.counterpartyEdrpou ?? '—'}
+                        </strong>
+                      </div>
+                      <div className="min-w-0 break-words">
+                        <span className="text-[#6C788C] dark:text-[#96A8C2]">Сума:</span>{' '}
+                        <strong className="tabular-nums text-[#12141A] dark:text-white">
+                          {typeof inspectDoc.ocrExtracted.amountUah === 'number'
+                            ? formatCurrencyUk(inspectDoc.ocrExtracted.amountUah, 2)
+                            : '—'}
+                        </strong>
+                      </div>
+                      <div className="min-w-0 break-words">
+                        <span className="text-[#6C788C] dark:text-[#96A8C2]">Підакцизний:</span>{' '}
+                        <strong
+                          className={
+                            inspectDoc.ocrExtracted.hasExciseGoods
+                              ? 'text-[#B45309] dark:text-[#FBBF24]'
+                              : 'text-[#12141A] dark:text-white'
+                          }
+                        >
+                          {inspectDoc.ocrExtracted.hasExciseGoods ? 'Підакцизний товар' : 'Непідакцизний'}
+                        </strong>
+                      </div>
+                      <div className="sm:col-span-2 min-w-0 break-words">
+                        <span className="text-[#6C788C] dark:text-[#96A8C2]">Коди УКТ ЗЕД:</span>{' '}
+                        <strong className="font-mono text-[#12141A] dark:text-white">
+                          {inspectDoc.ocrExtracted.uktzedCodes.length > 0
+                            ? inspectDoc.ocrExtracted.uktzedCodes.join(', ')
+                            : 'Немає'}
+                        </strong>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[#8A91A3]">Сума:</span>{' '}
-                      <strong className="tabular-nums text-[#12141A] dark:text-white">
-                        {typeof inspectDoc.ocrExtracted.amountUah === 'number'
-                          ? formatCurrencyUk(inspectDoc.ocrExtracted.amountUah, 2)
-                          : '—'}
-                      </strong>
+
+                    {/* Confidence bar */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-[#5D6475] dark:text-[#B8C5D9]">
+                        <span>Точність розпізнавання</span>
+                        <span className="font-semibold tabular-nums text-[#12141A] dark:text-white">
+                          {Math.max(0, Math.min(100, inspectDoc.ocrExtracted.confidencePct))}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-black/8 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            inspectDoc.ocrExtracted.confidencePct >= 80
+                              ? 'bg-[#2C7B45] dark:bg-[#4ADE80]'
+                              : inspectDoc.ocrExtracted.confidencePct >= 50
+                              ? 'bg-[#D97706] dark:bg-[#FBBF24]'
+                              : 'bg-[#D93829] dark:bg-[#F87171]'
+                          }`}
+                          style={{
+                            width: `${Math.max(0, Math.min(100, inspectDoc.ocrExtracted.confidencePct))}%`,
+                          }}
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[#8A91A3]">Коди УКТ ЗЕД:</span>{' '}
-                      <strong className="font-mono text-[#12141A] dark:text-white">
-                        {inspectDoc.ocrExtracted.uktzedCodes.length > 0
-                          ? inspectDoc.ocrExtracted.uktzedCodes.join(', ')
-                          : 'Немає'}
-                      </strong>
-                    </div>
-                    <div className="col-span-2 text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9]">
-                      {inspectDoc.ocrExtracted.rawSummary} (точність{' '}
-                      {inspectDoc.ocrExtracted.confidencePct}%)
+
+                    <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] break-words border-t border-black/6 dark:border-white/10 pt-2">
+                      {inspectDoc.ocrExtracted.rawSummary}
                     </div>
                   </div>
                 ) : (
-                  <div className="text-[12px] text-[#8A91A3]">
-                    OCR-метадані ще не сформовано.
+                  <div className="text-[12px] text-[#6C788C] dark:text-[#96A8C2]">
+                    {ocrBusyDocId === inspectDoc.id
+                      ? 'Виконується розпізнавання документа…'
+                      : 'OCR-метадані ще не сформовано.'}
                   </div>
                 )}
               </div>

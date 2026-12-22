@@ -2812,7 +2812,7 @@ ${envSnapshotText}${wsSnapshotText}
         }
         const actor = resolveVaultActor(session);
         const docId = String(req.params.id ?? '').trim();
-        const doc = documentVaultService.getDocumentById(docId);
+        const doc = await documentVaultService.getDocumentByIdAsync(docId);
         if (!doc) {
           throw new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено в каталозі.');
         }
@@ -2874,7 +2874,7 @@ ${envSnapshotText}${wsSnapshotText}
         }
         const actor = resolveVaultActor(session);
         const docId = String(req.params.id ?? '').trim();
-        const doc = documentVaultService.getDocumentById(docId);
+        const doc = await documentVaultService.getDocumentByIdAsync(docId);
         if (!doc) {
           throw new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.');
         }
@@ -2925,7 +2925,7 @@ ${envSnapshotText}${wsSnapshotText}
         }
         const actor = resolveVaultActor(session);
         const docId = String(req.params.id ?? '').trim();
-        const doc = documentVaultService.getDocumentById(docId);
+        const doc = await documentVaultService.getDocumentByIdAsync(docId);
         if (!doc) {
           throw new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.');
         }
@@ -2936,7 +2936,43 @@ ${envSnapshotText}${wsSnapshotText}
             'Запуск OCR-розпізнавання доступний Бухгалтеру, Керівнику або Власнику.'
           );
         }
-        const updated = await documentVaultService.runOcrExtraction(docId, actor, req.ip);
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+          applyMetadata?: unknown;
+        };
+        const applyMetadata = body.applyMetadata === true;
+        const updated = await documentVaultService.runOcrExtraction(docId, actor, req.ip, {
+          applyMetadata,
+        });
+        return res.json({ ok: true, data: updated });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  app.post(
+    '/api/vault/documents/:id/ocr/apply',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const docId = String(req.params.id ?? '').trim();
+        const doc = await documentVaultService.getDocumentByIdAsync(docId);
+        if (!doc) {
+          throw new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.');
+        }
+        if (!canAccessVaultDocument(actor, doc, 'ocr') && session.classId !== 'owner') {
+          throw new AppSecurityError(
+            403,
+            'FORBIDDEN_VAULT_OCR',
+            'Застосування OCR-реквізитів доступне Бухгалтеру, Керівнику або Власнику.'
+          );
+        }
+        const updated = await documentVaultService.applyOcrMetadataToDocument(docId, actor, req.ip);
         return res.json({ ok: true, data: updated });
       } catch (error) {
         next(error);
@@ -2955,7 +2991,7 @@ ${envSnapshotText}${wsSnapshotText}
         }
         const actor = resolveVaultActor(session);
         const docId = String(req.params.id ?? '').trim();
-        const doc = documentVaultService.getDocumentById(docId);
+        const doc = await documentVaultService.getDocumentByIdAsync(docId);
         if (!doc) {
           throw new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.');
         }
@@ -2978,29 +3014,35 @@ ${envSnapshotText}${wsSnapshotText}
   app.delete(
     '/api/vault/documents/:id',
     requireAuthSession,
-    (req: AuthenticatedRequest, _res, next) => {
-      const doc = documentVaultService.getDocumentById(String(req.params.id ?? '').trim());
-      if (!doc) {
-        next(new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.'));
-        return;
-      }
-      if (doc.isWormLocked) {
+    async (req: AuthenticatedRequest, _res, next) => {
+      try {
+        const doc = await documentVaultService.getDocumentByIdAsync(
+          String(req.params.id ?? '').trim()
+        );
+        if (!doc) {
+          next(new AppSecurityError(404, 'DOCUMENT_NOT_FOUND', 'Документ не знайдено.'));
+          return;
+        }
+        if (doc.isWormLocked) {
+          next(
+            new AppSecurityError(
+              403,
+              'WORM_IMMUTABLE_RETENTION',
+              `Документ захищений режимом WORM (${doc.wormLockMode}) на R2 до ${doc.retentionUntilIso}. Видалення суворо заборонено.`
+            )
+          );
+          return;
+        }
         next(
           new AppSecurityError(
             403,
-            'WORM_IMMUTABLE_RETENTION',
-            `Документ захищений режимом WORM (${doc.wormLockMode}) на R2 до ${doc.retentionUntilIso}. Видалення суворо заборонено.`
+            'VAULT_ARCHIVE_ONLY',
+            'Файли електронного архіву зберігаються у режимі постійного журналу; ручне видалення вимкнено.'
           )
         );
-        return;
+      } catch (error) {
+        next(error);
       }
-      next(
-        new AppSecurityError(
-          403,
-          'VAULT_ARCHIVE_ONLY',
-          'Файли електронного архіву зберігаються у режимі постійного журналу; ручне видалення вимкнено.'
-        )
-      );
     }
   );
 
@@ -3261,6 +3303,113 @@ ${envSnapshotText}${wsSnapshotText}
       );
     }
   });
+
+  const notificationPrefsByEmployee = new Map<string, Record<string, unknown>>();
+  const HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  app.get(
+    '/api/erp/preferences/notifications',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res) => {
+      const session = req.authSession;
+      if (!session) {
+        return res.status(401).json({ ok: false, message: 'Потрібна авторизація співробітника.' });
+      }
+      const saved = notificationPrefsByEmployee.get(session.employeeId) ?? null;
+      return res.json({ ok: true, data: saved });
+    }
+  );
+
+  app.put(
+    '/api/erp/preferences/notifications',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const body = validateStrictObject<{
+          browserPushEnabled: boolean;
+          soundEnabled: boolean;
+          soundVolume: number;
+          quietHoursEnabled: boolean;
+          quietStart: string;
+          quietEnd: string;
+          notifyNewOrder: boolean;
+          notifyChatMessage: boolean;
+          notifySystemError: boolean;
+          notifyDailyReport: boolean;
+          syncTelegramStock: boolean;
+          offlineReceiptCache: boolean;
+        }>(req.body, {
+          browserPushEnabled: { type: 'boolean', required: true },
+          soundEnabled: { type: 'boolean', required: true },
+          soundVolume: { type: 'number', required: true, min: 0, max: 100 },
+          quietHoursEnabled: { type: 'boolean', required: true },
+          quietStart: { type: 'string', required: true, minLength: 5, maxLength: 5 },
+          quietEnd: { type: 'string', required: true, minLength: 5, maxLength: 5 },
+          notifyNewOrder: { type: 'boolean', required: true },
+          notifyChatMessage: { type: 'boolean', required: true },
+          notifySystemError: { type: 'boolean', required: true },
+          notifyDailyReport: { type: 'boolean', required: true },
+          syncTelegramStock: { type: 'boolean', required: true },
+          offlineReceiptCache: { type: 'boolean', required: true },
+        });
+        if (!HHMM_REGEX.test(body.quietStart) || !HHMM_REGEX.test(body.quietEnd)) {
+          throw new AppSecurityError(
+            400,
+            'INVALID_QUIET_HOURS',
+            'Вкажіть коректний час тихих годин у форматі HH:MM (наприклад, 20:00 та 08:00).'
+          );
+        }
+        const normalized = {
+          ...body,
+          soundVolume: Math.round(body.soundVolume),
+          updatedAtIso: new Date().toISOString(),
+        };
+        notificationPrefsByEmployee.set(session.employeeId, normalized);
+        return res.json({ ok: true, data: normalized });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  const localePrefsByEmployee = new Map<string, 'uk' | 'en'>();
+
+  app.get(
+    '/api/erp/preferences/locale',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res) => {
+      const session = req.authSession;
+      if (!session) {
+        return res.status(401).json({ ok: false, message: 'Потрібна авторизація співробітника.' });
+      }
+      const saved = localePrefsByEmployee.get(session.employeeId) ?? null;
+      return res.json({ ok: true, data: saved ? { locale: saved } : null });
+    }
+  );
+
+  app.put(
+    '/api/erp/preferences/locale',
+    requireAuthSession,
+    (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const body = validateStrictObject<{ locale: 'uk' | 'en' }>(req.body, {
+          locale: { type: 'enum', required: true, values: ['uk', 'en'] },
+        });
+        localePrefsByEmployee.set(session.employeeId, body.locale);
+        return res.json({ ok: true, data: { locale: body.locale } });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   app.use(apiPrefixes, (_req, _res, next) => {
     next(new AppSecurityError(404, 'API_ROUTE_NOT_FOUND', 'Маршрут API не знайдено.'));

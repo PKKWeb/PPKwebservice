@@ -30,6 +30,7 @@ import type { EmployeeClassId, NavScreenId } from '../types/crm';
 import { getOrderedMainNavIds } from '../utils/businessLogic';
 import { registerTrashDropButton, useTrashDropState } from '../utils/trashDropZone';
 import { BrandLogo } from './BrandLogo';
+import { useLocale } from '../contexts/LocaleContext';
 
 export type SidebarNavKey = NavScreenId | 'shipments';
 
@@ -88,24 +89,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenProfile,
   onLogout,
 }) => {
+  const { locale, setLocale, t } = useLocale();
+  const nextLocale = locale === 'uk' ? 'en' : 'uk';
+
   const mainNavMap: Record<NavScreenId, Omit<MainNavItem, 'key' | 'screenId'>> = {
-    home: { label: 'Головна', icon: Home },
-    orders: { label: 'Замовлення', icon: FileText },
-    transfers: { label: 'Переміщення', icon: ArrowLeftRight, badge: transfersBadge },
-    chats: { label: 'Чати', icon: MessageCircle, badge: chatsBadge },
-    clients: { label: 'Клієнти', icon: Users },
-    products: { label: 'Товари', icon: Package },
-    warehouse: { label: 'Склад', icon: Boxes },
-    pos: { label: 'Каса', icon: Store },
-    discounts: { label: 'Дисконти', icon: BadgePercent },
-    finance: { label: 'Фінанси', icon: BarChart2 },
-    vault: { label: 'Е-Архів', icon: Archive },
-    staff: { label: 'Персонал', icon: UserCog },
-    tasks: { label: 'Задачі', icon: CheckSquare },
-    assistant: { label: 'Асистент', icon: Sparkles },
-    errors: { label: 'Помилки', icon: AlertTriangle },
-    trash: { label: 'Кошик', icon: Trash2 },
-    settings: { label: 'Налаштування', icon: Settings },
+    home: { label: t('nav.home'), icon: Home },
+    orders: { label: t('nav.orders'), icon: FileText },
+    transfers: { label: t('nav.transfers'), icon: ArrowLeftRight, badge: transfersBadge },
+    chats: { label: t('nav.chats'), icon: MessageCircle, badge: chatsBadge },
+    clients: { label: t('nav.clients'), icon: Users },
+    products: { label: t('nav.products'), icon: Package },
+    warehouse: { label: t('nav.warehouse'), icon: Boxes },
+    pos: { label: t('nav.pos'), icon: Store },
+    discounts: { label: t('nav.discounts'), icon: BadgePercent },
+    finance: { label: t('nav.finance'), icon: BarChart2 },
+    vault: { label: t('nav.vault'), icon: Archive },
+    staff: { label: t('nav.staff'), icon: UserCog },
+    tasks: { label: t('nav.tasks'), icon: CheckSquare },
+    assistant: { label: t('nav.assistant'), icon: Sparkles },
+    errors: { label: t('nav.errors'), icon: AlertTriangle },
+    trash: { label: t('nav.trash'), icon: Trash2 },
+    settings: { label: t('nav.settings'), icon: Settings },
   };
 
   const orderedIds = getOrderedMainNavIds(classId, allowedScreens);
@@ -123,7 +127,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       visibleMainNav.push({
         key: 'shipments',
         screenId: 'warehouse',
-        label: 'Відвантаження',
+        label: locale === 'en' ? 'Shipments' : 'Відвантаження',
         icon: Truck,
       });
     }
@@ -134,9 +138,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     label: string;
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   }[] = [
-    { id: 'errors', label: 'Помилки', icon: AlertTriangle },
-    { id: 'trash', label: 'Кошик', icon: Trash2 },
-    { id: 'settings', label: 'Налаштування', icon: Settings },
+    { id: 'errors', label: t('nav.errors'), icon: AlertTriangle },
+    { id: 'trash', label: t('nav.trash'), icon: Trash2 },
+    { id: 'settings', label: t('nav.settings'), icon: Settings },
   ];
   const visibleFooterNav = footerNav.filter((item) => allowedScreens.includes(item.id));
 
@@ -1124,19 +1128,54 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </button>
 
-            <div className={`flex items-center shrink-0 ${collapsed ? 'gap-1.5' : 'gap-0.5'}`}>
+            <div className={`flex items-center shrink-0 ${collapsed ? 'flex-col gap-1' : 'gap-0.5'}`}>
+              <button
+                type="button"
+                data-testid="sidebar-locale-toggle"
+                onClick={() => setLocale(nextLocale)}
+                onMouseEnter={(e) =>
+                  showCollapsedTooltip(
+                    e.currentTarget,
+                    locale === 'uk' ? 'Switch to English (EN)' : 'Перемкнути на українську (UA)'
+                  )
+                }
+                onMouseLeave={hideCollapsedTooltip}
+                onFocus={(e) =>
+                  showCollapsedTooltip(
+                    e.currentTarget,
+                    locale === 'uk' ? 'Switch to English (EN)' : 'Перемкнути на українську (UA)'
+                  )
+                }
+                onBlur={hideCollapsedTooltip}
+                aria-label={
+                  locale === 'uk' ? 'Switch language to English' : 'Перемкнути мову на українську'
+                }
+                className={`h-7 min-w-[28px] px-1.5 rounded-full inline-flex items-center justify-center text-[10px] font-bold tracking-tight transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  isFooterPinned
+                    ? 'text-[#475569] hover:text-[#0B0F0D] hover:bg-black/[0.06] dark:text-white/80 dark:hover:text-white dark:hover:bg-white/15 focus-visible:outline-[#004B9B] dark:focus-visible:outline-white'
+                    : 'text-white/85 hover:text-white hover:bg-white/15 focus-visible:outline-white'
+                }`}
+              >
+                {locale === 'uk' ? 'UA' : 'EN'}
+              </button>
               <button
                 type="button"
                 onClick={onToggleDarkMode}
                 onMouseEnter={(e) =>
-                  showCollapsedTooltip(e.currentTarget, darkMode ? 'Світла тема' : 'Темна тема')
+                  showCollapsedTooltip(
+                    e.currentTarget,
+                    darkMode ? t('nav.themeLight') : t('nav.themeDark')
+                  )
                 }
                 onMouseLeave={hideCollapsedTooltip}
                 onFocus={(e) =>
-                  showCollapsedTooltip(e.currentTarget, darkMode ? 'Світла тема' : 'Темна тема')
+                  showCollapsedTooltip(
+                    e.currentTarget,
+                    darkMode ? t('nav.themeLight') : t('nav.themeDark')
+                  )
                 }
                 onBlur={hideCollapsedTooltip}
-                aria-label={darkMode ? 'Увімкнути світлу тему' : 'Увімкнути темну тему'}
+                aria-label={darkMode ? t('nav.themeLight') : t('nav.themeDark')}
                 className={`w-7 h-7 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${
                   isFooterPinned
                     ? 'text-[#475569] hover:text-[#0B0F0D] hover:bg-black/[0.06] dark:text-white/75 dark:hover:text-white dark:hover:bg-white/15 focus-visible:outline-[#004B9B] dark:focus-visible:outline-white'
@@ -1153,11 +1192,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   onClick={onLogout}
-                  onMouseEnter={(e) => showCollapsedTooltip(e.currentTarget, 'Вийти із системи')}
+                  onMouseEnter={(e) => showCollapsedTooltip(e.currentTarget, t('nav.logout'))}
                   onMouseLeave={hideCollapsedTooltip}
-                  onFocus={(e) => showCollapsedTooltip(e.currentTarget, 'Вийти із системи')}
+                  onFocus={(e) => showCollapsedTooltip(e.currentTarget, t('nav.logout'))}
                   onBlur={hideCollapsedTooltip}
-                  aria-label="Вийти із системи"
+                  aria-label={t('nav.logout')}
                   className={`w-7 h-7 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${
                     isFooterPinned
                       ? 'text-[#475569] hover:text-[#0B0F0D] hover:bg-black/[0.06] dark:text-white/75 dark:hover:text-white dark:hover:bg-white/15 focus-visible:outline-[#004B9B] dark:focus-visible:outline-white'
@@ -1203,7 +1242,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   onClick={onCloseMobile}
-                  aria-label="Закрити меню"
+                  aria-label={t('nav.closeMenu')}
                   className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
                   <X className="w-4 h-4" />
@@ -1219,7 +1258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="w-full h-10 px-3.5 rounded-full bg-white/15 hover:bg-white/20 flex items-center gap-2 text-[13px] cursor-pointer transition-colors"
               >
                 <Search className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                <span>Пошук по CRM…</span>
+                <span>{t('nav.searchPlaceholder')}</span>
               </button>
             </div>
 
@@ -1227,7 +1266,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar my-3 pr-0.5 space-y-3">
               <div className="space-y-1.5">
                 <div className="px-2 text-[10.5px] font-semibold uppercase tracking-wider text-white/55">
-                  Розділи CRM
+                  {t('nav.sectionCrm')}
                 </div>
                 {visibleMainNav.map((item) => {
                   const Icon = item.icon;
@@ -1266,7 +1305,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {visibleFooterNav.length > 0 && (
                 <div className="space-y-1.5 pt-2.5 border-t border-white/15">
                   <div className="px-2 text-[10.5px] font-semibold uppercase tracking-wider text-white/55">
-                    Система
+                    {t('nav.sectionSystem')}
                   </div>
                   {visibleFooterNav.map((item) => {
                     const Icon = item.icon;
@@ -1312,18 +1351,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
                 <div className="min-w-0 leading-tight">
                   <div className="text-[13px] font-semibold truncate">{userName}</div>
-                  <div className="text-[11px] text-white/70 truncate">Профіль</div>
+                  <div className="text-[11px] text-white/70 truncate">{t('nav.profile')}</div>
                 </div>
               </button>
 
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  data-testid="mobile-locale-toggle"
+                  onClick={() => setLocale(nextLocale)}
+                  aria-label={
+                    locale === 'uk' ? 'Switch language to English' : 'Перемкнути мову на українську'
+                  }
+                  className="h-10 px-3.5 rounded-full bg-white/10 hover:bg-white/[0.18] inline-flex items-center justify-center text-[12px] font-bold tracking-wide cursor-pointer transition-colors shrink-0"
+                >
+                  {locale === 'uk' ? 'UA' : 'EN'}
+                </button>
+                <button
+                  type="button"
                   onClick={onToggleDarkMode}
                   className="flex-1 h-10 rounded-full bg-white/10 hover:bg-white/[0.18] inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium cursor-pointer transition-colors"
                 >
                   {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                  <span>{darkMode ? 'Світла' : 'Темна'}</span>
+                  <span>{darkMode ? t('nav.themeLight') : t('nav.themeDark')}</span>
                 </button>
                 {onLogout && (
                   <button
@@ -1332,7 +1382,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="flex-1 h-10 rounded-full bg-white/10 hover:bg-white/[0.18] inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium cursor-pointer transition-colors"
                   >
                     <LogOut className="w-4 h-4" />
-                    <span>Вийти</span>
+                    <span>{t('nav.logout')}</span>
                   </button>
                 )}
               </div>

@@ -489,3 +489,135 @@ export function buildDpsBundleChecklist(params: {
     },
   ];
 }
+
+export const OCR_MAX_INLINE_BYTES = 15 * 1024 * 1024; // 15 MB inline multimodal limit
+
+export const OCR_MULTIMODAL_MIMES: ReadonlySet<string> = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
+export const OCR_TEXT_MIMES: ReadonlySet<string> = new Set([
+  'application/xml',
+  'text/xml',
+  'text/csv',
+  'text/plain',
+]);
+
+export function isSupportedOcrMimeType(mimeType: string): boolean {
+  const normalized = mimeType.split(';')[0].trim().toLowerCase();
+  return OCR_MULTIMODAL_MIMES.has(normalized) || OCR_TEXT_MIMES.has(normalized);
+}
+
+export function isValidIsoDate(raw?: string | null): raw is string {
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return false;
+  const d = new Date(`${trimmed}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === trimmed;
+}
+
+export function normalizeEdrpou(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const digits = raw.replace(/\D+/g, '');
+  if (digits.length >= 8 && digits.length <= 10) return digits;
+  return undefined;
+}
+
+export function normalizeUktzedCodes(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string' && typeof item !== 'number') continue;
+    const cleaned = String(item).replace(/[\s.\-]+/g, '').replace(/\D+/g, '');
+    if (cleaned.length >= 4 && cleaned.length <= 10) {
+      seen.add(cleaned);
+    }
+    if (seen.size >= 24) break;
+  }
+  return Array.from(seen);
+}
+
+export function normalizeVaultOcrFields(
+  raw: Record<string, unknown>,
+  fallback: {
+    documentNumber?: string;
+    documentDateIso?: string;
+    counterpartyName?: string;
+    counterpartyEdrpou?: string;
+    amountUah?: number;
+    title: string;
+  }
+): {
+  documentNumber?: string;
+  documentDateIso?: string;
+  counterpartyName?: string;
+  counterpartyEdrpou?: string;
+  amountUah?: number;
+  uktzedCodes: string[];
+  hasExciseGoods: boolean;
+  rawSummary: string;
+} {
+  const docNum =
+    typeof raw.documentNumber === 'string' && raw.documentNumber.trim()
+      ? raw.documentNumber.trim().slice(0, 80)
+      : fallback.documentNumber;
+
+  const docDate = isValidIsoDate(raw.documentDateIso as string | null | undefined)
+    ? (raw.documentDateIso as string).trim()
+    : fallback.documentDateIso;
+
+  const cpName =
+    typeof raw.counterpartyName === 'string' && raw.counterpartyName.trim()
+      ? raw.counterpartyName.trim().slice(0, 160)
+      : fallback.counterpartyName;
+
+  const cpEdrpou =
+    normalizeEdrpou(typeof raw.counterpartyEdrpou === 'string' ? raw.counterpartyEdrpou : null) ??
+    fallback.counterpartyEdrpou;
+
+  const parsedAmount =
+    typeof raw.amountUah === 'number'
+      ? raw.amountUah
+      : typeof raw.amountUah === 'string'
+        ? Number(raw.amountUah.replace(/\s+/g, '').replace(',', '.'))
+        : NaN;
+  const amountUah =
+    Number.isFinite(parsedAmount) && parsedAmount >= 0 && parsedAmount <= 100_000_000
+      ? Math.round(parsedAmount * 100) / 100
+      : fallback.amountUah;
+
+  const uktzedCodes = normalizeUktzedCodes(raw.uktzedCodes);
+  const hasExciseGoods =
+    typeof raw.hasExciseGoods === 'boolean'
+      ? raw.hasExciseGoods
+      : uktzedCodes.some((c) => c.startsWith('2203') || c.startsWith('2206') || c.startsWith('2204'));
+
+  const rawSummary =
+    typeof raw.rawSummary === 'string' && raw.rawSummary.trim()
+      ? raw.rawSummary.replace(/\s+/g, ' ').trim().slice(0, 420)
+      : fallback.title.slice(0, 420);
+
+  return {
+    documentNumber: docNum,
+    documentDateIso: docDate,
+    counterpartyName: cpName,
+    counterpartyEdrpou: cpEdrpou,
+    amountUah,
+    uktzedCodes,
+    hasExciseGoods,
+    rawSummary,
+  };
+}
+
+export function getOcrEngineLabelUk(
+  engine?: 'gemini_vision' | 'xml_parser' | 'filename_heuristic'
+): string {
+  if (engine === 'gemini_vision') return 'Gemini AI (Vision / PDF)';
+  if (engine === 'xml_parser') return 'XML-парсер';
+  if (engine === 'filename_heuristic') return 'Евристичний парсер тексту';
+  return 'Не виконано';
+}
+

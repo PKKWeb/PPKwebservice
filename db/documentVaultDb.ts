@@ -397,25 +397,29 @@ export async function updateVaultDocumentOcrPg(
     ocrStatus: VaultOcrStatus;
     ocrText: string;
     ocrExtracted: VaultOcrExtractedData;
+    documentDateIso?: string;
     counterpartyEdrpou?: string;
     counterpartyName?: string;
     documentNumber?: string;
     amountUah?: number;
+    overwriteMetadata?: boolean;
   },
   connectionString?: string
 ): Promise<boolean> {
   const pool = await ensureDocumentVaultSchema(connectionString);
   if (!pool) return false;
 
+  const overwrite = Boolean(params.overwriteMetadata);
   const res = await pool.query(
     `UPDATE public.company_documents
      SET ocr_status = $2,
          ocr_text = $3,
          ocr_extracted_json = $4::jsonb,
-         counterparty_edrpou = COALESCE(counterparty_edrpou, $5),
-         counterparty_name = COALESCE(counterparty_name, $6),
-         document_number = COALESCE(document_number, $7),
-         amount_uah = COALESCE(amount_uah, $8)
+         document_date = CASE WHEN $9 THEN COALESCE($10::date, document_date) ELSE document_date END,
+         counterparty_edrpou = CASE WHEN $9 THEN COALESCE($5, counterparty_edrpou) ELSE COALESCE(counterparty_edrpou, $5) END,
+         counterparty_name = CASE WHEN $9 THEN COALESCE($6, counterparty_name) ELSE COALESCE(counterparty_name, $6) END,
+         document_number = CASE WHEN $9 THEN COALESCE($7, document_number) ELSE COALESCE(document_number, $7) END,
+         amount_uah = CASE WHEN $9 THEN COALESCE($8, amount_uah) ELSE COALESCE(amount_uah, $8) END
      WHERE id = $1::uuid`,
     [
       params.documentId,
@@ -426,6 +430,8 @@ export async function updateVaultDocumentOcrPg(
       params.counterpartyName ?? null,
       params.documentNumber ?? null,
       params.amountUah ?? null,
+      overwrite,
+      params.documentDateIso ?? null,
     ]
   );
   return (res.rowCount ?? 0) > 0;

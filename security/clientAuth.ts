@@ -1036,7 +1036,8 @@ export async function verifyVaultDocumentOnServer(
 }
 
 export async function runVaultOcrOnServer(
-  documentId: string
+  documentId: string,
+  options?: { applyMetadata?: boolean }
 ): Promise<
   | { ok: true; data: import('../src/types/crm').VaultDocumentRecord }
   | { ok: false; message: string }
@@ -1046,7 +1047,7 @@ export async function runVaultOcrOnServer(
       method: 'POST',
       credentials: 'same-origin',
       headers: getAuthHeaders(true),
-      body: JSON.stringify({}),
+      body: JSON.stringify({ applyMetadata: Boolean(options?.applyMetadata) }),
     });
     const json = await safeParseJson<{
       ok?: boolean;
@@ -1059,6 +1060,33 @@ export async function runVaultOcrOnServer(
     return { ok: true, data: json.data };
   } catch {
     return { ok: false, message: 'Помилка мережі при запуску OCR.' };
+  }
+}
+
+export async function applyVaultOcrMetadataOnServer(
+  documentId: string
+): Promise<
+  | { ok: true; data: import('../src/types/crm').VaultDocumentRecord }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(`/api/vault/documents/${encodeURIComponent(documentId)}/ocr/apply`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({}),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultDocumentRecord;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося застосувати OCR-реквізити.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при застосуванні реквізитів.' };
   }
 }
 
@@ -1418,6 +1446,102 @@ export async function deleteDiscountCardOnServer(
     return { ok: false, message: 'Помилка мережі при видаленні картки.' };
   }
 }
+
+export async function fetchNotificationPrefsFromServer(): Promise<
+  import('../src/utils/notificationPrefs').NotificationPreferences | null
+> {
+  try {
+    const res = await fetch('/api/erp/preferences/notifications', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/utils/notificationPrefs').NotificationPreferences | null;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveNotificationPrefsOnServer(
+  prefs: Omit<import('../src/utils/notificationPrefs').NotificationPreferences, 'updatedAtIso'>
+): Promise<
+  | { ok: true; data: import('../src/utils/notificationPrefs').NotificationPreferences }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch('/api/erp/preferences/notifications', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(prefs),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/utils/notificationPrefs').NotificationPreferences;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося зберегти налаштування сповіщень.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при збереженні налаштувань.' };
+  }
+}
+
+export async function fetchLocalePrefFromServer(): Promise<
+  import('../src/utils/i18n').AppLocale | null
+> {
+  try {
+    const res = await fetch('/api/erp/preferences/locale', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: { locale?: import('../src/utils/i18n').AppLocale } | null;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data?.locale) return null;
+    return json.data.locale;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLocalePrefOnServer(
+  locale: import('../src/utils/i18n').AppLocale
+): Promise<
+  | { ok: true; locale: import('../src/utils/i18n').AppLocale }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch('/api/erp/preferences/locale', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ locale }),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: { locale?: import('../src/utils/i18n').AppLocale };
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data?.locale) {
+      return { ok: false, message: json?.message || 'Не вдалося зберегти мову інтерфейсу.' };
+    }
+    return { ok: true, locale: json.data.locale };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при збереженні мови.' };
+  }
+}
+
+
 
 
 
