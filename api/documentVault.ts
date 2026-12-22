@@ -666,6 +666,8 @@ export class DocumentVaultService {
           accessKeyId: cfg.accessKeyId,
           secretAccessKey: cfg.secretAccessKey,
         },
+        requestChecksumCalculation: 'WHEN_REQUIRED',
+        responseChecksumValidation: 'WHEN_REQUIRED',
       });
       this.s3ConfigKey = key;
     }
