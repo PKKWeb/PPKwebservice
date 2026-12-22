@@ -14,6 +14,7 @@ import type {
   StoreTransfer,
 } from '../../types/crm';
 import { formatCurrencyUk } from '../../utils/formatters';
+import { useConfirm } from '../ConfirmDialog';
 
 interface Form496RegistryTabProps {
   userClassId: EmployeeClassId;
@@ -21,6 +22,7 @@ interface Form496RegistryTabProps {
   transfers: StoreTransfer[];
   techLossActs: BeerTechLossAct[];
   onApproveTechLoss: (actId: string) => Promise<void> | void;
+  onVerifyForm496Doc?: (docId: string, docNumber: string) => Promise<void> | void;
   onExportForm496: () => void;
 }
 
@@ -30,10 +32,13 @@ export const Form496RegistryTab: React.FC<Form496RegistryTabProps> = ({
   transfers,
   techLossActs,
   onApproveTechLoss,
+  onVerifyForm496Doc,
   onExportForm496,
 }) => {
+  const confirm = useConfirm();
   const isOwner = userClassId === 'owner';
   const isManager = userClassId === 'manager';
+  const canVerifyPrimary = userClassId === 'accountant' || userClassId === 'owner';
 
   // Merge primary supplier docs with live received inter-store transfers if not already present
   const existingDocNumbers = new Set(form496Docs.map((d) => d.docNumber));
@@ -148,6 +153,32 @@ export const Form496RegistryTab: React.FC<Form496RegistryTabProps> = ({
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         Перевірено
                       </span>
+                    ) : canVerifyPrimary && onVerifyForm496Doc ? (
+                      <button
+                        type="button"
+                        data-testid={`verify-form496-btn-${doc.id}`}
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: 'Верифікація первинного документа № 496',
+                            message: `Підтвердити юридичну відповідність накладної ${doc.docNumber} для податкового обліку ДПС?`,
+                            details: [
+                              `Тип: ${typeLabel}`,
+                              `Маршрут / постачальник: ${doc.supplierOrRoute}`,
+                              `Точка: ${doc.outlet} · УКТ ЗЕД: ${doc.uktzedSummary}`,
+                              `Сума (собівартість): ${formatCurrencyUk(doc.totalCostUah, 2)}`,
+                            ],
+                            confirmLabel: 'Верифікувати',
+                            tone: 'primary',
+                            irreversible: true,
+                            requireAckCheckbox: true,
+                            ackLabel: 'Підтверджую наявність оригіналу первинного документа та правильність кодів УКТ ЗЕД',
+                          });
+                          if (ok) await onVerifyForm496Doc(doc.id, doc.docNumber);
+                        }}
+                        className="h-7 px-3 rounded-[8px] bg-[#004B9B] hover:bg-[#063B7A] text-white text-[11.5px] font-semibold whitespace-nowrap cursor-pointer"
+                      >
+                        Верифікувати
+                      </button>
                     ) : (
                       <span className="text-[12px] font-semibold text-[#D97706] dark:text-[#FCD36A]">
                         Очікує Бухгалтера
@@ -255,7 +286,29 @@ export const Form496RegistryTab: React.FC<Form496RegistryTabProps> = ({
                       <button
                         type="button"
                         data-testid={`approve-techloss-btn-${act.id}`}
-                        onClick={() => void onApproveTechLoss(act.id)}
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: overNorm
+                              ? 'Понаднормове списання (> 3%) — підпис Власника'
+                              : 'Затвердження акта технологічних втрат',
+                            message: overNorm
+                              ? `Акт ${act.actNumber} перевищує технологічну норму (3,0%). Після затвердження списання фіксується в обліку та не підлягає скасуванню.`
+                              : `Затвердити акт технологічних втрат ${act.actNumber} та списати пиво з обліку?`,
+                            details: [
+                              `Точка: ${act.outlet} · Дата: ${act.dateIso}`,
+                              `Позиція: ${act.productName}`,
+                              `Втрата: ${act.lossLitres.toFixed(2).replace('.', ',')} л (${act.lossPct.toFixed(1).replace('.', ',')}%)`,
+                              `Собівартість списання: ${formatCurrencyUk(act.costAmountUah, 2)}`,
+                              `Причина: ${act.reason}`,
+                            ],
+                            confirmLabel: 'Затвердити акт',
+                            tone: overNorm ? 'danger' : 'warning',
+                            irreversible: true,
+                            requireAckCheckbox: overNorm,
+                            ackLabel: 'Як Власник, підтверджую понаднормове списання пива (> 3,0%)',
+                          });
+                          if (ok) await onApproveTechLoss(act.id);
+                        }}
                         className="h-8 px-3 rounded-[10px] bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-semibold whitespace-nowrap cursor-pointer"
                       >
                         {overNorm ? 'Затвердити (> 3% · Власник)' : 'Затвердити акт'}

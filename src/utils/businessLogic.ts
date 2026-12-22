@@ -29,14 +29,19 @@ import {
 } from '../data/employeesData.ts';
 import {
   addDaysIso,
+  diffDaysInclusive,
+  formatDateRangeUk,
   formatDateUkFromIso,
   formatShortUkFromIso,
   formatTodayShortUk,
+  getBucketColumnsForRange,
   getPeriodBounds,
   getPeriodBucketColumns,
   getTodayIso,
   isIsoInRange,
+  normalizeDateRange,
   parseFlexibleDateToIso,
+  type DateRangeIso,
 } from './dateUtils.ts';
 import { formatCurrencyUk, formatNumberUk, formatQtyUk } from './formatters.ts';
 
@@ -188,6 +193,7 @@ export interface DashboardMetricsContext {
   transfers?: StoreTransfer[];
   financeOps?: FinanceOperation[];
   products?: Product[];
+  customDateRange?: DateRangeIso | null;
   now?: Date;
 }
 
@@ -237,17 +243,43 @@ function estimateReceiptCogs(receipt: PosReceipt, products: Product[]): number {
   }, 0);
 }
 
+function getResolvedDateRange(
+  period: DashboardPeriod,
+  now: Date,
+  customDateRange?: DateRangeIso | null
+): { fromIso: string; toIso: string; label: string; comparisonChip: string; isSingleDay: boolean } {
+  if (customDateRange?.fromIso && customDateRange?.toIso) {
+    const norm = normalizeDateRange(customDateRange.fromIso, customDateRange.toIso);
+    const days = diffDaysInclusive(norm.fromIso, norm.toIso);
+    const isSingleDay = days === 1;
+    return {
+      fromIso: norm.fromIso,
+      toIso: norm.toIso,
+      label: isSingleDay
+        ? `Дата: ${formatDateUkFromIso(norm.fromIso)} · реальні операції`
+        : `Період: ${formatDateRangeUk(norm.fromIso, norm.toIso)} (${days} дн.) · реальні операції`,
+      comparisonChip: isSingleDay ? `за ${formatShortUkFromIso(norm.fromIso)}` : `за ${days} дн.`,
+      isSingleDay,
+    };
+  }
+  const base = getPeriodDateRange(period, now);
+  return {
+    ...base,
+    comparisonChip: getComparisonChipForPeriod(period),
+    isSingleDay: base.fromIso === base.toIso,
+  };
+}
+
 export function getDashboardMetricsForPeriod(
   period: DashboardPeriod,
   ctx: DashboardMetricsContext = {}
 ): DashboardMetrics {
   const now = ctx.now ?? new Date();
-  const range = getPeriodDateRange(period, now);
-  const comparisonChip = getComparisonChipForPeriod(period);
-  const bucketColumns = getPeriodBucketColumns(
-    period === 'year' ? 'quarter' : period,
-    now
-  );
+  const range = getResolvedDateRange(period, now, ctx.customDateRange);
+  const comparisonChip = range.comparisonChip;
+  const bucketColumns = ctx.customDateRange
+    ? getBucketColumnsForRange(range.fromIso, range.toIso)
+    : getPeriodBucketColumns(period === 'year' ? 'quarter' : period, now);
 
   const orders = (ctx.orders ?? []).filter((o) => {
     if (o.stage === 'cancelled' || o.stage === 'defect') return false;
@@ -323,9 +355,9 @@ export function getDashboardMetricsForPeriod(
     const colReceiptsRev = posReceipts
       .filter((r) => isIsoInRange(r.isoDate ?? parseFlexibleDateToIso(r.date, now), col.fromIso, col.toIso))
       .reduce((s, r) => s + r.total, 0);
-    // When period === 'today', bucket columns share todayIso; place today's total in the active last column
+    // When a single day is selected, bucket columns share that date; place total in the active last column
     const val =
-      period === 'today'
+      range.isSingleDay
         ? idx === bucketColumns.length - 1
           ? revenue
           : 0
@@ -822,6 +854,7 @@ export interface ClassStatsContext {
   receipts?: WarehouseReceipt[];
   userOutlet?: RetailOutlet;
   selectedLocation?: string;
+  customDateRange?: DateRangeIso | null;
   now?: Date;
 }
 
@@ -873,8 +906,10 @@ function buildRetailOutletStats(
   classId: EmployeeClassId = 'cashier'
 ): ClassHomeStats {
   const now = context.now ?? new Date();
-  const range = getPeriodDateRange(period, now);
-  const bucketColumns = getPeriodBucketColumns(period === 'year' ? 'quarter' : period, now);
+  const range = getResolvedDateRange(period, now, context.customDateRange);
+  const bucketColumns = context.customDateRange
+    ? getBucketColumnsForRange(range.fromIso, range.toIso)
+    : getPeriodBucketColumns(period === 'year' ? 'quarter' : period, now);
   const cfg = OUTLET_STAT_CONFIG[outlet];
 
   const allInPeriodReceipts = context.posReceipts.filter((r) => {
@@ -912,7 +947,7 @@ function buildRetailOutletStats(
 
   const outletBars = bucketColumns.map((col, idx) => {
     const colRev =
-      period === 'today'
+      range.isSingleDay
         ? idx === bucketColumns.length - 1
           ? outletRevenue
           : 0
@@ -1056,6 +1091,7 @@ export function getClassHomeStats(
     transfers: context.transfers,
     financeOps: context.financeOps,
     products: context.products,
+    customDateRange: context.customDateRange,
     now: context.now,
   });
 

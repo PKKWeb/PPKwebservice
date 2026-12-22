@@ -55,6 +55,7 @@ import {
   verifyVaultDocumentOnServer,
 } from '../../security/clientAuth';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface VaultScreenProps {
   currentUser: UserProfile;
@@ -174,6 +175,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   onOpenMobileMenu,
   onNotify,
 }) => {
+  const confirm = useConfirm();
   const actor = useMemo(
     () => ({
       employeeId: currentUser.employeeId,
@@ -356,9 +358,30 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   };
 
   const handleVerifyDoc = async (doc: VaultDocumentRecord) => {
-    setBusyDocId(doc.id);
     const targetStatus =
       currentUser.classId === 'owner' ? 'approved_by_owner' : 'verified_by_accountant';
+    const targetLabel =
+      targetStatus === 'approved_by_owner' ? 'Затверджено власником' : 'Перевірено бухгалтером';
+    const ok = await confirm({
+      title: 'Верифікувати документ в Е-Архіві?',
+      message:
+        'Верифікація записується у незмінний WORM журнал аудиту Е-Архіву з прив’язкою до SHA-256 контрольної суми файлу.',
+      details: [
+        `Документ: ${doc.title}`,
+        `Номер: ${doc.documentNumber || '—'}`,
+        `SHA-256: ${doc.sha256Checksum.slice(0, 20)}…`,
+        `Новий статус: ${targetLabel}`,
+      ],
+      confirmLabel: 'Підтвердити верифікацію',
+      cancelLabel: 'Скасувати',
+      tone: 'warning',
+      irreversible: true,
+      requireAckCheckbox: true,
+      ackLabel: 'Я перевірив(ла) файл та підтверджую його достовірність для податкової звітності',
+    });
+    if (!ok) return;
+
+    setBusyDocId(doc.id);
     const res = await verifyVaultDocumentOnServer(doc.id, targetStatus);
     setBusyDocId(null);
     if (!res.ok) {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApiApp } from '../api/index.ts';
+import { resolveR2Config } from '../api/documentVault.ts';
 import {
   AppSecurityError,
   buildSessionCookieHeader,
@@ -1194,6 +1195,52 @@ test('Discount System RBAC strictly limits configuration to Owner & Manager whil
     );
     assert.equal(ownerDelRuleRes.status, 200);
   });
+});
+
+test('resolveR2Config safely rejects malformed R2 credential lengths (e.g. 53-char token) and strips surrounding quotes', () => {
+  const prevEndpoint = process.env.R2_ENDPOINT;
+  const prevKey = process.env.R2_ACCESS_KEY_ID;
+  const prevSecret = process.env.R2_SECRET_ACCESS_KEY;
+  const prevBucket = process.env.R2_WORM_BUCKET;
+
+  try {
+    process.env.R2_ENDPOINT = 'https://example-account.r2.cloudflarestorage.com/pkk';
+    process.env.R2_WORM_BUCKET = 'pkk';
+
+    // 1. 53-char Cloudflare API Token value pasted into R2_ACCESS_KEY_ID
+    process.env.R2_ACCESS_KEY_ID = 'x'.repeat(53);
+    process.env.R2_SECRET_ACCESS_KEY = 'y'.repeat(64);
+    const bad53 = resolveR2Config();
+    assert.equal(bad53.configured, false);
+    assert.match(bad53.configError ?? '', /53/);
+    assert.match(bad53.configError ?? '', /32/);
+
+    // 2. Wrong secret length
+    process.env.R2_ACCESS_KEY_ID = 'a'.repeat(32);
+    process.env.R2_SECRET_ACCESS_KEY = 'b'.repeat(20);
+    const badSecret = resolveR2Config();
+    assert.equal(badSecret.configured, false);
+    assert.match(badSecret.configError ?? '', /64/);
+
+    // 3. Valid 32-char Access Key ID & 64-char Secret Access Key wrapped in quotes
+    process.env.R2_ACCESS_KEY_ID = `"${'a'.repeat(32)}"`;
+    process.env.R2_SECRET_ACCESS_KEY = `'${'b'.repeat(64)}'`;
+    const valid = resolveR2Config();
+    assert.equal(valid.configured, true);
+    assert.equal(valid.configError, undefined);
+    assert.equal(valid.endpoint, 'https://example-account.r2.cloudflarestorage.com');
+    assert.equal(valid.accessKeyId?.length, 32);
+    assert.equal(valid.secretAccessKey?.length, 64);
+  } finally {
+    if (prevEndpoint === undefined) delete process.env.R2_ENDPOINT;
+    else process.env.R2_ENDPOINT = prevEndpoint;
+    if (prevKey === undefined) delete process.env.R2_ACCESS_KEY_ID;
+    else process.env.R2_ACCESS_KEY_ID = prevKey;
+    if (prevSecret === undefined) delete process.env.R2_SECRET_ACCESS_KEY;
+    else process.env.R2_SECRET_ACCESS_KEY = prevSecret;
+    if (prevBucket === undefined) delete process.env.R2_WORM_BUCKET;
+    else process.env.R2_WORM_BUCKET = prevBucket;
+  }
 });
 
 

@@ -166,6 +166,7 @@ export function buildZipArchive(entries: ZipEntryInput[]): Buffer {
 
 export interface R2RuntimeConfig {
   configured: boolean;
+  configError?: string;
   endpoint?: string;
   accessKeyId?: string;
   secretAccessKey?: string;
@@ -174,9 +175,21 @@ export interface R2RuntimeConfig {
   explicitObjectLockMode: 'COMPLIANCE' | 'GOVERNANCE' | 'BUCKET_DEFAULT';
 }
 
+function stripOptionalQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function resolveR2Config(): R2RuntimeConfig {
-  const accountId = (process.env.R2_ACCOUNT_ID ?? '').trim();
-  const rawEndpoint = (process.env.R2_ENDPOINT ?? '').trim();
+  const accountId = stripOptionalQuotes(process.env.R2_ACCOUNT_ID ?? '');
+  const rawEndpoint = stripOptionalQuotes(process.env.R2_ENDPOINT ?? '');
   let normalizedEndpoint = rawEndpoint;
   if (rawEndpoint) {
     try {
@@ -189,13 +202,15 @@ export function resolveR2Config(): R2RuntimeConfig {
   }
   const endpoint =
     normalizedEndpoint || (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '');
-  const accessKeyId = (process.env.R2_ACCESS_KEY_ID ?? '').trim();
-  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY ?? '').trim();
-  const wormBucket = (process.env.R2_WORM_BUCKET ?? '').trim() || 'pinta-vault-worm';
+  const accessKeyId = stripOptionalQuotes(process.env.R2_ACCESS_KEY_ID ?? '');
+  const secretAccessKey = stripOptionalQuotes(process.env.R2_SECRET_ACCESS_KEY ?? '');
+  const wormBucket = stripOptionalQuotes(process.env.R2_WORM_BUCKET ?? '') || 'pinta-vault-worm';
   const operationalBucket =
-    (process.env.R2_OPERATIONAL_BUCKET ?? '').trim() || wormBucket || 'pinta-vault-operational';
+    stripOptionalQuotes(process.env.R2_OPERATIONAL_BUCKET ?? '') ||
+    wormBucket ||
+    'pinta-vault-operational';
 
-  const rawLockMode = (process.env.R2_WORM_OBJECT_LOCK_MODE ?? '').trim().toUpperCase();
+  const rawLockMode = stripOptionalQuotes(process.env.R2_WORM_OBJECT_LOCK_MODE ?? '').toUpperCase();
   const explicitObjectLockMode: 'COMPLIANCE' | 'GOVERNANCE' | 'BUCKET_DEFAULT' =
     rawLockMode === 'COMPLIANCE'
       ? 'COMPLIANCE'
@@ -203,9 +218,24 @@ export function resolveR2Config(): R2RuntimeConfig {
       ? 'GOVERNANCE'
       : 'BUCKET_DEFAULT';
 
-  const configured = Boolean(endpoint && accessKeyId && secretAccessKey && wormBucket);
+  const hasAllRequired = Boolean(endpoint && accessKeyId && secretAccessKey && wormBucket);
+  let configError: string | undefined;
+  let configured = hasAllRequired;
+
+  if (accessKeyId && accessKeyId.length !== 32) {
+    configured = false;
+    configError =
+      accessKeyId.length === 53
+        ? 'R2_ACCESS_KEY_ID має довжину 53 символи (схоже на Cloudflare API Token value). Для S3 API потрібен 32-символьний Access Key ID із розділу R2 → Manage R2 API Tokens.'
+        : `R2_ACCESS_KEY_ID має довжину ${accessKeyId.length} замість 32 символів (очікується S3 Access Key ID із Cloudflare R2 → Manage R2 API Tokens).`;
+  } else if (secretAccessKey && secretAccessKey.length !== 64) {
+    configured = false;
+    configError = `R2_SECRET_ACCESS_KEY має довжину ${secretAccessKey.length} замість 64 символів (очікується S3 Secret Access Key із Cloudflare R2 → Manage R2 API Tokens).`;
+  }
+
   return {
     configured,
+    configError,
     endpoint: endpoint || undefined,
     accessKeyId: accessKeyId || undefined,
     secretAccessKey: secretAccessKey || undefined,
@@ -537,6 +567,8 @@ export class DocumentVaultService {
   private getS3Client(): { client: S3Client | null; cfg: R2RuntimeConfig } {
     const cfg = resolveR2Config();
     if (!cfg.configured || !cfg.endpoint || !cfg.accessKeyId || !cfg.secretAccessKey) {
+      this.s3Client = null;
+      this.s3ConfigKey = '';
       return { client: null, cfg };
     }
     const key = `${cfg.endpoint}|${cfg.accessKeyId}|${cfg.wormBucket}`;
@@ -872,7 +904,7 @@ export class DocumentVaultService {
     }
 
     let r2Reachable = false;
-    let lastError: string | undefined;
+    let lastError: string | undefined = cfg.configError;
     if (client && cfg.configured) {
       try {
         await client.send(new HeadBucketCommand({ Bucket: cfg.wormBucket }));
@@ -977,7 +1009,7 @@ export class DocumentVaultService {
         uploaded: 0,
         alreadyExists: 0,
         failed: 0,
-        errors: ['Cloudflare R2 ще не налаштований у змінних середовища (R2_*).'],
+        errors: [cfg.configError || 'Cloudflare R2 ще не налаштований у змінних середовища (R2_*).'],
       };
     }
 

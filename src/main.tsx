@@ -4,15 +4,44 @@ import App from './App.tsx';
 import '@chatscope/chat-ui-kit-styles/dist/default/styles.min.css';
 import './index.css';
 import { isSimSalesPath } from './simsales/simSalesEngine.ts';
+import { ConfirmProvider } from './components/ConfirmDialog.tsx';
 
 const SimSalesPage = lazy(() =>
   import('./simsales/SimSalesPage.tsx').then((m) => ({ default: m.SimSalesPage }))
 );
 
-const isSimSales = isSimSalesPath(window.location.pathname);
+const DocsLibApp = lazy(() =>
+  import('./docslib/DocsLibApp.tsx').then((m) => ({ default: m.DocsLibApp }))
+);
+
+const pathname = window.location.pathname;
+const isSimSales = isSimSalesPath(pathname);
+const isDocsLib = pathname === '/docslib' || pathname.startsWith('/docslib/');
 
 createRoot(document.getElementById('root')!).render(
-  isSimSales ? (
+  isDocsLib ? (
+    <Suspense
+      fallback={
+        <div
+          style={{
+            minHeight: '100vh',
+            backgroundColor: '#111214',
+            color: '#E7E8EA',
+            fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: '14px',
+            fontWeight: 500,
+          }}
+        >
+          Завантаження бази знань…
+        </div>
+      }
+    >
+      <DocsLibApp />
+    </Suspense>
+  ) : isSimSales ? (
     <Suspense
       fallback={
         <div
@@ -32,9 +61,13 @@ createRoot(document.getElementById('root')!).render(
         </div>
       }
     >
-      <SimSalesPage />
+      <ConfirmProvider>
+        <SimSalesPage />
+      </ConfirmProvider>
     </Suspense>
   ) : (
-    <App />
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>
   )
 );

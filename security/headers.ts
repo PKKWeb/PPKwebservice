@@ -35,7 +35,18 @@ export function applySecurityHeaders(isApiRoute: boolean, res: Response): void {
 
 export function securityHeadersMiddleware(req: Request, res: Response, next: NextFunction): void {
   const path = req.path || req.url || '';
-  const isApi = path.startsWith('/api') || path.startsWith('/ai/') || path.startsWith('/auth/') || path.startsWith('/assistant/');
+  const isDocsLibHtml = path === '/docslib' || path.startsWith('/docslib/');
+  const isDocsLibApi = path === '/api/docs' || path.startsWith('/api/docs/');
+  const isApi =
+    path.startsWith('/api') ||
+    path.startsWith('/ai/') ||
+    path.startsWith('/auth/') ||
+    path.startsWith('/assistant/');
   applySecurityHeaders(isApi, res);
+  if (isDocsLibHtml || isDocsLibApi) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+  }
   next();
 }

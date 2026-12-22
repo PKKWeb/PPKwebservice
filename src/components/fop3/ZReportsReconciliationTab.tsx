@@ -23,6 +23,7 @@ import {
 import { formatCurrencyUk } from '../../utils/formatters';
 import { getTodayIso } from '../../utils/dateUtils';
 import { RETAIL_OUTLETS } from '../../utils/businessLogic';
+import { useConfirm } from '../ConfirmDialog';
 
 interface ZReportsReconciliationTabProps {
   zReports: ZReportRecord[];
@@ -51,6 +52,7 @@ export const ZReportsReconciliationTab: React.FC<ZReportsReconciliationTabProps>
   const [feeInput, setFeeInput] = useState('');
   const [statementDateInput, setStatementDateInput] = useState(() => getTodayIso());
   const [submitting, setSubmitting] = useState(false);
+  const confirm = useConfirm();
 
   const canReconcile = userClassId === 'accountant' || userClassId === 'owner';
 
@@ -98,11 +100,36 @@ export const ZReportsReconciliationTab: React.FC<ZReportsReconciliationTabProps>
   const handleConfirmReconcile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reconcileTarget) return;
+    const bankNet = Number(bankNetInput.replace(',', '.')) || 0;
+    const fee = Number(feeInput.replace(',', '.')) || 0;
+    const expected = round2(Math.max(0, reconcileTarget.cardTerminalGross - reconcileTarget.returnsCardGross));
+    const diff = round2(bankNet + fee - expected);
+    const matches = Math.abs(diff) <= FOP3_2026_CONSTANTS.RECONCILIATION_TOLERANCE_UAH;
+
+    const ok = await confirm({
+      title: matches ? 'Підтвердження звірки Z-звіту з IBAN' : 'Увага: виявлено розбіжність Z-звіту!',
+      message: matches
+        ? `Зафіксувати банківську звірку для WORM Z-звіту ${reconcileTarget.fiscalZNumber}?`
+        : `Сума зарахування + комісія відрізняється від термінала на ${formatCurrencyUk(Math.abs(diff), 2)}. Зафіксувати розбіжність?`,
+      details: [
+        `Z-звіт: ${reconcileTarget.fiscalZNumber} · ${reconcileTarget.outlet}`,
+        `Картковий термінал: ${formatCurrencyUk(expected, 2)}`,
+        `Зараховано на IBAN: ${formatCurrencyUk(bankNet, 2)} · Комісія: ${formatCurrencyUk(fee, 2)}`,
+        `Дата виписки: ${statementDateInput || getTodayIso()}`,
+      ],
+      confirmLabel: matches ? 'Підтвердити звірку' : 'Зафіксувати розбіжність',
+      tone: matches ? 'primary' : 'danger',
+      irreversible: true,
+      requireAckCheckbox: !matches,
+      ackLabel: 'Підтверджую фіксацію розбіжності між банківською випискою та Z-звітом',
+    });
+    if (!ok) return;
+
     setSubmitting(true);
     try {
       await onReconcileZReport(reconcileTarget.id, {
-        bankNetCreditedAmount: Number(bankNetInput.replace(',', '.')) || 0,
-        acquiringFeeAmount: Number(feeInput.replace(',', '.')) || 0,
+        bankNetCreditedAmount: bankNet,
+        acquiringFeeAmount: fee,
         bankStatementDateIso: statementDateInput || getTodayIso(),
       });
       setReconcileTarget(null);

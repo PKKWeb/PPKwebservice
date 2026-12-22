@@ -62,6 +62,7 @@ import {
 } from '../utils/posQuickProducts';
 import { getTodayIso } from '../utils/dateUtils';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface PosScreenProps {
   products: Product[];
@@ -125,6 +126,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   onExport1C,
   onOpenMobileMenu,
 }) => {
+  const confirm = useConfirm();
   const [outlet, setOutlet] = useState<RetailOutlet>(lockedOutlet ?? 'Точка «Центр»');
   useEffect(() => {
     if (lockedOutlet) {
@@ -389,7 +391,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     setDiscountLookupError(null);
   };
 
-  const handleCompleteSale = () => {
+  const handleCompleteSale = async () => {
     if (effectiveCartItems.length === 0) return;
     const compliance = validateFop3SaleCompliance(effectiveCartItems, products, 'retail_pos');
     if (!compliance.allowed) {
@@ -408,6 +410,34 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             discountTotalUah: cartDiscountEval.discountTotalUah,
           }
         : undefined;
+
+    const details: string[] = [
+      `Точка продажу: ${effectiveOutlet}`,
+      `Позицій у чеку: ${effectiveCartItems.length}`,
+      `Спосіб оплати: ${paymentMethod}`,
+      `До сплати: ${formatCurrencyUk(cartTotal, 2)}`,
+    ];
+    if (cartBreakdown.exciseTax5Amount > 0) {
+      details.push(`У т.ч. акциз 5%: ${formatCurrencyUk(cartBreakdown.exciseTax5Amount, 2)}`);
+    }
+    if (discountInfo) {
+      details.push(
+        `Дисконт ${discountInfo.cardNumber}: -${formatCurrencyUk(discountInfo.discountTotalUah, 2)}`
+      );
+    }
+
+    const ok = await confirm({
+      title: `Підтвердити продаж (Чек № ${nextReceiptNumber})?`,
+      message:
+        'Після підтвердження чек буде зафіксовано в журналі оплат, а товарні залишки списано з точки продажу.',
+      details,
+      confirmLabel: 'Записати продаж',
+      cancelLabel: 'Скасувати',
+      tone: 'primary',
+      irreversible: true,
+    });
+    if (!ok) return;
+
     onRecordSale(effectiveOutlet, effectiveCartItems, paymentMethod, discountInfo);
     setCart([]);
     handleClearDiscount();
@@ -415,11 +445,34 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   };
 
   const handleConfirmCloseShift = async () => {
+    const serviceIn = Number(serviceInInput.replace(',', '.')) || 0;
+    const serviceOut = Number(serviceOutInput.replace(',', '.')) || 0;
+    const ok = await confirm({
+      title: 'Остаточно закрити касову зміну (WORM Z-звіт)?',
+      message:
+        'Z-звіт буде зафіксовано з SHA-256 підписом у незмінному реєстрі WORM (ст. 44 ПКУ). Редагування або видалення заборонено для всіх ролей.',
+      details: [
+        `Точка: ${effectiveOutlet}`,
+        `Чеків у зміні: ${shiftPreview.count}`,
+        `Готівка: ${formatCurrencyUk(shiftPreview.cash, 2)} · Картка: ${formatCurrencyUk(shiftPreview.card, 2)}`,
+        `Загальна виручка: ${formatCurrencyUk(shiftPreview.total, 2)}`,
+        `Роздрібний акциз 5%: ${formatCurrencyUk(shiftPreview.excise, 2)}`,
+        `Службове внесення: ${formatCurrencyUk(serviceIn, 2)} · Вилучення: ${formatCurrencyUk(serviceOut, 2)}`,
+      ],
+      confirmLabel: 'Сформувати WORM Z-звіт',
+      cancelLabel: 'Повернутися',
+      tone: 'danger',
+      irreversible: true,
+      requireAckCheckbox: true,
+      ackLabel: 'Я перевірив(ла) підсумки готівки та терміналу і розумію, що Z-звіт незмінний (5 років)',
+    });
+    if (!ok) return;
+
     setClosingShift(true);
     try {
       await onCloseShiftZReport(effectiveOutlet, shiftPreview.receipts, {
-        serviceInCash: Number(serviceInInput.replace(',', '.')) || 0,
-        serviceOutCash: Number(serviceOutInput.replace(',', '.')) || 0,
+        serviceInCash: serviceIn,
+        serviceOutCash: serviceOut,
       });
       setCloseShiftOpen(false);
     } finally {
@@ -427,7 +480,25 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     }
   };
 
-  const handleDownload1CCsv = () => {
+  const handleDownload1CCsv = async () => {
+    const pendingCount = outletReceipts.filter((r) => !r.exportedTo1C).length;
+    const totalSum = outletReceipts.reduce((s, r) => s + r.total, 0);
+    const ok = await confirm({
+      title: 'Вивантажити чеки у 1С?',
+      message:
+        'Буде сформовано CSV-файл для обміну, а всі чеки точки отримають позначку «Вивантажено в 1С».',
+      details: [
+        `Точка: ${effectiveOutlet}`,
+        `Усього чеків у вивантаженні: ${outletReceipts.length}`,
+        `Ще не вивантажено: ${pendingCount}`,
+        `Загальна сума: ${formatCurrencyUk(totalSum, 2)}`,
+      ],
+      confirmLabel: 'Вивантажити в 1С',
+      cancelLabel: 'Скасувати',
+      tone: 'warning',
+    });
+    if (!ok) return;
+
     const csv = exportReceiptsTo1CCsv(outletReceipts);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);

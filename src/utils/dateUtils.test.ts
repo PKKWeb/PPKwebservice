@@ -3,16 +3,21 @@ import assert from 'node:assert/strict';
 import {
   addDaysIso,
   buildCalendarMonthGrid,
+  diffDaysInclusive,
+  formatDateRangeUk,
   formatDateUkFromIso,
   formatFullMonthYearUk,
   formatIsoDate,
+  formatShortDateRangeUk,
   formatShortUkFromIso,
   formatTimeUk,
   formatWeekdayShortDateUk,
+  getBucketColumnsForRange,
   getCurrentWeekDays,
   getPeriodBounds,
   getPeriodBucketColumns,
   isIsoInRange,
+  normalizeDateRange,
   parseFlexibleDateToIso,
 } from './dateUtils';
 
@@ -92,4 +97,21 @@ test('getCurrentWeekDays and getPeriodBucketColumns align with Monday-Sunday and
 
   assert.equal(getPeriodBucketColumns('week', ref).length, 7);
   assert.equal(getPeriodBucketColumns('quarter', ref).length, 11);
+});
+
+test('custom date range helpers normalize reversed picks, format single vs multi-day ranges, and generate adaptive buckets', () => {
+  assert.deepEqual(normalizeDateRange('2026-12-20', '2026-12-10'), {
+    fromIso: '2026-12-10',
+    toIso: '2026-12-20',
+  });
+  assert.equal(diffDaysInclusive('2026-12-15', '2026-12-15'), 1);
+  assert.equal(diffDaysInclusive('2026-12-15', '2026-12-21'), 7);
+  assert.equal(formatDateRangeUk('2026-12-15', '2026-12-15'), '15.12.2026');
+  assert.equal(formatDateRangeUk('2026-12-15', '2026-12-21'), '15.12.2026 – 21.12.2026');
+  assert.equal(formatShortDateRangeUk('2026-12-21', '2026-12-15'), '15.12 – 21.12');
+
+  assert.equal(getBucketColumnsForRange('2026-12-15', '2026-12-15').length, 5);
+  assert.equal(getBucketColumnsForRange('2026-12-15', '2026-12-21').length, 7);
+  const longRangeBuckets = getBucketColumnsForRange('2026-10-01', '2026-12-21');
+  assert.ok(longRangeBuckets.length >= 2 && longRangeBuckets.length <= 12);
 });

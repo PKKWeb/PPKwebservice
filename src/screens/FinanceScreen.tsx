@@ -41,20 +41,28 @@ import {
   runLegislativeComplianceAudit,
 } from '../utils/fop3Accounting';
 import {
+  formatDateRangeUk,
   formatDateUkFromIso,
   formatShortUkFromIso,
   formatTimeUk,
   formatTodayShortUk,
   getPeriodBounds,
   getTodayIso,
+  normalizeDateRange,
   type CalendarRangePreset,
+  type DateRangeIso,
 } from '../utils/dateUtils';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import { FinanceDailyChart } from '../components/Charts';
 import { MobileHeaderButton } from '../components/Sidebar';
+import {
+  DateRangeCalendarPopover,
+  type CalendarDayStats,
+} from '../components/DateRangeCalendarPopover';
 import { ZReportsReconciliationTab } from '../components/fop3/ZReportsReconciliationTab';
 import { TaxComplianceAuditTab } from '../components/fop3/TaxComplianceAuditTab';
 import { Form496RegistryTab } from '../components/fop3/Form496RegistryTab';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface FinanceScreenProps {
   userClassId: EmployeeClassId;
@@ -80,8 +88,12 @@ interface FinanceScreenProps {
     }
   ) => Promise<void> | void;
   onApproveTechLoss: (actId: string) => Promise<void> | void;
+  onVerifyForm496Doc?: (docId: string, docNumber: string) => Promise<void> | void;
   onExport1C: () => void;
   onOpenMobileMenu: () => void;
+  sharedDateRange?: DateRangeIso | null;
+  onChangeSharedDateRange?: (range: DateRangeIso | null) => void;
+  calendarEventsByIso?: Map<string, CalendarDayStats>;
 }
 
 const PRESET_TABS: { id: CalendarRangePreset; label: string }[] = [
@@ -110,19 +122,36 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
   onUpdateFopConfig,
   onReconcileZReport,
   onApproveTechLoss,
+  onVerifyForm496Doc,
   onExport1C,
   onOpenMobileMenu,
+  sharedDateRange = null,
+  onChangeSharedDateRange,
+  calendarEventsByIso,
 }) => {
+  const confirm = useConfirm();
   const [subView, setSubView] = useState<
     'analytics' | 'zreports' | 'taxes' | 'form496' | 'transactions' | 'receipts' | 'logs'
   >('analytics');
-  const [preset, setPreset] = useState<CalendarRangePreset | 'custom'>('month');
+  const [preset, setPreset] = useState<CalendarRangePreset | 'custom'>(
+    sharedDateRange ? 'custom' : 'month'
+  );
   const initialBounds = useMemo(() => getPeriodBounds('month'), []);
-  const [fromIso, setFromIso] = useState(initialBounds.fromIso);
-  const [toIso, setToIso] = useState(initialBounds.toIso);
+  const [fromIso, setFromIso] = useState(sharedDateRange?.fromIso ?? initialBounds.fromIso);
+  const [toIso, setToIso] = useState(sharedDateRange?.toIso ?? initialBounds.toIso);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const financeCalTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [opTypeFilter, setOpTypeFilter] = useState<'Усі' | 'Дохід' | 'Витрата' | 'Відхилено'>('Усі');
   const [exportFormat, setExportFormat] = useState('CSV (UTF-8)');
   const [exportPeriod, setExportPeriod] = useState<'range' | 'today'>('range');
+
+  React.useEffect(() => {
+    if (!sharedDateRange) return;
+    const norm = normalizeDateRange(sharedDateRange.fromIso, sharedDateRange.toIso);
+    setFromIso(norm.fromIso);
+    setToIso(norm.toIso);
+    setPreset('custom');
+  }, [sharedDateRange?.fromIso, sharedDateRange?.toIso]);
 
   const safeFromIso = fromIso <= toIso ? fromIso : toIso;
   const safeToIso = fromIso <= toIso ? toIso : fromIso;
@@ -228,9 +257,26 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
     setPreset(nextPreset);
     setFromIso(bounds.fromIso);
     setToIso(bounds.toIso);
+    onChangeSharedDateRange?.(null);
   };
 
-  const handleDownloadOps1C = () => {
+  const handleDownloadOps1C = async () => {
+    const pendingOps = filteredOps.filter((o) => !o.exported1C).length;
+    const ok = await confirm({
+      title: 'Вивантажити транзакції у 1С?',
+      message:
+        'Буде сформовано CSV-файл, а всі операції у списку отримають позначку «Вивантажено в 1С».',
+      details: [
+        `Період: ${formatDateRangeUk(safeFromIso, safeToIso)}`,
+        `Операцій у файлі: ${filteredOps.length}`,
+        `Ще не вивантажено: ${pendingOps}`,
+      ],
+      confirmLabel: 'Вивантажити в 1С',
+      cancelLabel: 'Скасувати',
+      tone: 'warning',
+    });
+    if (!ok) return;
+
     const header =
       'TransactionID;ReceiptID;Дата;Документ;Покупець / Постачальник;Тип;Спосіб;Статус_Термінала;Сума;В_1С';
     const lines = filteredOps.map(
@@ -403,29 +449,56 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
               ))}
             </div>
 
-            <div className="glass-card rounded-full h-10 px-3.5 flex items-center gap-2 text-[12.5px]">
-              <Calendar className="w-3.5 h-3.5 text-[#8A91A3] dark:text-[#A8B7CE] shrink-0" />
-              <span className="text-[#8A91A3] dark:text-[#A8B7CE]">від</span>
-              <input
-                type="date"
-                aria-label="Дата від"
-                value={fromIso}
-                onChange={(e) => {
-                  setPreset('custom');
-                  if (e.target.value) setFromIso(e.target.value);
+            <div className="relative">
+              <button
+                ref={financeCalTriggerRef}
+                type="button"
+                data-testid="finance-calendar-trigger"
+                aria-expanded={calendarOpen}
+                onClick={() => setCalendarOpen((v) => !v)}
+                className={`glass-card rounded-full h-10 px-3.5 flex items-center gap-2 text-[12.5px] cursor-pointer hover:bg-white/90 dark:hover:bg-white/15 transition-colors ${
+                  calendarOpen || preset === 'custom'
+                    ? 'ring-1 ring-[#004B9B]/50 dark:ring-[#66B2FF]/50'
+                    : ''
+                }`}
+              >
+                <Calendar
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    calendarOpen || preset === 'custom'
+                      ? 'text-[#004B9B] dark:text-[#66B2FF]'
+                      : 'text-[#8A91A3] dark:text-[#A8B7CE]'
+                  }`}
+                />
+                <span className="font-medium text-[#12141A] dark:text-white tabular-nums whitespace-nowrap">
+                  {formatDateRangeUk(safeFromIso, safeToIso)}
+                </span>
+              </button>
+
+              <DateRangeCalendarPopover
+                open={calendarOpen}
+                onClose={() => setCalendarOpen(false)}
+                triggerRef={financeCalTriggerRef}
+                align="left"
+                value={{ fromIso: safeFromIso, toIso: safeToIso }}
+                eventsByIso={calendarEventsByIso}
+                ariaLabel="Календар фінансової аналітики"
+                showTasksShortcut={false}
+                showPresets={true}
+                showRevenue={true}
+                onReset={() => handleSelectPreset('month')}
+                resetLabel="Місяць"
+                onChange={(nextRange, matchedPreset) => {
+                  const norm = normalizeDateRange(nextRange.fromIso, nextRange.toIso);
+                  setFromIso(norm.fromIso);
+                  setToIso(norm.toIso);
+                  if (matchedPreset) {
+                    setPreset(matchedPreset);
+                    onChangeSharedDateRange?.(null);
+                  } else {
+                    setPreset('custom');
+                    onChangeSharedDateRange?.(norm);
+                  }
                 }}
-                className="bg-transparent font-medium text-[#12141A] dark:text-white tabular-nums focus:outline-none cursor-pointer"
-              />
-              <span className="text-[#8A91A3] dark:text-[#A8B7CE]">до</span>
-              <input
-                type="date"
-                aria-label="Дата до"
-                value={toIso}
-                onChange={(e) => {
-                  setPreset('custom');
-                  if (e.target.value) setToIso(e.target.value);
-                }}
-                className="bg-transparent font-medium text-[#12141A] dark:text-white tabular-nums focus:outline-none cursor-pointer"
               />
             </div>
           </div>
@@ -983,6 +1056,7 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
           transfers={transfers}
           techLossActs={techLossActs}
           onApproveTechLoss={onApproveTechLoss}
+          onVerifyForm496Doc={onVerifyForm496Doc}
           onExportForm496={handleExportForm496}
         />
       )}

@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar, Sparkles } from 'lucide-react';
 import type {
   AssistantConversation,
   AssistantMessage,
@@ -33,6 +33,8 @@ import type {
   StoreTransfer,
   StoreTransferStage,
   TradeLocationRegistry,
+  TrashItemEntityType,
+  TrashItemRecord,
   UserProfile,
   WarehouseReceipt,
   WarehouseShipment,
@@ -126,23 +128,29 @@ import {
   updateFopConfigOnServer,
   upsertMonthlyPlanOnServer,
 } from '../security/clientAuth';
+import { isSafeDocsLibPath } from './docslib/utils/safeReturnUrl';
 import {
   addDaysIso,
-  buildCalendarMonthGrid,
   formatDateUkFromIso,
-  formatFullMonthYearUk,
   formatShortUkFromIso,
   formatTimeUk,
   formatTodayShortUk,
   formatTodayUk,
   formatWeekdayShortDateUk,
+  getPeriodBounds,
   getTodayIso,
   parseFlexibleDateToIso,
+  type DateRangeIso,
 } from './utils/dateUtils';
 import { formatCurrencyUk } from './utils/formatters';
 import { Sidebar } from './components/Sidebar';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
+import {
+  DateRangeCalendarPopover,
+  type CalendarDayStats,
+} from './components/DateRangeCalendarPopover';
 import { UserProfileModal } from './components/UserProfileModal';
+import { useConfirm } from './components/ConfirmDialog';
 import { HomeScreen } from './screens/HomeScreen';
 import { OrdersScreen } from './screens/OrdersScreen';
 import { OrderDetailScreen } from './screens/OrderDetailScreen';
@@ -167,6 +175,11 @@ import {
 
 const POS_STORAGE_KEY = 'pinta_pos_receipts_v2';
 const THEME_STORAGE_KEY = 'pinta_dark_mode_v1';
+const TRASH_STORAGE_KEY = 'pinta_trash_items_v1';
+
+const LazyDocsLibApp = lazy(() =>
+  import('./docslib/DocsLibApp.tsx').then((m) => ({ default: m.DocsLibApp }))
+);
 
 interface AuthSessionUser {
   displayName: string;
@@ -174,6 +187,7 @@ interface AuthSessionUser {
 }
 
 export default function App() {
+  const confirm = useConfirm();
   const [classesMap, setClassesMap] =
     useState<Record<EmployeeClassId, EmployeeClassDefinition>>(EMPLOYEE_CLASSES);
   const [employees, setEmployees] = useState<UserProfile[]>(SEED_EMPLOYEES);
@@ -184,6 +198,7 @@ export default function App() {
   const [canSwitchEmployees, setCanSwitchEmployees] = useState(false);
   const [passwordStatus, setPasswordStatus] = useState<Record<string, boolean>>({});
   const [passwordRequired, setPasswordRequired] = useState(false);
+  const [showDocsLib, setShowDocsLib] = useState(false);
 
   const [activeScreen, setActiveScreen] = useState<NavScreenId>(() =>
     getDefaultScreenForUser(DEFAULT_USER_PROFILE, EMPLOYEE_CLASSES)
@@ -208,6 +223,7 @@ export default function App() {
 
   // Domain state
   const [dashboardPeriod, setDashboardPeriod] = useState<DashboardPeriod>('quarter');
+  const [customDateRange, setCustomDateRange] = useState<DateRangeIso | null>(null);
   const [products, setProducts] = useState<Product[]>(SEED_PRODUCTS);
   const [clients] = useState<Client[]>(SEED_CLIENTS);
   const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
@@ -249,17 +265,26 @@ export default function App() {
   const [activityLogs, setActivityLogs] = useState<ErpActivityLogEntry[]>([]);
   const [dbRefreshKey, setDbRefreshKey] = useState(0);
   const [tasks, setTasks] = useState<CrmTask[]>(SEED_TASKS);
+  const [trashItems, setTrashItems] = useState<TrashItemRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem(TRASH_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  });
   const [assistantsByEmployee, setAssistantsByEmployee] =
     useState<Record<string, AssistantConversation[]>>(SEED_EMPLOYEE_ASSISTANTS);
   const [automationRules, setAutomationRules] = useState<AutomationRule[]>(SEED_AUTOMATIONS);
   const [masterAutomationEnabled, setMasterAutomationEnabled] = useState(true);
   const [clockNow, setClockNow] = useState<Date>(() => new Date());
-  const [calendarOpen, setCalendarOpen] = useState(false);
-  const [calendarMonth, setCalendarMonth] = useState<{ year: number; month: number }>(() => {
-    const d = new Date();
-    return { year: d.getFullYear(), month: d.getMonth() };
-  });
-  const [selectedCalendarIso, setSelectedCalendarIso] = useState<string>(() => getTodayIso());
+  const [headerCalendarAnchor, setHeaderCalendarAnchor] = useState<'left' | 'right' | null>(null);
+  const headerLeftCalRef = useRef<HTMLButtonElement>(null);
+  const headerRightCalRef = useRef<HTMLButtonElement>(null);
 
   const activeClassDef = getEmployeeClassDef(userProfile.classId, classesMap);
   const allowedScreens = activeClassDef.allowedScreens;
@@ -279,6 +304,14 @@ export default function App() {
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2800);
   }, []);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(TRASH_STORAGE_KEY, JSON.stringify(trashItems));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [trashItems]);
+
   // Reset owner Telegram scope selection when switching active employee
   useEffect(() => {
     setSelectedTelegramScope(undefined);
@@ -286,11 +319,11 @@ export default function App() {
   }, [userProfile.employeeId]);
 
   const telegramChat = useTelegramChat({
-    authenticated: Boolean(authUser),
+    authenticated: Boolean(authUser) && !showDocsLib,
     currentEmployeeId: userProfile.employeeId,
     selectedScopeId: userProfile.classId === 'owner' ? selectedTelegramScope : undefined,
     activeDialogId,
-    isChatsScreenOpen: effectiveScreen === 'chats',
+    isChatsScreenOpen: !showDocsLib && effectiveScreen === 'chats',
     onError: showToast,
   });
 
@@ -407,6 +440,18 @@ export default function App() {
         setPasswordStatus(session.passwordStatus);
         setPasswordRequired(session.passwordRequired);
         if (session.authenticated && session.user) {
+          const nextParam = new URLSearchParams(window.location.search).get('next');
+          if (isSafeDocsLibPath(nextParam)) {
+            window.history.replaceState({}, '', nextParam);
+            setUserProfile(session.user);
+            setAuthUser({
+              displayName: session.user.displayName,
+              initial: session.user.initial,
+            });
+            setShowDocsLib(true);
+            setAuthChecking(false);
+            return;
+          }
           setUserProfile(session.user);
           setAuthUser({
             displayName: session.user.displayName,
@@ -428,9 +473,9 @@ export default function App() {
 
   // Hydrate PostgreSQL receipts, transactions, and activity logs once authenticated
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || showDocsLib) return;
     void refreshLedgerFromServer();
-  }, [authUser, refreshLedgerFromServer]);
+  }, [authUser, showDocsLib, refreshLedgerFromServer]);
 
   // Hydrate staff payroll & monthly sales plans from server according to RBAC scope
   const refreshStaffPayrollFromServer = useCallback(async () => {
@@ -461,9 +506,9 @@ export default function App() {
   }, [authUser, userProfile.classId, userProfile.employeeId]);
 
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || showDocsLib) return;
     void refreshStaffPayrollFromServer();
-  }, [authUser, userProfile.employeeId, userProfile.classId, refreshStaffPayrollFromServer]);
+  }, [authUser, showDocsLib, userProfile.employeeId, userProfile.classId, refreshStaffPayrollFromServer]);
 
   const refreshDiscountsFromServer = useCallback(async () => {
     if (!authUser) return;
@@ -476,9 +521,9 @@ export default function App() {
   }, [authUser]);
 
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || showDocsLib) return;
     void refreshDiscountsFromServer();
-  }, [authUser, userProfile.employeeId, userProfile.classId, refreshDiscountsFromServer]);
+  }, [authUser, showDocsLib, userProfile.employeeId, userProfile.classId, refreshDiscountsFromServer]);
 
   const handleAddDiscountOutlet = useCallback(
     async (payload: { outletName: string; address?: string; enabled?: boolean }) => {
@@ -791,12 +836,28 @@ export default function App() {
     if (targetScreen === 'warehouse') {
       setWarehouseInitialTab('stock');
     }
+    const nextParam = new URLSearchParams(window.location.search).get('next');
+    if (isSafeDocsLibPath(nextParam)) {
+      window.history.replaceState({}, '', nextParam);
+      setShowDocsLib(true);
+      return { ok: true };
+    }
     const nextCls = getEmployeeClassDef(nextProfile.classId, classesMap);
     showToast(`Вітаємо, ${nextProfile.displayName} · ${nextCls.shortName}`);
     return { ok: true };
   };
 
   const handleLogout = async () => {
+    const ok = await confirm({
+      title: 'Вийти з облікового запису?',
+      message:
+        'Поточну сесію буде завершено. Незбережені чернетки у відкритих формах можуть бути втрачені.',
+      confirmLabel: 'Вийти',
+      cancelLabel: 'Залишитися',
+      tone: 'warning',
+      details: [`Користувач: ${userProfile.fullName}`],
+    });
+    if (!ok) return;
     try {
       await logoutSession();
       const latest = await fetchAuthSession();
@@ -1025,13 +1086,28 @@ export default function App() {
     );
   };
 
-  const handleAdvanceTransferStage = (
+  const handleAdvanceTransferStage = async (
     transferId: string,
     nextStage: StoreTransferStage
   ) => {
     const target = transfers.find((t) => t.id === transferId);
     if (!target) return;
     if (nextStage === 'received' && !target.stockApplied) {
+      const ok = await confirm({
+        title: `Прийняти переміщення ${target.number}?`,
+        message:
+          'Товарні залишки будуть остаточно списані з точки відправлення та зараховані на точку отримання, а документ автоматично заархівовано у WORM Е-Архіві.',
+        confirmLabel: 'Прийняти і списати залишки',
+        cancelLabel: 'Скасувати',
+        tone: 'warning',
+        irreversible: true,
+        details: [
+          `Маршрут: ${target.fromOutlet} → ${target.toOutlet}`,
+          `Позицій у накладній: ${target.items.length}`,
+          `Отримувач: ${userProfile.fullName}`,
+        ],
+      });
+      if (!ok) return;
       const updatedTarget: StoreTransfer = { ...target, stage: 'received', stockApplied: true };
       setProducts((prev) => applyStoreTransferStock(prev, target));
       setTransfers((prev) =>
@@ -1434,9 +1510,75 @@ export default function App() {
     }
   };
 
-  const handleVerifyTransfer = (transferId: string) => {
+  const handleVerifyForm496Doc = (docId: string) => {
+    const target = form496Docs.find((d) => d.id === docId);
+    if (!target) return;
+    setForm496Docs((prev) =>
+      prev.map((d) =>
+        d.id === docId
+          ? {
+              ...d,
+              verifiedByAccountant: true,
+              verifiedByName: userProfile.fullName,
+            }
+          : d
+      )
+    );
+    if (target.linkedTransferId) {
+      setTransfers((prev) =>
+        prev.map((t) =>
+          t.id === target.linkedTransferId
+            ? {
+                ...t,
+                accountantVerified: true,
+                accountantVerifiedBy: userProfile.fullName,
+                accountantVerifiedAtIso: new Date().toISOString(),
+              }
+            : t
+        )
+      );
+    } else if (docId.startsWith('f496-tr-')) {
+      const trId = docId.replace(/^f496-tr-/, '');
+      setTransfers((prev) =>
+        prev.map((t) =>
+          t.id === trId
+            ? {
+                ...t,
+                accountantVerified: true,
+                accountantVerifiedBy: userProfile.fullName,
+                accountantVerifiedAtIso: new Date().toISOString(),
+              }
+            : t
+        )
+      );
+    }
+    appendLocalAndServerLog(
+      'FORM496_DOC_VERIFIED',
+      `Верифіковано первинний документ № 496: ${target.docNumber} (${userProfile.fullName})`
+    );
+    showToast(`Документ ${target.docNumber} верифіковано (Форма № 496)`);
+  };
+
+  const handleVerifyTransfer = async (transferId: string) => {
     const target = transfers.find((t) => t.id === transferId);
     if (!target) return;
+    const ok = await confirm({
+      title: `Верифікувати переміщення ${target.number}?`,
+      message:
+        'Підтверджується наявність первинного документа за Формою № 496 та правильність кодів УКТ ЗЕД для податкової перевірки.',
+      confirmLabel: 'Верифікувати (Форма № 496)',
+      cancelLabel: 'Скасувати',
+      tone: 'warning',
+      irreversible: true,
+      requireAckCheckbox: true,
+      ackLabel: 'Я перевірив(-ла) позиції, кількості та маршрут переміщення',
+      details: [
+        `Маршрут: ${target.fromOutlet} → ${target.toOutlet}`,
+        `Дата: ${target.date}`,
+        `Верифікує: ${userProfile.fullName}`,
+      ],
+    });
+    if (!ok) return;
     setTransfers((prev) =>
       prev.map((t) =>
         t.id === transferId
@@ -1456,11 +1598,167 @@ export default function App() {
     showToast(`Переміщення ${target.number} верифіковано для Форми № 496`);
   };
 
+  const handleMoveToTrash = async (entityType: TrashItemEntityType, entityId: string) => {
+    let title = '';
+    let subtitle = '';
+    let payload: TrashItemRecord['payload'] | null = null;
+    let entityLabel = '';
+    let extraNote = 'Картку буде перенесено до Кошика, звідки її можна відновити або видалити назавжди.';
+
+    if (entityType === 'order') {
+      const target = orders.find((o) => o.id === entityId);
+      if (!target) return;
+      entityLabel = 'замовлення';
+      title = `Замовлення ${target.number}`;
+      subtitle = `${target.clientName} · ${formatCurrencyUk(target.amount)} · ${target.date}`;
+      payload = target;
+    } else if (entityType === 'task') {
+      const target = tasks.find((t) => t.id === entityId);
+      if (!target) return;
+      entityLabel = 'задачу';
+      title = target.title;
+      subtitle = `${target.location} · ${target.assigneeName ?? target.assignedBy} · ${target.dueLabel}`;
+      payload = target;
+    } else if (entityType === 'transfer') {
+      const target = transfers.find((t) => t.id === entityId);
+      if (!target) return;
+      entityLabel = 'переміщення';
+      title = `Переміщення ${target.number}`;
+      subtitle = `${target.fromOutlet} → ${target.toOutlet} · ${target.items.length} поз.`;
+      payload = target;
+      if (target.accountantVerified) {
+        extraNote =
+          'Увага: переміщення вже верифіковано бухгалтером (Форма № 496). Видалення приховає його з дошки до відновлення з Кошика.';
+      }
+    } else if (entityType === 'shipment') {
+      const target = shipments.find((s) => s.id === entityId);
+      if (!target) return;
+      entityLabel = 'відвантаження';
+      title = `Відвантаження ${target.number}`;
+      subtitle = `${target.outlet} · ${target.items.length} поз. · ${target.totalMetric}`;
+      payload = target;
+    }
+
+    if (!payload) return;
+
+    const ok = await confirm({
+      title: `Перемістити ${entityLabel} у Кошик?`,
+      message: extraNote,
+      confirmLabel: 'Перемістити у Кошик',
+      cancelLabel: 'Залишити на дошці',
+      tone: 'danger',
+      details: [`Об’єкт: ${title}`, `Деталі: ${subtitle}`],
+    });
+    if (!ok) return;
+
+    const trashRecord: TrashItemRecord = {
+      id: `trash-${entityType}-${entityId}-${Date.now()}`,
+      entityType,
+      entityId,
+      title,
+      subtitle,
+      deletedAtIso: new Date().toISOString(),
+      deletedBy: userProfile.fullName,
+      payload,
+    };
+
+    if (entityType === 'order') {
+      setOrders((prev) => prev.filter((o) => o.id !== entityId));
+      if (selectedOrderId === entityId) setSelectedOrderId(null);
+    } else if (entityType === 'task') {
+      setTasks((prev) => prev.filter((t) => t.id !== entityId));
+    } else if (entityType === 'transfer') {
+      setTransfers((prev) => prev.filter((t) => t.id !== entityId));
+    } else if (entityType === 'shipment') {
+      setShipments((prev) => prev.filter((s) => s.id !== entityId));
+    }
+
+    setTrashItems((prev) => [trashRecord, ...prev]);
+    appendLocalAndServerLog(
+      'ITEM_MOVED_TO_TRASH',
+      `Переміщено у Кошик: ${title} (${userProfile.fullName})`
+    );
+    showToast(`«${title}» переміщено у Кошик`);
+  };
+
+  const handleRestoreTrashItem = (trashId: string) => {
+    const item = trashItems.find((x) => x.id === trashId);
+    if (!item) return;
+
+    if (item.entityType === 'order') {
+      const ord = item.payload as Order;
+      setOrders((prev) => (prev.some((o) => o.id === ord.id) ? prev : [ord, ...prev]));
+    } else if (item.entityType === 'task') {
+      const tsk = item.payload as CrmTask;
+      setTasks((prev) => (prev.some((t) => t.id === tsk.id) ? prev : [tsk, ...prev]));
+    } else if (item.entityType === 'transfer') {
+      const tr = item.payload as StoreTransfer;
+      setTransfers((prev) => (prev.some((t) => t.id === tr.id) ? prev : [tr, ...prev]));
+    } else if (item.entityType === 'shipment') {
+      const sh = item.payload as WarehouseShipment;
+      setShipments((prev) => (prev.some((s) => s.id === sh.id) ? prev : [sh, ...prev]));
+    }
+
+    setTrashItems((prev) => prev.filter((x) => x.id !== trashId));
+    appendLocalAndServerLog(
+      'ITEM_RESTORED_FROM_TRASH',
+      `Відновлено з Кошика: ${item.title} (${userProfile.fullName})`
+    );
+    showToast(`«${item.title}» відновлено`);
+  };
+
+  const handlePermanentDeleteTrashItem = async (trashId: string) => {
+    const item = trashItems.find((x) => x.id === trashId);
+    if (!item) return;
+    const ok = await confirm({
+      title: `Видалити «${item.title}» назавжди?`,
+      message:
+        'Запис буде безповоротно стерто з Кошика без можливості відновлення.',
+      confirmLabel: 'Видалити назавжди',
+      cancelLabel: 'Скасувати',
+      tone: 'danger',
+      irreversible: true,
+      details: [`Об’єкт: ${item.title}`, `Деталі: ${item.subtitle}`],
+    });
+    if (!ok) return;
+    setTrashItems((prev) => prev.filter((x) => x.id !== trashId));
+    appendLocalAndServerLog(
+      'ITEM_DELETED_PERMANENTLY',
+      `Видалено назавжди з Кошика: ${item.title} (${userProfile.fullName})`
+    );
+    showToast(`«${item.title}» видалено назавжди`);
+  };
+
+  const handleEmptyTrash = async () => {
+    if (trashItems.length === 0) return;
+    const count = trashItems.length;
+    const ok = await confirm({
+      title: `Очистити весь Кошик (${count} поз.)?`,
+      message:
+        'Усі видалені картки замовлень, задач, переміщень та відвантажень будуть стерті назавжди без можливості відновлення.',
+      confirmLabel: 'Очистити Кошик',
+      cancelLabel: 'Скасувати',
+      tone: 'danger',
+      irreversible: true,
+      requireAckCheckbox: true,
+      ackLabel: 'Розумію, що відновлення буде неможливим',
+      details: [`Кількість елементів: ${count}`],
+    });
+    if (!ok) return;
+    setTrashItems([]);
+    appendLocalAndServerLog(
+      'TRASH_EMPTIED',
+      `Очищено Кошик (${count} поз.) — ${userProfile.fullName}`
+    );
+    showToast('Кошик очищено');
+  };
+
   const handleResetErpData = async () => {
     await resetErpOperationalDataOnServer();
     try {
       localStorage.removeItem(POS_STORAGE_KEY);
       localStorage.removeItem('pinta_pos_receipts_v1');
+      localStorage.removeItem(TRASH_STORAGE_KEY);
     } catch {
       // Ignore storage errors
     }
@@ -1471,6 +1769,7 @@ export default function App() {
     setPosReceipts([]);
     setFinanceOps([]);
     setTasks([]);
+    setTrashItems([]);
     setAssistantsByEmployee(SEED_EMPLOYEE_ASSISTANTS);
     setActivityLogs([]);
     await refreshLedgerFromServer();
@@ -1497,31 +1796,38 @@ export default function App() {
     return newId;
   };
 
-  const calendarCells = useMemo(
-    () => buildCalendarMonthGrid(calendarMonth.year, calendarMonth.month, getTodayIso(clockNow)),
-    [calendarMonth.year, calendarMonth.month, clockNow]
-  );
-
   const calendarEventsByIso = useMemo(() => {
-    const counts = new Map<string, { orders: number; receipts: number; tasks: number }>();
-    const bump = (iso: string | null | undefined, key: 'orders' | 'receipts' | 'tasks') => {
+    const counts = new Map<string, CalendarDayStats>();
+    const bump = (
+      iso: string | null | undefined,
+      key: 'orders' | 'receipts' | 'tasks',
+      amount = 0
+    ) => {
       if (!iso) return;
       const clean = iso.slice(0, 10);
-      const prev = counts.get(clean) ?? { orders: 0, receipts: 0, tasks: 0 };
+      const prev = counts.get(clean) ?? { orders: 0, receipts: 0, tasks: 0, revenue: 0 };
       prev[key] += 1;
+      prev.revenue += amount;
       counts.set(clean, prev);
     };
-    for (const o of orders) bump(o.isoDate ?? parseFlexibleDateToIso(o.date, clockNow), 'orders');
-    for (const r of posReceipts) bump(r.isoDate ?? parseFlexibleDateToIso(r.date, clockNow), 'receipts');
-    for (const t of tasks) bump(t.dueDateIso ?? parseFlexibleDateToIso(t.dueLabel, clockNow), 'tasks');
+    for (const o of orders) {
+      if (o.stage === 'cancelled' || o.stage === 'defect') continue;
+      bump(o.isoDate ?? parseFlexibleDateToIso(o.date, clockNow), 'orders', o.amount);
+    }
+    for (const r of posReceipts) {
+      bump(r.isoDate ?? parseFlexibleDateToIso(r.date, clockNow), 'receipts', r.total);
+    }
+    for (const t of tasks) {
+      bump(t.dueDateIso ?? parseFlexibleDateToIso(t.dueLabel, clockNow), 'tasks', 0);
+    }
     return counts;
   }, [orders, posReceipts, tasks, clockNow]);
 
-  const selectedDayEvents = calendarEventsByIso.get(selectedCalendarIso) ?? {
-    orders: 0,
-    receipts: 0,
-    tasks: 0,
-  };
+  const activeGlobalCalendarRange = useMemo<DateRangeIso>(() => {
+    if (customDateRange) return customDateRange;
+    const bounds = getPeriodBounds(dashboardPeriod, clockNow);
+    return { fromIso: bounds.fromIso, toIso: bounds.toIso };
+  }, [customDateRange, dashboardPeriod, clockNow]);
 
   const transfersBadge = transfers.filter((t) => t.stage === 'requested').length;
   const chatsBadge = computeTotalTelegramUnread(telegramChat.dialogs);
@@ -1551,6 +1857,20 @@ export default function App() {
         passwordRequired={passwordRequired}
         onLogin={handleLogin}
       />
+    );
+  }
+
+  if (showDocsLib) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#111214] text-[#E7E8EA] flex items-center justify-center text-sm font-medium">
+            Завантаження бази знань…
+          </div>
+        }
+      >
+        <LazyDocsLibApp />
+      </Suspense>
     );
   }
 
@@ -1602,6 +1922,7 @@ export default function App() {
         }}
         transfersBadge={transfersBadge}
         chatsBadge={chatsBadge}
+        trashBadge={trashItems.length}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         darkMode={darkMode}
@@ -1625,17 +1946,21 @@ export default function App() {
           sidebarCollapsed ? 'min-[860px]:ml-[16px]' : 'min-[860px]:-ml-[28px]'
         }`}
       >
-        {/* Fixed top-left window header with interactive monthly calendar button + live clock */}
+        {/* Fixed top window header with anchored interactive range calendars + live clock */}
         <div className="relative shrink-0 flex items-center justify-between gap-3 px-4 pt-3.5 pb-2.5 min-[860px]:px-7 min-[860px]:pt-4 min-[860px]:pb-3 border-b border-[#E6EAE8] dark:border-white/10">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="relative flex items-center gap-3 min-w-0">
             <button
+              ref={headerLeftCalRef}
               type="button"
-              onClick={() => setCalendarOpen((v) => !v)}
-              aria-expanded={calendarOpen}
+              data-testid="header-left-calendar-trigger"
+              onClick={() =>
+                setHeaderCalendarAnchor((prev) => (prev === 'left' ? null : 'left'))
+              }
+              aria-expanded={headerCalendarAnchor === 'left'}
               aria-label="Відкрити календар"
-              title={`Календар подій (${formatTodayUk(clockNow)})`}
+              title={`Календар періоду (${formatTodayUk(clockNow)})`}
               className={`w-9 h-9 rounded-[10px] border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#004B9B] focus-visible:outline-offset-2 ${
-                calendarOpen
+                headerCalendarAnchor === 'left' || customDateRange
                   ? 'border-[#004B9B] bg-[#EAF2FF] text-[#004B9B] dark:bg-[#004B9B]/30 dark:text-[#66B2FF]'
                   : 'border-[#DCE4EE] dark:border-white/15 bg-white dark:bg-white/5 hover:bg-[#F4F6F9] dark:hover:bg-white/10 text-[#12141A] dark:text-white'
               }`}
@@ -1650,141 +1975,83 @@ export default function App() {
                 · Пивна Кают Компанія
               </span>
             </div>
+
+            <DateRangeCalendarPopover
+              open={headerCalendarAnchor === 'left'}
+              onClose={() => setHeaderCalendarAnchor(null)}
+              triggerRef={headerLeftCalRef}
+              align="left"
+              value={activeGlobalCalendarRange}
+              now={clockNow}
+              eventsByIso={calendarEventsByIso}
+              ariaLabel="Календар періоду та статистики"
+              showTasksShortcut={effectiveScreen === 'tasks'}
+              onOpenTasks={() => handleSelectScreen('tasks')}
+              showPresets={true}
+              showRevenue={true}
+              onReset={customDateRange ? () => setCustomDateRange(null) : undefined}
+              resetLabel="Скинути"
+              onChange={(nextRange, matchedPreset) => {
+                if (
+                  matchedPreset &&
+                  (matchedPreset === 'today' ||
+                    matchedPreset === 'week' ||
+                    matchedPreset === 'month')
+                ) {
+                  setCustomDateRange(null);
+                  setDashboardPeriod(matchedPreset);
+                  return;
+                }
+                setCustomDateRange(nextRange);
+              }}
+            />
           </div>
 
-          <button
-            type="button"
-            onClick={() => setCalendarOpen((v) => !v)}
-            className="text-[12px] font-medium text-[#6C788C] hover:text-[#12141A] dark:text-[#B4C2D6] dark:hover:text-white tabular-nums shrink-0 cursor-pointer transition-colors"
-            title="Натисніть, щоб відкрити календар"
-          >
-            {`${formatWeekdayShortDateUk(clockNow)}.${clockNow.getFullYear()} · ${formatTimeUk(clockNow)}`}
-          </button>
-
-          {calendarOpen && (
-            <div
-              role="dialog"
-              aria-label="Місячний календар ERP"
-              className="absolute left-4 min-[860px]:left-7 top-[58px] z-50 w-[312px] rounded-[20px] border border-[#DCE4EE] dark:border-white/15 bg-white dark:bg-[#14171D] shadow-2xl p-4"
+          <div className="relative shrink-0">
+            <button
+              ref={headerRightCalRef}
+              type="button"
+              data-testid="header-right-calendar-trigger"
+              aria-expanded={headerCalendarAnchor === 'right'}
+              onClick={() =>
+                setHeaderCalendarAnchor((prev) => (prev === 'right' ? null : 'right'))
+              }
+              className="text-[12px] font-medium text-[#6C788C] hover:text-[#12141A] dark:text-[#B4C2D6] dark:hover:text-white tabular-nums shrink-0 cursor-pointer transition-colors"
+              title="Натисніть, щоб обрати дату або проміжок"
             >
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <button
-                  type="button"
-                  aria-label="Попередній місяць"
-                  onClick={() =>
-                    setCalendarMonth((prev) =>
-                      prev.month === 0
-                        ? { year: prev.year - 1, month: 11 }
-                        : { year: prev.year, month: prev.month - 1 }
-                    )
-                  }
-                  className="w-7 h-7 rounded-lg border border-[#E6EAE8] dark:border-white/15 flex items-center justify-center hover:bg-[#F4F6F9] dark:hover:bg-white/10 text-[#12141A] dark:text-white cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="text-[13.5px] font-bold text-[#12141A] dark:text-white">
-                  {formatFullMonthYearUk(calendarMonth.year, calendarMonth.month)}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Наступний місяць"
-                  onClick={() =>
-                    setCalendarMonth((prev) =>
-                      prev.month === 11
-                        ? { year: prev.year + 1, month: 0 }
-                        : { year: prev.year, month: prev.month + 1 }
-                    )
-                  }
-                  className="w-7 h-7 rounded-lg border border-[#E6EAE8] dark:border-white/15 flex items-center justify-center hover:bg-[#F4F6F9] dark:hover:bg-white/10 text-[#12141A] dark:text-white cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
+              {`${formatWeekdayShortDateUk(clockNow)}.${clockNow.getFullYear()} · ${formatTimeUk(clockNow)}`}
+            </button>
 
-              <div className="grid grid-cols-7 gap-1 text-center mb-1.5">
-                {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].map((wd) => (
-                  <span key={wd} className="text-[10.5px] font-semibold text-[#8A91A3] py-0.5">
-                    {wd}
-                  </span>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-7 gap-1">
-                {calendarCells.map((cell) => {
-                  const ev = calendarEventsByIso.get(cell.iso);
-                  const hasEvents = Boolean(ev && ev.orders + ev.receipts + ev.tasks > 0);
-                  const isSelected = cell.iso === selectedCalendarIso;
-                  return (
-                    <button
-                      key={cell.iso}
-                      type="button"
-                      onClick={() => setSelectedCalendarIso(cell.iso)}
-                      className={`h-8 rounded-lg text-[12px] font-medium flex flex-col items-center justify-center relative transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#004B9B] text-white font-bold'
-                          : cell.isToday
-                          ? 'bg-[#EAF2FF] text-[#004B9B] dark:bg-[#004B9B]/30 dark:text-[#66B2FF] font-bold'
-                          : cell.inCurrentMonth
-                          ? 'text-[#12141A] dark:text-white hover:bg-[#F4F6F9] dark:hover:bg-white/10'
-                          : 'text-[#B5BBC8] dark:text-white/30 hover:bg-[#F4F6F9]/50'
-                      }`}
-                    >
-                      <span>{cell.day}</span>
-                      {hasEvents && (
-                        <span
-                          className={`w-1 h-1 rounded-full mt-0.5 ${
-                            isSelected ? 'bg-[#F4C44E]' : 'bg-[#0B875B]'
-                          }`}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-3 pt-3 border-t border-[#E6EAE8] dark:border-white/10 text-[12px]">
-                <div className="flex items-center justify-between text-[#12141A] dark:text-white font-semibold mb-1.5">
-                  <span>{formatDateUkFromIso(selectedCalendarIso)}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      const today = getTodayIso(d);
-                      setCalendarMonth({ year: d.getFullYear(), month: d.getMonth() });
-                      setSelectedCalendarIso(today);
-                    }}
-                    className="text-[11px] text-[#004B9B] dark:text-[#66B2FF] hover:underline cursor-pointer"
-                  >
-                    Сьогодні
-                  </button>
-                </div>
-                <p className="text-[11.5px] text-[#6C788C] dark:text-[#B4C2D6]">
-                  Замовлень: {selectedDayEvents.orders} · Чеків: {selectedDayEvents.receipts} · Задач: {selectedDayEvents.tasks}
-                </p>
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  {canAccessScreen(userProfile.classId, 'tasks', classesMap) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCalendarOpen(false);
-                        handleSelectScreen('tasks');
-                      }}
-                      className="flex-1 h-8 rounded-lg bg-[#004B9B] hover:bg-[#063B7A] text-white text-[11.5px] font-semibold cursor-pointer transition-colors"
-                    >
-                      Перейти до задач
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setCalendarOpen(false)}
-                    className="h-8 px-3 rounded-lg border border-[#DCE4EE] dark:border-white/15 text-[11.5px] font-medium text-[#6C788C] dark:text-[#B4C2D6] hover:bg-[#F4F6F9] dark:hover:bg-white/10 cursor-pointer"
-                  >
-                    Закрити
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+            <DateRangeCalendarPopover
+              open={headerCalendarAnchor === 'right'}
+              onClose={() => setHeaderCalendarAnchor(null)}
+              triggerRef={headerRightCalRef}
+              align="right"
+              value={activeGlobalCalendarRange}
+              now={clockNow}
+              eventsByIso={calendarEventsByIso}
+              ariaLabel="Календар періоду та статистики"
+              showTasksShortcut={effectiveScreen === 'tasks'}
+              onOpenTasks={() => handleSelectScreen('tasks')}
+              showPresets={true}
+              showRevenue={true}
+              onReset={customDateRange ? () => setCustomDateRange(null) : undefined}
+              resetLabel="Скинути"
+              onChange={(nextRange, matchedPreset) => {
+                if (
+                  matchedPreset &&
+                  (matchedPreset === 'today' ||
+                    matchedPreset === 'week' ||
+                    matchedPreset === 'month')
+                ) {
+                  setCustomDateRange(null);
+                  setDashboardPeriod(matchedPreset);
+                  return;
+                }
+                setCustomDateRange(nextRange);
+              }}
+            />
+          </div>
         </div>
 
         {/* Page body inside the fixed window frame */}
@@ -1819,7 +2086,9 @@ export default function App() {
             onNavigate={handleSelectScreen}
             onOpenMyTelegramChat={handleOpenMyTelegramChat}
             onOpenProfile={() => setProfileOpen(true)}
-            onOpenCalendar={() => setCalendarOpen(true)}
+            customDateRange={customDateRange}
+            onChangeCustomDateRange={setCustomDateRange}
+            calendarEventsByIso={calendarEventsByIso}
             onCreateShipmentFromLowStock={(outlet) => handleCreateShipment(outlet)}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
@@ -1841,6 +2110,7 @@ export default function App() {
               showToast(`Замовлення ${o.number} створено`);
             }}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onMoveToTrash={(id) => void handleMoveToTrash('order', id)}
           />
         )}
 
@@ -1885,6 +2155,11 @@ export default function App() {
             onUpdateTransfers={handleUpdateTransfersKanban}
             onAdvanceTransferStage={handleAdvanceTransferStage}
             onVerifyTransfer={handleVerifyTransfer}
+            onMoveToTrash={
+              userProfile.classId === 'accountant'
+                ? undefined
+                : (id) => void handleMoveToTrash('transfer', id)
+            }
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
@@ -2002,6 +2277,7 @@ export default function App() {
             onAddReceipt={handleAddReceipt}
             onAdjustInventory={handleAdjustInventory}
             onCreateShipment={handleCreateShipment}
+            onMoveToTrash={(id) => void handleMoveToTrash('shipment', id)}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
@@ -2087,8 +2363,12 @@ export default function App() {
             onUpdateFopConfig={handleUpdateFopConfig}
             onReconcileZReport={handleReconcileZReport}
             onApproveTechLoss={handleApproveTechLoss}
+            onVerifyForm496Doc={handleVerifyForm496Doc}
             onExport1C={handleExport1C}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            sharedDateRange={customDateRange}
+            onChangeSharedDateRange={setCustomDateRange}
+            calendarEventsByIso={calendarEventsByIso}
           />
         )}
 
@@ -2117,6 +2397,7 @@ export default function App() {
               showToast(`Задачу додано (${task.location})`);
             }}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onMoveToTrash={(id) => void handleMoveToTrash('task', id)}
           />
         )}
 
@@ -2234,7 +2515,13 @@ export default function App() {
         )}
 
         {effectiveScreen === 'trash' && (
-          <TrashScreen onOpenMobileMenu={() => setMobileMenuOpen(true)} />
+          <TrashScreen
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            items={trashItems}
+            onRestoreItem={handleRestoreTrashItem}
+            onPermanentDeleteItem={(id) => void handlePermanentDeleteTrashItem(id)}
+            onEmptyTrash={() => void handleEmptyTrash()}
+          />
         )}
         </div>
       </main>

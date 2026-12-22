@@ -37,6 +37,7 @@ import {
   getDefaultSalaryConfigForClass,
   PAYROLL_2026_MIN_AVG_2MZP_UAH,
 } from '../utils/payrollLogic';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface StaffScreenProps {
   currentUser: UserProfile;
@@ -152,6 +153,7 @@ export const StaffScreen: React.FC<StaffScreenProps> = ({
   onNotify,
   onOpenMobileMenu,
 }) => {
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState<StaffTab>('payroll');
   const [selectedMonthIso, setSelectedMonthIso] = useState<string>(currentMonthIso);
   const [searchQuery, setSearchQuery] = useState('');
@@ -356,6 +358,24 @@ export const StaffScreen: React.FC<StaffScreenProps> = ({
     const cleanTelegram =
       form.telegram.trim().length >= 2 ? form.telegram.trim() : undefined;
 
+    const ok = await confirm({
+      title: form.employeeId
+        ? `Зберегти зміни ролі та ЗП для ${form.fullName.trim()}?`
+        : `Додати нового працівника ${form.fullName.trim()}?`,
+      message: form.employeeId
+        ? 'Оновлені права класу, ставка та відсоток від кас одразу вплинуть на розрахунок зарплати та доступи в системі.'
+        : 'Працівник отримає доступ згідно з обраним класом та зазначеними умовами оплати праці.',
+      details: [
+        `Клас доступу: ${classesMap[form.classId]?.name ?? form.classId}`,
+        `Базова ставка: ${fmtMoney(baseRate)} → при плані: ${fmtMoney(bonusRate)}`,
+        `Відсоток від кас: ${commPct}%`,
+      ],
+      confirmLabel: form.employeeId ? 'Зберегти зміни' : 'Створити працівника',
+      cancelLabel: 'Скасувати',
+      tone: 'warning',
+    });
+    if (!ok) return;
+
     setEditorSaving(true);
     try {
       if (form.employeeId) {
@@ -437,6 +457,21 @@ export const StaffScreen: React.FC<StaffScreenProps> = ({
       setPlanError('Планові суми мають бути невід’ємними числами.');
       return;
     }
+
+    const totalPreview = Math.round((c + t + p) * 100) / 100;
+    const ok = await confirm({
+      title: `Оновити план продажів на ${formatMonthIsoLabel(planMonthInput).monthLabel}?`,
+      message:
+        'Зміна місячного плану автоматично перерахує виконання KPI та бонусні ставки зарплат для всього персоналу.',
+      details: [
+        `Центр: ${fmtMoney(c)} · Таїрова: ${fmtMoney(t)} · Привоз: ${fmtMoney(p)}`,
+        `Сумарний план мережі: ${fmtMoney(totalPreview)}`,
+      ],
+      confirmLabel: 'Зберегти план',
+      cancelLabel: 'Скасувати',
+      tone: 'warning',
+    });
+    if (!ok) return;
 
     setPlanSaving(true);
     try {
@@ -530,6 +565,21 @@ export const StaffScreen: React.FC<StaffScreenProps> = ({
       onNotify('Вкажіть суму каси на зміні (> 0 грн).');
       return;
     }
+    const ok = await confirm({
+      title: `Записати зміну вручну для ${inspectedEmployee.displayName}?`,
+      message:
+        'Ручний запис каси вплине на розрахунок комісії та заробітної плати працівника за вибраний місяць.',
+      details: [
+        `Дата зміни: ${shiftDateInput}`,
+        `Каса зміни: ${fmtMoney(cashVal)}`,
+        `Кількість чеків: ${Number.isFinite(recVal) ? Math.max(0, Math.trunc(recVal)) : 0}`,
+      ],
+      confirmLabel: 'Записати зміну',
+      cancelLabel: 'Скасувати',
+      tone: 'warning',
+    });
+    if (!ok) return;
+
     setShiftSaving(true);
     try {
       const outlet: RetailOutlet | 'Головний склад' | 'Офіс · Усі точки' =

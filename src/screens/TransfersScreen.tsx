@@ -5,6 +5,7 @@ import {
   DragOverlay,
   type DragCancelEvent,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
@@ -65,6 +66,7 @@ import {
   resolveKanbanTarget,
   shouldDragOverCrossColumnMove,
 } from '../utils/kanbanDnd';
+import { checkEventOverTrash, setKanbanDragState } from '../utils/trashDropZone';
 
 interface TransfersScreenProps {
   transfers: StoreTransfer[];
@@ -77,6 +79,7 @@ interface TransfersScreenProps {
   onUpdateTransfers: (nextTransfers: StoreTransfer[], movedStageLabel?: string) => void;
   onAdvanceTransferStage: (transferId: string, nextStage: StoreTransferStage) => void;
   onVerifyTransfer: (transferId: string) => void;
+  onMoveToTrash?: (transferId: string) => void;
   onOpenMobileMenu: () => void;
 }
 
@@ -116,6 +119,7 @@ export const TransfersScreen: React.FC<TransfersScreenProps> = ({
   onUpdateTransfers,
   onAdvanceTransferStage,
   onVerifyTransfer,
+  onMoveToTrash,
   onOpenMobileMenu,
 }) => {
   const isAccountantReadOnly = userClassId === 'accountant';
@@ -348,6 +352,12 @@ export const TransfersScreen: React.FC<TransfersScreenProps> = ({
     dragStartTransfersRef.current = transfers;
     dragStartStageRef.current = startStage;
     lastCrossMoveRef.current = null;
+    setKanbanDragState(true, false);
+  };
+
+  const handleDragMove = (event: DragMoveEvent) => {
+    if (isAccountantReadOnly) return;
+    setKanbanDragState(true, checkEventOverTrash(event));
   };
 
   const handleDragOver = (event: DragOverEvent) => {
@@ -395,12 +405,23 @@ export const TransfersScreen: React.FC<TransfersScreenProps> = ({
     const { active, over } = event;
     const activeId = String(active.id);
     const startStage = dragStartStageRef.current;
+    const startTransfers = dragStartTransfersRef.current;
+    const droppedOnTrash = Boolean(onMoveToTrash) && checkEventOverTrash(event);
 
+    setKanbanDragState(false, false);
     setActiveTransferId(null);
     setDragStartStage(null);
     dragStartTransfersRef.current = null;
     dragStartStageRef.current = null;
     lastCrossMoveRef.current = null;
+
+    if (droppedOnTrash) {
+      if (startTransfers) {
+        onUpdateTransfers(startTransfers);
+      }
+      onMoveToTrash?.(activeId);
+      return;
+    }
 
     if (!over) return;
     const overId = String(over.id);
@@ -426,6 +447,7 @@ export const TransfersScreen: React.FC<TransfersScreenProps> = ({
   };
 
   const handleDragCancel = (_event: DragCancelEvent) => {
+    setKanbanDragState(false, false);
     if (dragStartTransfersRef.current) {
       onUpdateTransfers(dragStartTransfersRef.current);
     }
@@ -563,6 +585,7 @@ export const TransfersScreen: React.FC<TransfersScreenProps> = ({
             screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
           }}
           onDragStart={handleDragStart}
+          onDragMove={handleDragMove}
           onDragOver={handleDragOver}
           onDragEnd={handleDragEnd}
           onDragCancel={handleDragCancel}
@@ -647,9 +670,28 @@ export const TransfersScreen: React.FC<TransfersScreenProps> = ({
                                       </span>
                                     )}
                                   </span>
-                                  <span className="tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">
-                                    {transfer.date}
-                                  </span>
+                                  <div className="inline-flex items-center gap-1.5 shrink-0">
+                                    <span className="tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">
+                                      {transfer.date}
+                                    </span>
+                                    {!isAccountantReadOnly && onMoveToTrash && (
+                                      <button
+                                        type="button"
+                                        data-no-dnd="true"
+                                        data-testid={`delete-transfer-card-${transfer.id}`}
+                                        aria-label={`Перемістити переміщення ${transfer.number} у Кошик`}
+                                        title="Видалити у Кошик"
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onMoveToTrash(transfer.id);
+                                        }}
+                                        className="w-6 h-6 rounded-full inline-flex items-center justify-center text-[#8A91A3] hover:text-[#D93829] hover:bg-[#FDE8E6] dark:hover:bg-[#D93829]/25 dark:hover:text-[#FF8C82] opacity-70 group-hover:opacity-100 transition-colors cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
 
                                 {/* Store-to-Store Route */}

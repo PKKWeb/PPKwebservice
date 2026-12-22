@@ -528,22 +528,134 @@ export const ErrorsScreen: React.FC<{ onOpenMobileMenu: () => void }> = ({ onOpe
   </div>
 );
 
-export const TrashScreen: React.FC<{ onOpenMobileMenu: () => void }> = ({ onOpenMobileMenu }) => (
+const TRASH_ENTITY_LABELS: Record<'order' | 'task' | 'transfer' | 'shipment', string> = {
+  order: 'Замовлення',
+  task: 'Задача',
+  transfer: 'Переміщення',
+  shipment: 'Відвантаження',
+};
+
+export interface TrashScreenItemView {
+  id: string;
+  entityType: 'order' | 'task' | 'transfer' | 'shipment';
+  title: string;
+  subtitle: string;
+  deletedAtIso: string;
+  deletedBy: string;
+}
+
+export const TrashScreen: React.FC<{
+  onOpenMobileMenu: () => void;
+  items?: TrashScreenItemView[];
+  onRestoreItem?: (trashId: string) => void;
+  onPermanentDeleteItem?: (trashId: string) => void;
+  onEmptyTrash?: () => void;
+}> = ({
+  onOpenMobileMenu,
+  items = [],
+  onRestoreItem,
+  onPermanentDeleteItem,
+  onEmptyTrash,
+}) => (
   <div className="space-y-4 pb-16">
-    <div className="flex items-center gap-3">
-      <MobileHeaderButton onOpen={onOpenMobileMenu} />
-      <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none text-[#12141A] dark:text-white">
-        Кошик
-      </h1>
-    </div>
-    <div className="glass-card rounded-[24px] p-8 flex flex-col items-center justify-center text-center gap-3 min-w-0 overflow-hidden">
-      <span className="w-12 h-12 rounded-full bg-white/80 dark:bg-white/10 text-[#8A91A3] dark:text-[#A8B7CE] inline-flex items-center justify-center shrink-0">
-        <Trash2 className="w-6 h-6" />
-      </span>
-      <div className="text-[16px] font-bold text-[#12141A] dark:text-white">Кошик порожній</div>
-      <div className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
-        Видалені замовлення, ліди та документи зберігаються тут 30 днів.
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-3">
+        <MobileHeaderButton onOpen={onOpenMobileMenu} />
+        <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none text-[#12141A] dark:text-white">
+          Кошик
+        </h1>
+        {items.length > 0 && (
+          <span className="h-7 px-2.5 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/25 text-[#A82419] dark:text-[#FF8C82] text-[12.5px] font-bold tabular-nums inline-flex items-center">
+            {items.length}
+          </span>
+        )}
       </div>
+
+      {items.length > 0 && onEmptyTrash && (
+        <button
+          type="button"
+          data-testid="empty-trash-btn"
+          onClick={onEmptyTrash}
+          className="h-10 px-4 rounded-full bg-[#D93829] hover:bg-[#B8281C] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <Trash2 className="w-4 h-4 shrink-0" />
+          Очистити кошик
+        </button>
+      )}
     </div>
+
+    {items.length === 0 ? (
+      <div className="glass-card rounded-[24px] p-8 flex flex-col items-center justify-center text-center gap-3 min-w-0 overflow-hidden">
+        <span className="w-12 h-12 rounded-full bg-white/80 dark:bg-white/10 text-[#8A91A3] dark:text-[#A8B7CE] inline-flex items-center justify-center shrink-0">
+          <Trash2 className="w-6 h-6" />
+        </span>
+        <div className="text-[16px] font-bold text-[#12141A] dark:text-white">Кошик порожній</div>
+        <div className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
+          Перетягніть картку з канбану (Замовлення, Задачі, Переміщення, Відвантаження) на іконку кошика зліва або натисніть кнопку видалення.
+        </div>
+      </div>
+    ) : (
+      <div className="glass-card rounded-[24px] divide-y divide-black/6 dark:divide-white/10 overflow-hidden">
+        {items.map((item) => {
+          const dt = new Date(item.deletedAtIso);
+          const dateLabel = Number.isNaN(dt.getTime())
+            ? item.deletedAtIso
+            : `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(
+                2,
+                '0'
+              )}.${dt.getFullYear()} · ${String(dt.getHours()).padStart(2, '0')}:${String(
+                dt.getMinutes()
+              ).padStart(2, '0')}`;
+          return (
+            <div
+              key={item.id}
+              data-testid={`trash-item-${item.id}`}
+              className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/40 dark:hover:bg-white/5 transition-colors"
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-[7px] bg-[#004B9B]/12 text-[#004B9B] dark:text-[#7CD4F8] text-[11px] font-semibold">
+                    {TRASH_ENTITY_LABELS[item.entityType]}
+                  </span>
+                  <span className="text-[14px] font-bold text-[#12141A] dark:text-white truncate">
+                    {item.title}
+                  </span>
+                </div>
+                <div className="text-[12.5px] text-[#5D6475] dark:text-[#B5BDCE] truncate">
+                  {item.subtitle}
+                </div>
+                <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
+                  Видалено: {dateLabel} · {item.deletedBy}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {onRestoreItem && (
+                  <button
+                    type="button"
+                    data-testid={`trash-restore-${item.id}`}
+                    onClick={() => onRestoreItem(item.id)}
+                    className="h-9 px-3.5 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-semibold text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/20 cursor-pointer whitespace-nowrap"
+                  >
+                    Відновити
+                  </button>
+                )}
+                {onPermanentDeleteItem && (
+                  <button
+                    type="button"
+                    data-testid={`trash-delete-perm-${item.id}`}
+                    onClick={() => onPermanentDeleteItem(item.id)}
+                    className="h-9 px-3.5 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] text-[12.5px] font-semibold hover:opacity-90 cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    Назавжди
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    )}
   </div>
 );

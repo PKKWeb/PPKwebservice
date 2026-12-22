@@ -33,11 +33,13 @@ import {
 import { SIMSALES_PH_CSS } from './simSalesStyles.ts';
 import { PumbTestTab } from './PumbTestTab.tsx';
 import { ShiftReportTab } from './ShiftReportTab.tsx';
+import { useConfirm } from '../components/ConfirmDialog.tsx';
 
 type SimTabId = 'simulation' | 'pumb' | 'report';
 type SpeedMultiplier = 1 | 10 | 30;
 
 export const SimSalesPage: React.FC = () => {
+  const confirm = useConfirm();
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [activeTab, setActiveTab] = useState<SimTabId>('simulation');
 
@@ -323,7 +325,19 @@ export const SimSalesPage: React.FC = () => {
     await executeServerTurn(shiftState, promptText);
   };
 
-  const handleCloseCurrentShift = () => {
+  const handleCloseCurrentShift = async () => {
+    const currentNum = stateRef.current.shiftNumber ?? 1;
+    const ok = await confirm({
+      title: `Закрити зміну №${currentNum} і зафіксувати Z-звіт?`,
+      message:
+        'Поточна симуляційна зміна буде остаточно закрита о 22:00 без можливості додавати нові чеки.',
+      confirmLabel: 'Закрити зміну (Z-звіт)',
+      cancelLabel: 'Скасувати',
+      tone: 'danger',
+      irreversible: true,
+      details: [`Зміна: №${currentNum}`, `Поточний час: ${stateRef.current.clock}`],
+    });
+    if (!ok) return;
     setAutoRun(false);
     autoRunRef.current = false;
     const closedState: SimShiftState = {
@@ -342,7 +356,17 @@ export const SimSalesPage: React.FC = () => {
     setStatusNotice(`Зміну №${closedState.shiftNumber ?? 1} закрито. Перегляньте підсумковий звіт.`);
   };
 
-  const handleStartNextShift = () => {
+  const handleStartNextShift = async () => {
+    const currentNum = stateRef.current.shiftNumber ?? 1;
+    const ok = await confirm({
+      title: `Архівувати зміну №${currentNum} та відкрити №${currentNum + 1}?`,
+      message:
+        'Поточну зміну буде перенесено до історії звітів, а лічильники симуляції скинуто для нового дня (09:00).',
+      confirmLabel: `Відкрити зміну №${currentNum + 1}`,
+      cancelLabel: 'Скасувати',
+      tone: 'warning',
+    });
+    if (!ok) return;
     setAutoRun(false);
     autoRunRef.current = false;
     const { nextState, archivedReports: nextArchived } = startNextShift(

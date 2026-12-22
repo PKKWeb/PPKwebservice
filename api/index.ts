@@ -1,6 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { createDocsLibRouter } from './docslib.ts';
 import {
   AppSecurityError,
   createAuthRouter,
@@ -342,6 +343,9 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
   // Маршрути двоагентної симуляції продажів (/simsales) та тестового API термінала ПУМБ
   app.use(createSimSalesRouter(provideAiClient));
+
+  // Приватна інтерактивна документація (/api/docs/*) із серверною авторизацією та ACL
+  app.use(createDocsLibRouter(authService));
 
   // Публічний індикатор статусу ШІ
   app.get('/api/ai/status', statusHandler);

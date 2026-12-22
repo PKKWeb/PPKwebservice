@@ -1017,3 +1017,16 @@ export interface CartDiscountEvaluation {
   discountedItems: PosCartItem[];
 }
 
+export type TrashItemEntityType = 'order' | 'task' | 'transfer' | 'shipment';
+
+export interface TrashItemRecord {
+  id: string;
+  entityType: TrashItemEntityType;
+  entityId: string;
+  title: string;
+  subtitle: string;
+  deletedAtIso: string;
+  deletedBy: string;
+  payload: Order | CrmTask | StoreTransfer | WarehouseShipment;
+}
+

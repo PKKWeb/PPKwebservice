@@ -126,8 +126,11 @@ export function safeErrorMiddleware(
     return;
   }
 
-  console.error(formatRedactedServerLog('express-error', err));
   const { statusCode, body } = sanitizePublicError(err);
+  const isExpectedAuthChallenge = err instanceof AppSecurityError && statusCode === 401;
+  if (!isExpectedAuthChallenge) {
+    console.error(formatRedactedServerLog('express-error', err));
+  }
   if (typeof body.retryAfterSeconds === 'number') {
     res.setHeader('Retry-After', String(body.retryAfterSeconds));
   }

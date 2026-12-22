@@ -5,6 +5,7 @@ import {
   DragOverlay,
   type DragCancelEvent,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
@@ -20,6 +21,7 @@ import {
   SignalHigh,
   MapPin,
   Lock,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -58,6 +60,7 @@ import {
   shouldDragOverCrossColumnMove,
   type TaskKanbanColumn,
 } from '../utils/kanbanDnd';
+import { checkEventOverTrash, setKanbanDragState } from '../utils/trashDropZone';
 
 interface TasksScreenProps {
   tasks: CrmTask[];
@@ -66,6 +69,7 @@ interface TasksScreenProps {
   onToggleTask: (taskId: string) => void;
   onUpdateTasks: (nextTasks: CrmTask[], movedColLabel?: string) => void;
   onAddTask: (task: CrmTask) => void;
+  onMoveToTrash?: (taskId: string) => void;
   onOpenMobileMenu: () => void;
 }
 
@@ -93,6 +97,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   onToggleTask,
   onUpdateTasks,
   onAddTask,
+  onMoveToTrash,
   onOpenMobileMenu,
 }) => {
   const isCashier = currentUser.classId === 'cashier';
@@ -334,6 +339,11 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
     dragStartTasksRef.current = tasks;
     dragStartColRef.current = startCol;
     lastCrossMoveRef.current = null;
+    setKanbanDragState(true, false);
+  };
+
+  const handleDragMove = (event: DragMoveEvent) => {
+    setKanbanDragState(true, checkEventOverTrash(event));
   };
 
   const handleDragOver = (event: DragOverEvent) => {
@@ -384,12 +394,23 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
     const { active, over } = event;
     const activeId = String(active.id);
     const startCol = dragStartColRef.current;
+    const startTasks = dragStartTasksRef.current;
+    const droppedOnTrash = Boolean(onMoveToTrash) && checkEventOverTrash(event);
 
+    setKanbanDragState(false, false);
     setActiveTaskId(null);
     setDragStartCol(null);
     dragStartTasksRef.current = null;
     dragStartColRef.current = null;
     lastCrossMoveRef.current = null;
+
+    if (droppedOnTrash) {
+      if (startTasks) {
+        onUpdateTasks(startTasks);
+      }
+      onMoveToTrash?.(activeId);
+      return;
+    }
 
     if (!over) return;
     const overId = String(over.id);
@@ -415,6 +436,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   };
 
   const handleDragCancel = (_event: DragCancelEvent) => {
+    setKanbanDragState(false, false);
     if (dragStartTasksRef.current) {
       onUpdateTasks(dragStartTasksRef.current);
     }
@@ -663,6 +685,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                 screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
               }}
               onDragStart={handleDragStart}
+              onDragMove={handleDragMove}
               onDragOver={handleDragOver}
               onDragEnd={handleDragEnd}
               onDragCancel={handleDragCancel}
@@ -724,6 +747,23 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                                     <div className="text-[13px] font-semibold text-[#12141A] dark:text-white truncate flex-1">
                                       {t.title}
                                     </div>
+                                    {onMoveToTrash && (
+                                      <button
+                                        type="button"
+                                        data-no-dnd="true"
+                                        data-testid={`delete-task-card-${t.id}`}
+                                        aria-label={`Перемістити задачу «${t.title}» у Кошик`}
+                                        title="Видалити у Кошик"
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onMoveToTrash(t.id);
+                                        }}
+                                        className="w-6 h-6 rounded-full inline-flex items-center justify-center text-[#8A91A3] hover:text-[#D93829] hover:bg-[#FDE8E6] dark:hover:bg-[#D93829]/25 dark:hover:text-[#FF8C82] opacity-70 group-hover:opacity-100 transition-colors cursor-pointer shrink-0"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                                     <span className="px-2 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] font-medium">

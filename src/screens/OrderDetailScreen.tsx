@@ -19,6 +19,7 @@ import type { Client, Order, OrderStage } from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
 import { formatDateUkFromIso, formatTimeUk } from '../utils/dateUtils';
 import { getOrderStageLabel } from '../utils/businessLogic';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface OrderDetailScreenProps {
   order: Order;
@@ -51,6 +52,7 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
   onTogglePaid,
   onOpenChat,
 }) => {
+  const confirm = useConfirm();
   const [commentInput, setCommentInput] = useState('');
   const [showCommentBox, setShowCommentBox] = useState(false);
   const [addressSavedToast, setAddressSavedToast] = useState(false);
@@ -115,7 +117,27 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
 
               <button
                 type="button"
-                onClick={() => onTogglePaid(order.id)}
+                onClick={async () => {
+                  const isPaid = order.paymentStatus === 'paid';
+                  const ok = await confirm({
+                    title: isPaid
+                      ? `Зняти відмітку «Оплачено» для ${order.number}?`
+                      : `Підтвердити оплату замовлення ${order.number}?`,
+                    message: isPaid
+                      ? 'Замовлення знову стане неоплаченим і відображатиметься в дебіторській заборгованості.'
+                      : 'Статус оплати впливає на фінансову аналітику, касовий облік та розрахунок заборгованості клієнта.',
+                    details: [
+                      `Клієнт: ${order.clientName}`,
+                      `Сума замовлення: ${formatCurrencyUk(order.amount, 2)}`,
+                      `Новий статус: ${isPaid ? 'Не оплачено' : 'Оплачено'}`,
+                    ],
+                    confirmLabel: isPaid ? 'Позначити неоплаченим' : 'Підтвердити оплату',
+                    cancelLabel: 'Скасувати',
+                    tone: isPaid ? 'danger' : 'warning',
+                    irreversible: isPaid,
+                  });
+                  if (ok) onTogglePaid(order.id);
+                }}
                 className={`h-8 px-3.5 rounded-full text-[12.5px] font-semibold cursor-pointer ${
                   order.paymentStatus === 'paid'
                     ? 'bg-[#3F9B5B] text-white'
@@ -209,14 +231,41 @@ export const OrderDetailScreen: React.FC<OrderDetailScreenProps> = ({
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => onChangeStage(order.id, 'defect')}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: `Позначити замовлення ${order.number} як «Брак»?`,
+                  message: 'Замовлення буде переведено у статус браку та виключено зі звичайної воронки виконання.',
+                  details: [
+                    `Клієнт: ${order.clientName}`,
+                    `Сума: ${formatCurrencyUk(order.amount, 2)}`,
+                  ],
+                  confirmLabel: 'Позначити як брак',
+                  cancelLabel: 'Скасувати',
+                  tone: 'warning',
+                });
+                if (ok) onChangeStage(order.id, 'defect');
+              }}
               className="px-2.5 py-0.5 rounded-full bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] hover:text-[#D93829] dark:hover:text-[#FF8C82] cursor-pointer"
             >
               × Брак
             </button>
             <button
               type="button"
-              onClick={() => onChangeStage(order.id, 'cancelled')}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: `Скасувати замовлення ${order.number}?`,
+                  message: 'Замовлення буде знято з роботи та виключено з активних показників виручки.',
+                  details: [
+                    `Клієнт: ${order.clientName}`,
+                    `Сума: ${formatCurrencyUk(order.amount, 2)}`,
+                  ],
+                  confirmLabel: 'Скасувати замовлення',
+                  cancelLabel: 'Залишити в роботі',
+                  tone: 'danger',
+                  irreversible: true,
+                });
+                if (ok) onChangeStage(order.id, 'cancelled');
+              }}
               className="px-2.5 py-0.5 rounded-full bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] hover:text-[#D93829] dark:hover:text-[#FF8C82] cursor-pointer"
             >
               × Скасовано

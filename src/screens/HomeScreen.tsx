@@ -46,14 +46,23 @@ import {
   RETAIL_OUTLETS,
 } from '../utils/businessLogic';
 import {
+  diffDaysInclusive,
+  formatDateUkFromIso,
+  formatShortDateRangeUk,
   formatTimeUk,
   formatWeekdayShortDateUk,
   getPeriodBounds,
+  normalizeDateRange,
+  type DateRangeIso,
 } from '../utils/dateUtils';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import { Sparkline, WeeklyBarChart } from '../components/Charts';
 import { MobileHeaderButton } from '../components/Sidebar';
 import { PersonalSalaryCard } from '../components/PersonalSalaryCard';
+import {
+  DateRangeCalendarPopover,
+  type CalendarDayStats,
+} from '../components/DateRangeCalendarPopover';
 
 interface HomeScreenProps {
   period: DashboardPeriod;
@@ -77,7 +86,9 @@ interface HomeScreenProps {
   onNavigate: (screen: NavScreenId) => void;
   onOpenMyTelegramChat: () => void;
   onOpenProfile: () => void;
-  onOpenCalendar?: () => void;
+  customDateRange?: DateRangeIso | null;
+  onChangeCustomDateRange?: (range: DateRangeIso | null) => void;
+  calendarEventsByIso?: Map<string, CalendarDayStats>;
   onCreateShipmentFromLowStock: (outlet: WarehouseShipment['outlet']) => void;
   onOpenMobileMenu: () => void;
 }
@@ -123,7 +134,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigate,
   onOpenMyTelegramChat,
   onOpenProfile,
-  onOpenCalendar,
+  customDateRange = null,
+  onChangeCustomDateRange,
+  calendarEventsByIso,
   onCreateShipmentFromLowStock,
   onOpenMobileMenu,
 }) => {
@@ -131,6 +144,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [hoveredPointByKpi, setHoveredPointByKpi] = React.useState<Record<string, number | null>>({});
   const [pinnedPointByKpi, setPinnedPointByKpi] = React.useState<Record<string, number | null>>({});
   const [clockNow, setClockNow] = React.useState<Date>(() => new Date());
+  const [calendarOpen, setCalendarOpen] = React.useState(false);
+  const calendarTriggerRef = React.useRef<HTMLButtonElement>(null);
 
   React.useEffect(() => {
     const timer = window.setInterval(() => setClockNow(new Date()), 30000);
@@ -140,7 +155,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   React.useEffect(() => {
     setHoveredPointByKpi({});
     setPinnedPointByKpi({});
-  }, [period, selectedLocation, userProfile.employeeId]);
+  }, [period, customDateRange, selectedLocation, userProfile.employeeId]);
 
   const statsContext = {
     orders,
@@ -153,6 +168,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     receipts: warehouseReceipts,
     userOutlet: userProfile.assignedOutlet,
     selectedLocation: userProfile.classId === 'owner' ? selectedLocation : undefined,
+    customDateRange,
     now: clockNow,
   };
   const stats = getClassHomeStats(userProfile.classId, period, statsContext);
@@ -182,15 +198,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         .filter((p) => p.stockCenter <= p.minStock || p.stockWarehouse <= p.minStock || p.stockTairova <= 1)
         .slice(0, 5);
 
-  const periodBounds = getPeriodBounds(period, clockNow);
+  const defaultBounds = getPeriodBounds(period, clockNow);
+  const activeRange: DateRangeIso = customDateRange
+    ? normalizeDateRange(customDateRange.fromIso, customDateRange.toIso)
+    : { fromIso: defaultBounds.fromIso, toIso: defaultBounds.toIso };
+  const activeRangeDays = diffDaysInclusive(activeRange.fromIso, activeRange.toIso);
   const periodFinance = computeFinanceAnalytics({
     orders,
     posReceipts,
     operations: financeOps,
     transfers,
     products,
-    fromIso: periodBounds.fromIso,
-    toIso: periodBounds.toIso,
+    fromIso: activeRange.fromIso,
+    toIso: activeRange.toIso,
     now: clockNow,
   });
   const CATEGORY_COLORS = ['#E5A924', '#004B9B', '#D93829'];
@@ -276,19 +296,80 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         {/* Top-right controls */}
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenCalendar}
-            className="glass-card rounded-full px-3.5 py-1.5 flex items-center gap-2.5 cursor-pointer hover:bg-white/90 dark:hover:bg-white/15 transition-colors"
-          >
-            <Calendar className="w-4 h-4 text-[#12141A] dark:text-white shrink-0" strokeWidth={1.6} />
-            <div className="flex flex-col leading-tight text-left">
-              <span className="text-[10px] text-[#8A91A3] dark:text-[#A8B7CE]">Сьогодні</span>
-              <span className="text-[12.5px] font-semibold text-[#12141A] dark:text-white tabular-nums">
-                {formatWeekdayShortDateUk(clockNow)} · {formatTimeUk(clockNow)}
-              </span>
-            </div>
-          </button>
+          <div className="relative">
+            <button
+              ref={calendarTriggerRef}
+              type="button"
+              data-testid="home-calendar-trigger"
+              aria-expanded={calendarOpen}
+              onClick={() => setCalendarOpen((v) => !v)}
+              className={`glass-card rounded-full px-3.5 py-1.5 flex items-center gap-2.5 cursor-pointer hover:bg-white/90 dark:hover:bg-white/15 transition-colors ${
+                calendarOpen || customDateRange
+                  ? 'ring-1 ring-[#004B9B]/50 dark:ring-[#66B2FF]/50'
+                  : ''
+              }`}
+            >
+              <Calendar
+                className={`w-4 h-4 shrink-0 ${
+                  calendarOpen || customDateRange
+                    ? 'text-[#004B9B] dark:text-[#66B2FF]'
+                    : 'text-[#12141A] dark:text-white'
+                }`}
+                strokeWidth={1.6}
+              />
+              <div className="flex flex-col leading-tight text-left">
+                <span className="text-[10px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                  {customDateRange
+                    ? activeRangeDays === 1
+                      ? 'Обрана дата'
+                      : `Період (${activeRangeDays} дн.)`
+                    : 'Сьогодні'}
+                </span>
+                <span className="text-[12.5px] font-semibold text-[#12141A] dark:text-white tabular-nums whitespace-nowrap">
+                  {customDateRange
+                    ? activeRangeDays === 1
+                      ? formatDateUkFromIso(activeRange.fromIso)
+                      : formatShortDateRangeUk(activeRange.fromIso, activeRange.toIso)
+                    : `${formatWeekdayShortDateUk(clockNow)} · ${formatTimeUk(clockNow)}`}
+                </span>
+              </div>
+            </button>
+
+            <DateRangeCalendarPopover
+              open={calendarOpen}
+              onClose={() => setCalendarOpen(false)}
+              triggerRef={calendarTriggerRef}
+              align="right"
+              value={activeRange}
+              now={clockNow}
+              eventsByIso={calendarEventsByIso}
+              ariaLabel="Календар статистики головної сторінки"
+              showTasksShortcut={false}
+              showPresets={true}
+              showRevenue={true}
+              onReset={
+                customDateRange
+                  ? () => {
+                      onChangeCustomDateRange?.(null);
+                    }
+                  : undefined
+              }
+              resetLabel="Скинути"
+              onChange={(nextRange, matchedPreset) => {
+                if (
+                  matchedPreset &&
+                  (matchedPreset === 'today' ||
+                    matchedPreset === 'week' ||
+                    matchedPreset === 'month')
+                ) {
+                  onChangeCustomDateRange?.(null);
+                  onChangePeriod(matchedPreset);
+                  return;
+                }
+                onChangeCustomDateRange?.(nextRange);
+              }}
+            />
+          </div>
 
           <div
             role="tablist"
@@ -296,14 +377,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             className="glass-card rounded-full p-1 flex items-center gap-0.5 overflow-x-auto no-scrollbar"
           >
             {PERIOD_OPTIONS.map((opt) => {
-              const active = period === opt.id;
+              const active = !customDateRange && period === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => onChangePeriod(opt.id)}
+                  onClick={() => {
+                    onChangeCustomDateRange?.(null);
+                    onChangePeriod(opt.id);
+                  }}
                   className={`px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     active
                       ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] shadow-xs'
@@ -317,19 +401,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Personal Current-Month Salary & 6-Month History Chart (visible to every employee) */}
-      <PersonalSalaryCard
-        employee={userProfile}
-        currentMonthIso={currentMonthIso}
-        plans={monthlyPlans}
-        shiftRecords={shiftRecords}
-        zReports={zReports}
-        posReceipts={posReceipts}
-        outletActualsByMonthOverride={outletActualsByMonthOverride}
-        canOpenStaffModule={canAccessScreen(userProfile.classId, 'staff', allClasses)}
-        onOpenStaffModule={() => onNavigate('staff')}
-      />
 
       {/* Section Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 pt-1">
@@ -936,6 +1007,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
       )}
+
+      {/* Personal Current-Month Salary & 6-Month History Chart (visible to every employee) */}
+      <PersonalSalaryCard
+        employee={userProfile}
+        currentMonthIso={currentMonthIso}
+        plans={monthlyPlans}
+        shiftRecords={shiftRecords}
+        zReports={zReports}
+        posReceipts={posReceipts}
+        outletActualsByMonthOverride={outletActualsByMonthOverride}
+        canOpenStaffModule={canAccessScreen(userProfile.classId, 'staff', allClasses)}
+        onOpenStaffModule={() => onNavigate('staff')}
+      />
     </div>
   );
 };

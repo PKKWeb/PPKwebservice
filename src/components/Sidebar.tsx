@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import type { EmployeeClassId, NavScreenId } from '../types/crm';
 import { getOrderedMainNavIds } from '../utils/businessLogic';
+import { registerTrashDropButton, useTrashDropState } from '../utils/trashDropZone';
 import { BrandLogo } from './BrandLogo';
 
 export type SidebarNavKey = NavScreenId | 'shipments';
@@ -41,6 +42,7 @@ interface SidebarProps {
   onOpenShipments?: () => void;
   transfersBadge: number;
   chatsBadge: number;
+  trashBadge?: number;
   collapsed: boolean;
   onToggleCollapse: () => void;
   darkMode: boolean;
@@ -72,6 +74,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenShipments,
   transfersBadge,
   chatsBadge,
+  trashBadge = 0,
   collapsed,
   onToggleCollapse,
   darkMode,
@@ -140,6 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const mobileDockItems = visibleMainNav.filter((item) => item.key !== 'assistant');
 
   const resolvedActiveKey: SidebarNavKey = activeNavKey ?? activeScreen;
+  const { isDraggingCard, isOverTrash } = useTrashDropState();
 
   const asideRef = useRef<HTMLElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
@@ -998,16 +1002,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {visibleFooterNav.map((item) => {
                     const Icon = item.icon;
                     const isActive = activeScreen === item.id;
+                    const isTrash = item.id === 'trash';
+                    const highlightDrop = isTrash && isDraggingCard;
+                    const dropHover = isTrash && isOverTrash;
                     return (
                       <button
                         key={item.id}
+                        ref={isTrash ? (el) => registerTrashDropButton(el) : undefined}
+                        data-testid={isTrash ? 'sidebar-trash-dropzone' : undefined}
                         type="button"
                         onClick={() => handleFooterSelect(item.id)}
-                        title={item.label}
+                        title={
+                          dropHover
+                            ? 'Відпустіть для переміщення у Кошик'
+                            : isTrash && isDraggingCard
+                            ? 'Перетягніть сюди, щоб видалити у Кошик'
+                            : item.label
+                        }
                         aria-label={item.label}
                         aria-current={isActive ? 'page' : undefined}
-                        className={`flex-1 h-8 rounded-full inline-flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                          isActive
+                        className={`relative flex-1 h-8 rounded-full inline-flex items-center justify-center gap-1 text-[11px] font-semibold transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                          dropHover
+                            ? 'bg-[#D93829] text-white scale-105 ring-2 ring-[#FF8C82] shadow-lg'
+                            : highlightDrop
+                            ? 'bg-[#D93829]/80 text-white ring-1 ring-dashed ring-white/90'
+                            : isActive
                             ? isFooterPinned
                               ? 'bg-[#004B9B] text-white dark:bg-white dark:text-[#0B0F0D]'
                               : 'bg-white text-[#0B0F0D]'
@@ -1023,6 +1042,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                         {visibleFooterNav.length <= 2 && (
                           <span className="truncate">{item.label}</span>
+                        )}
+                        {isTrash && trashBadge > 0 && !dropHover && (
+                          <span
+                            data-testid="sidebar-trash-badge"
+                            className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#D93829] text-white text-[9.5px] font-bold leading-none tabular-nums inline-flex items-center justify-center shadow-xs pointer-events-none"
+                          >
+                            {trashBadge > 99 ? '99+' : trashBadge}
+                          </span>
+                        )}
+                        {dropHover && (
+                          <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-lg bg-[#D93829] text-white text-[10.5px] font-semibold whitespace-nowrap shadow-xl z-50">
+                            Відпустіть у Кошик
+                          </span>
                         )}
                       </button>
                     );

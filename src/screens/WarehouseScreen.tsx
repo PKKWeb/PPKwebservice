@@ -5,6 +5,7 @@ import {
   DragOverlay,
   type DragCancelEvent,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
@@ -16,6 +17,7 @@ import {
   AlertTriangle,
   Truck,
   Clock,
+  Trash2,
   X,
   Check,
   Printer,
@@ -49,6 +51,8 @@ import {
   resolveKanbanTarget,
   shouldDragOverCrossColumnMove,
 } from '../utils/kanbanDnd';
+import { checkEventOverTrash, setKanbanDragState } from '../utils/trashDropZone';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface WarehouseScreenProps {
   products: Product[];
@@ -61,6 +65,7 @@ interface WarehouseScreenProps {
   onAddReceipt: (productId: string, qty: number, supplier: string, amount: number) => void;
   onAdjustInventory: (productId: string, actualQty: number) => void;
   onCreateShipment: (outlet: WarehouseShipment['outlet']) => void;
+  onMoveToTrash?: (shipmentId: string) => void;
   onOpenMobileMenu: () => void;
 }
 
@@ -92,8 +97,10 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
   onAddReceipt,
   onAdjustInventory,
   onCreateShipment,
+  onMoveToTrash,
   onOpenMobileMenu,
 }) => {
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState<'stock' | 'shipments' | 'receipts' | 'inventory'>(
     initialTab
   );
@@ -197,6 +204,11 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
     dragStartShipmentsRef.current = shipments;
     dragStartStageRef.current = startStage;
     lastCrossMoveRef.current = null;
+    setKanbanDragState(true, false);
+  };
+
+  const handleDragMove = (event: DragMoveEvent) => {
+    setKanbanDragState(true, checkEventOverTrash(event));
   };
 
   const handleDragOver = (event: DragOverEvent) => {
@@ -247,12 +259,23 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
     const { active, over } = event;
     const activeId = String(active.id);
     const startStage = dragStartStageRef.current;
+    const startShipments = dragStartShipmentsRef.current;
+    const droppedOnTrash = Boolean(onMoveToTrash) && checkEventOverTrash(event);
 
+    setKanbanDragState(false, false);
     setActiveShipmentId(null);
     setDragStartStage(null);
     dragStartShipmentsRef.current = null;
     dragStartStageRef.current = null;
     lastCrossMoveRef.current = null;
+
+    if (droppedOnTrash) {
+      if (startShipments) {
+        onUpdateShipments(startShipments);
+      }
+      onMoveToTrash?.(activeId);
+      return;
+    }
 
     if (!over) return;
     const overId = String(over.id);
@@ -278,6 +301,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
   };
 
   const handleDragCancel = (_event: DragCancelEvent) => {
+    setKanbanDragState(false, false);
     if (dragStartShipmentsRef.current) {
       onUpdateShipments(dragStartShipmentsRef.current);
     }
@@ -288,11 +312,27 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
     lastCrossMoveRef.current = null;
   };
 
-  const handleReceiptSubmit = (e: React.FormEvent) => {
+  const handleReceiptSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const qtyNum = Number(recQty) || 0;
     const amtNum = Number(recAmount) || 0;
     if (qtyNum <= 0) return;
+    const prod = products.find((p) => p.id === recProductId);
+    const ok = await confirm({
+      title: 'Провести прихід товару на склад?',
+      message:
+        'Залишок товару на головному складі буде збільшено, а накладну зафіксовано в журналі надходжень.',
+      details: [
+        `Товар: ${prod?.name ?? recProductId}`,
+        `Кількість: +${formatQtyUk(qtyNum, prod?.unit ?? '')}`,
+        `Постачальник: ${recSupplier}`,
+        `Сума: ${formatCurrencyUk(amtNum, 2)}`,
+      ],
+      confirmLabel: 'Провести прихід',
+      cancelLabel: 'Скасувати',
+      tone: 'primary',
+    });
+    if (!ok) return;
     onAddReceipt(recProductId, qtyNum, recSupplier, amtNum);
     setShowReceiptModal(false);
   };
@@ -560,6 +600,7 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
             screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
           }}
           onDragStart={handleDragStart}
+          onDragMove={handleDragMove}
           onDragOver={handleDragOver}
           onDragEnd={handleDragEnd}
           onDragCancel={handleDragCancel}
@@ -638,9 +679,28 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                                       {sh.number} · {sh.outletShort}
                                     </span>
                                   </span>
-                                  <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold whitespace-nowrap shrink-0">
-                                    {sh.outletShort}
-                                  </span>
+                                  <div className="inline-flex items-center gap-1.5 shrink-0">
+                                    <span className="px-2.5 py-0.5 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] text-[11px] font-semibold whitespace-nowrap shrink-0">
+                                      {sh.outletShort}
+                                    </span>
+                                    {onMoveToTrash && (
+                                      <button
+                                        type="button"
+                                        data-no-dnd="true"
+                                        data-testid={`delete-shipment-card-${sh.id}`}
+                                        aria-label={`Перемістити заявку ${sh.number} у Кошик`}
+                                        title="Видалити у Кошик"
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onMoveToTrash(sh.id);
+                                        }}
+                                        className="w-6 h-6 rounded-full inline-flex items-center justify-center text-[#8A91A3] hover:text-[#D93829] hover:bg-[#FDE8E6] dark:hover:bg-[#D93829]/25 dark:hover:text-[#FF8C82] opacity-70 group-hover:opacity-100 transition-colors cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
 
                                 <div className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE] line-clamp-2">
@@ -790,7 +850,25 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                       <td className="px-3 text-right">
                         <button
                           type="button"
-                          onClick={() => onAdjustInventory(p.id, Number(val) || 0)}
+                          onClick={async () => {
+                            const actual = Math.max(0, Number(val) || 0);
+                            const delta = Math.round((actual - p.stockWarehouse) * 100) / 100;
+                            const ok = await confirm({
+                              title: `Зафіксувати інвентаризацію «${p.name}»?`,
+                              message:
+                                'Системний залишок на головному складі буде перезаписано фактичним значенням із записом у журнал подій.',
+                              details: [
+                                `За системою: ${formatQtyUk(p.stockWarehouse, p.unit)}`,
+                                `Фактично: ${formatQtyUk(actual, p.unit)}`,
+                                `Відхилення: ${delta > 0 ? '+' : ''}${formatQtyUk(delta, p.unit)}`,
+                              ],
+                              confirmLabel: 'Зафіксувати залишок',
+                              cancelLabel: 'Скасувати',
+                              tone: delta === 0 ? 'primary' : 'warning',
+                              irreversible: true,
+                            });
+                            if (ok) onAdjustInventory(p.id, actual);
+                          }}
                           className="h-8 px-3 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-medium cursor-pointer"
                         >
                           Зафіксувати
@@ -920,7 +998,21 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
                   disabled={
                     !canCompleteShipment(openShipment) || openShipment.stage === 'shipped'
                   }
-                  onClick={() => {
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: `Підтвердити відвантаження заявки ${openShipment.number}?`,
+                      message:
+                        'Товари буде остаточно списано з головного складу та зараховано на залишок вибраної точки продажу.',
+                      details: [
+                        `Напрямок: Головний склад → ${openShipment.outlet}`,
+                        `Позицій: ${openShipment.items.length} (${openShipment.totalMetric})`,
+                      ],
+                      confirmLabel: 'Відвантажити зі складу',
+                      cancelLabel: 'Скасувати',
+                      tone: 'warning',
+                      irreversible: true,
+                    });
+                    if (!ok) return;
                     onCompleteShipment(openShipment.id);
                     setOpenShipmentId(null);
                   }}

@@ -32,6 +32,7 @@ import type {
 import { EMPLOYEE_CLASS_ORDER } from '../data/employeesData';
 import { MobileHeaderButton } from '../components/Sidebar';
 import { changePasswordOnServer } from '../../security/clientAuth';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface SettingsScreenProps {
   rules: AutomationRule[];
@@ -118,6 +119,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   canResetErpData = false,
   onResetErpData,
 }) => {
+  const confirm = useConfirm();
   const [activeSection, setActiveSection] = useState('classes');
   const [mobilePanel, setMobilePanel] = useState<'list' | 'detail'>('list');
   const [activeAutoCat, setActiveAutoCat] = useState('Повідомлення клієнтам');
@@ -129,7 +131,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [newPwd, setNewPwd] = useState('');
   const [pwdStatus, setPwdStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [pwdSaving, setPwdSaving] = useState(false);
-  const [confirmResetStep, setConfirmResetStep] = useState(false);
   const [resettingData, setResettingData] = useState(false);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -372,7 +373,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                                 key={sc.id}
                                 type="button"
                                 disabled={locked}
-                                onClick={() => onToggleClassScreen(classId, sc.id)}
+                                onClick={async () => {
+                                  const ok = await confirm({
+                                    title: allowed
+                                      ? `Забрати доступ до «${sc.label}»?`
+                                      : `Надати доступ до «${sc.label}»?`,
+                                    message: `Зміна прав доступу негайно вплине на клас «${def.name}».`,
+                                    details: [
+                                      `Клас: ${def.name}`,
+                                      `Модуль: ${sc.label}`,
+                                      `Новий стан: ${allowed ? 'Заборонено' : 'Дозволено'}`,
+                                    ],
+                                    confirmLabel: allowed ? 'Забрати доступ' : 'Надати доступ',
+                                    cancelLabel: 'Скасувати',
+                                    tone: 'warning',
+                                  });
+                                  if (ok) onToggleClassScreen(classId, sc.id);
+                                }}
                                 className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
                                   allowed
                                     ? 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091] border border-[#3F9B5B]/25'
@@ -994,41 +1011,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <p className="text-[12px] text-[#5D6475] dark:text-[#E5B8B5]">
                     Очищає чеки, транзакції, журнали подій, замовлення, ліди та задачі (довідник товарів і 1 000 SKU в PostgreSQL зберігаються).
                   </p>
-                  {!confirmResetStep ? (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetStep(true)}
-                      className="h-9 px-4 rounded-full bg-[#D93829] text-white text-[12.5px] font-semibold cursor-pointer hover:opacity-90"
-                    >
-                      Обнулити операційні дані та БД
-                    </button>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={resettingData}
-                        onClick={async () => {
-                          setResettingData(true);
-                          try {
-                            await onResetErpData();
-                            setConfirmResetStep(false);
-                          } finally {
-                            setResettingData(false);
-                          }
-                        }}
-                        className="h-9 px-4 rounded-full bg-[#D93829] text-white text-[12.5px] font-semibold cursor-pointer disabled:opacity-60"
-                      >
-                        {resettingData ? 'Очищення…' : 'Підтвердити обнулення'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmResetStep(false)}
-                        className="h-9 px-4 rounded-full bg-white/85 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-medium text-[#12141A] dark:text-white cursor-pointer"
-                      >
-                        Скасувати
-                      </button>
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    disabled={resettingData}
+                    data-testid="reset-erp-data-btn"
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: 'Обнулити всі операційні дані та БД?',
+                        message:
+                          'Буде безповоротно очищено чеки, транзакції, журнали подій, замовлення, переміщення, відвантаження, ліди та задачі.',
+                        details: [
+                          `Каталог товарів (${productsCount} SKU) та ролі зберігаються`,
+                          'Дія виконується на сервері та в локальному кеші браузера',
+                        ],
+                        confirmLabel: 'Остаточно обнулити БД',
+                        cancelLabel: 'Скасувати',
+                        tone: 'danger',
+                        irreversible: true,
+                        requireAckCheckbox: true,
+                        ackLabel: 'Я усвідомлюю, що всі операційні дані буде знищено без можливості відновлення',
+                      });
+                      if (!ok) return;
+                      setResettingData(true);
+                      try {
+                        await onResetErpData();
+                      } finally {
+                        setResettingData(false);
+                      }
+                    }}
+                    className="h-9 px-4 rounded-full bg-[#D93829] text-white text-[12.5px] font-semibold cursor-pointer hover:opacity-90 disabled:opacity-60"
+                  >
+                    {resettingData ? 'Очищення…' : 'Обнулити операційні дані та БД'}
+                  </button>
                 </div>
               )}
             </div>

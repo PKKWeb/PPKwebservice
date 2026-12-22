@@ -6,7 +6,12 @@ import dotenv from 'dotenv';
 import apiApp from './api/index.ts';
 import { attachTeamChatWebSocket, sharedTeamChatService } from './api/teamChat.ts';
 import { attachTelegramWebSocket, sharedTelegramMtprotoService } from './api/telegramMtproto.ts';
-import { safeErrorMiddleware, securityHeadersMiddleware } from './security/index.ts';
+import {
+  readSessionFromRequest,
+  safeErrorMiddleware,
+  securityHeadersMiddleware,
+} from './security/index.ts';
+import { buildLoginRedirectUrl } from './src/docslib/utils/safeReturnUrl.ts';
 
 dotenv.config();
 
@@ -20,8 +25,29 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(securityHeadersMiddleware);
 
-// Mount API application (handles /api/auth/*, /api/team-chat/*, /api/ai/status, /api/assistant/chat, etc.)
+// Mount API application (handles /api/auth/*, /api/docs/*, /api/team-chat/*, /api/ai/status, /api/assistant/chat, etc.)
 app.use(apiApp);
+
+// Fail-closed server-side auth guard for direct HTML navigation to /docslib and /docslib/*
+app.get(['/docslib', '/docslib/*'], (req, res, next) => {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+
+  const accept = typeof req.headers.accept === 'string' ? req.headers.accept : '';
+  const isAssetLike =
+    /\.[a-zA-Z0-9]{1,8}$/.test(req.path) && !req.path.endsWith('.html');
+  const isHtmlRequest = !isAssetLike && (accept.includes('text/html') || accept === '*/*' || !accept);
+
+  if (isHtmlRequest) {
+    const session = readSessionFromRequest(req);
+    if (!session) {
+      res.redirect(302, buildLoginRedirectUrl(req.originalUrl || '/docslib'));
+      return;
+    }
+  }
+  next();
+});
 
 // Mount Vite middleware in development, or serve dist static in production
 if (process.env.NODE_ENV !== 'production') {

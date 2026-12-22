@@ -31,6 +31,7 @@ import {
 } from '../utils/discountLogic';
 import { RETAIL_OUTLETS } from '../utils/businessLogic';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface DiscountsScreenProps {
   userClassId: EmployeeClassId;
@@ -105,6 +106,7 @@ export const DiscountsScreen: React.FC<DiscountsScreenProps> = ({
   onDeleteCard,
   onOpenMobileMenu,
 }) => {
+  const confirm = useConfirm();
   const hasManageAccess = canManageDiscounts(userClassId);
 
   const [activeTab, setActiveTab] = useState<'outlets' | 'cards'>('outlets');
@@ -648,7 +650,22 @@ export const DiscountsScreen: React.FC<DiscountsScreenProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => void onDeleteOutlet(outlet.id)}
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: `Видалити точку «${outlet.outletName}» із дисконтів?`,
+                            message:
+                              'Разом із точкою будуть безповоротно видалені всі прикріплені до неї дисконтні правила.',
+                            details: [
+                              `Точка: ${outlet.outletName}`,
+                              `Прикріплених правил: ${outletRules.length}`,
+                            ],
+                            confirmLabel: 'Видалити точку',
+                            cancelLabel: 'Скасувати',
+                            tone: 'danger',
+                            irreversible: true,
+                          });
+                          if (ok) await onDeleteOutlet(outlet.id);
+                        }}
                         title={`Видалити точку «${outlet.outletName}»`}
                         aria-label={`Видалити точку ${outlet.outletName}`}
                         className="h-9 px-3 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:opacity-90"
@@ -740,7 +757,22 @@ export const DiscountsScreen: React.FC<DiscountsScreenProps> = ({
                             <button
                               type="button"
                               data-testid={`delete-discount-rule-${rule.id}`}
-                              onClick={() => void onDeleteRule(rule.id)}
+                              onClick={async () => {
+                                const ok = await confirm({
+                                  title: `Видалити дисконт «${rule.title}»?`,
+                                  message:
+                                    'Правило знижки буде безповоротно видалено та перестане діяти на касі.',
+                                  details: [
+                                    `Точка: ${outlet.outletName}`,
+                                    `Знижка: -${rule.discountPercent}%`,
+                                  ],
+                                  confirmLabel: 'Видалити дисконт',
+                                  cancelLabel: 'Скасувати',
+                                  tone: 'danger',
+                                  irreversible: true,
+                                });
+                                if (ok) await onDeleteRule(rule.id);
+                              }}
                               className="h-9 px-3.5 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:opacity-90"
                             >
                               <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -846,7 +878,22 @@ export const DiscountsScreen: React.FC<DiscountsScreenProps> = ({
                       role="switch"
                       aria-checked={card.active}
                       aria-label={`Активність картки ${card.cardNumber}`}
-                      onClick={() => void onToggleCard(card.id, !card.active)}
+                      onClick={async () => {
+                        const nextActive = !card.active;
+                        if (!nextActive) {
+                          const ok = await confirm({
+                            title: `Деактивувати картку ${card.cardNumber}?`,
+                            message:
+                              'Гість тимчасово не зможе отримати знижку за цією карткою, штрихкодом або телефоном на касі.',
+                            details: [`Власник: ${card.holderName}`, `Телефон: ${card.phone}`],
+                            confirmLabel: 'Деактивувати',
+                            cancelLabel: 'Скасувати',
+                            tone: 'warning',
+                          });
+                          if (!ok) return;
+                        }
+                        await onToggleCard(card.id, nextActive);
+                      }}
                       className={`w-[40px] h-[22px] rounded-full p-0.5 flex items-center transition-colors cursor-pointer shrink-0 ${
                         card.active ? 'bg-[#3F9B5B]' : 'bg-[#8A91A3]/40'
                       }`}
@@ -881,7 +928,19 @@ export const DiscountsScreen: React.FC<DiscountsScreenProps> = ({
                   <span>Видана: {card.issuedAtIso}</span>
                   <button
                     type="button"
-                    onClick={() => void onDeleteCard(card.id)}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Видалити дисконтну картку ${card.cardNumber}?`,
+                        message:
+                          'Картка, її штрихкод та прив’язка до номера телефону будуть безповоротно видалені з системи.',
+                        details: [`Власник: ${card.holderName}`, `Штрихкод: ${card.barcode}`],
+                        confirmLabel: 'Видалити картку',
+                        cancelLabel: 'Скасувати',
+                        tone: 'danger',
+                        irreversible: true,
+                      });
+                      if (ok) await onDeleteCard(card.id);
+                    }}
                     className="text-[#A82419] dark:text-[#FF8C82] font-semibold inline-flex items-center gap-1 hover:underline cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />

@@ -5,6 +5,7 @@ import {
   DragOverlay,
   type DragCancelEvent,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
@@ -19,6 +20,7 @@ import {
   SlidersHorizontal,
   ArrowUpDown,
   Check,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { Order, OrderStage, Client } from '../types/crm';
@@ -51,6 +53,7 @@ import {
   resolveKanbanTarget,
   shouldDragOverCrossColumnMove,
 } from '../utils/kanbanDnd';
+import { checkEventOverTrash, setKanbanDragState } from '../utils/trashDropZone';
 
 interface OrdersScreenProps {
   orders: Order[];
@@ -59,6 +62,7 @@ interface OrdersScreenProps {
   onChangeStage: (orderId: string, stage: OrderStage) => void;
   onUpdateOrders: (nextOrders: Order[], movedStageLabel?: string) => void;
   onAddOrder: (order: Order) => void;
+  onMoveToTrash?: (orderId: string) => void;
   onOpenMobileMenu: () => void;
 }
 
@@ -85,6 +89,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   onChangeStage,
   onUpdateOrders,
   onAddOrder,
+  onMoveToTrash,
   onOpenMobileMenu,
 }) => {
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
@@ -175,6 +180,11 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     dragStartOrdersRef.current = orders;
     dragStartStageRef.current = startStage;
     lastCrossMoveRef.current = null;
+    setKanbanDragState(true, false);
+  };
+
+  const handleDragMove = (event: DragMoveEvent) => {
+    setKanbanDragState(true, checkEventOverTrash(event));
   };
 
   const handleDragOver = (event: DragOverEvent) => {
@@ -224,12 +234,23 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     const { active, over } = event;
     const activeId = String(active.id);
     const startStage = dragStartStageRef.current;
+    const startOrders = dragStartOrdersRef.current;
+    const droppedOnTrash = Boolean(onMoveToTrash) && checkEventOverTrash(event);
 
+    setKanbanDragState(false, false);
     setActiveOrderId(null);
     setDragStartStage(null);
     dragStartOrdersRef.current = null;
     dragStartStageRef.current = null;
     lastCrossMoveRef.current = null;
+
+    if (droppedOnTrash) {
+      if (startOrders) {
+        onUpdateOrders(startOrders);
+      }
+      onMoveToTrash?.(activeId);
+      return;
+    }
 
     if (!over) return;
     const overId = String(over.id);
@@ -259,6 +280,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   };
 
   const handleDragCancel = (_event: DragCancelEvent) => {
+    setKanbanDragState(false, false);
     if (dragStartOrdersRef.current) {
       onUpdateOrders(dragStartOrdersRef.current);
     }
@@ -460,6 +482,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
             screenReaderInstructions: KANBAN_SCREEN_READER_INSTRUCTIONS,
           }}
           onDragStart={handleDragStart}
+          onDragMove={handleDragMove}
           onDragOver={handleDragOver}
           onDragEnd={handleDragEnd}
           onDragCancel={handleDragCancel}
@@ -542,9 +565,28 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                                     {order.number}
                                   </span>
                                 </div>
-                                <span className="text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
-                                  {order.date}
-                                </span>
+                                <div className="inline-flex items-center gap-1.5 shrink-0">
+                                  <span className="text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
+                                    {order.date}
+                                  </span>
+                                  {onMoveToTrash && (
+                                    <button
+                                      type="button"
+                                      data-no-dnd="true"
+                                      data-testid={`delete-order-card-${order.id}`}
+                                      aria-label={`Перемістити замовлення ${order.number} у Кошик`}
+                                      title="Видалити у Кошик"
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onMoveToTrash(order.id);
+                                      }}
+                                      className="w-6 h-6 rounded-full inline-flex items-center justify-center text-[#8A91A3] hover:text-[#D93829] hover:bg-[#FDE8E6] dark:hover:bg-[#D93829]/25 dark:hover:text-[#FF8C82] opacity-70 group-hover:opacity-100 transition-colors cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
 
                               <div className="text-[14px] font-bold text-[#12141A] dark:text-white mt-0.5 truncate">

@@ -25,6 +25,7 @@ import {
   type Fop3TaxAndManagementSummary,
 } from '../../utils/fop3Accounting';
 import { formatCurrencyUk } from '../../utils/formatters';
+import { useConfirm } from '../ConfirmDialog';
 
 interface TaxComplianceAuditTabProps {
   userClassId: EmployeeClassId;
@@ -47,13 +48,30 @@ export const TaxComplianceAuditTab: React.FC<TaxComplianceAuditTabProps> = ({
   onUpdateFopConfig,
   onDownloadXml,
 }) => {
+  const confirm = useConfirm();
   const isOwner = userClassId === 'owner';
   const canFileTaxXml = userClassId === 'owner' || userClassId === 'accountant';
   const violationStreak = countConsecutivePayrollViolations(payrolls);
 
-  const handleSelectTaxSystem = (nextSystem: FopTaxSystem) => {
+  const handleSelectTaxSystem = async (nextSystem: FopTaxSystem) => {
     if (!isOwner || fopConfig.taxSystem === nextSystem) return;
-    if (nextSystem === 'SINGLE_TAX_3_3_WITH_VAT') {
+    const isVat = nextSystem === 'SINGLE_TAX_3_3_WITH_VAT';
+    const ok = await confirm({
+      title: 'Зміна системи оподаткування ФОП',
+      message: isVat
+        ? 'Перемкнути юридичний контур на Варіант Б (3% ЄП + 20% ПДВ)? Усі подальші розрахунки декларацій зміняться.'
+        : 'Перемкнути юридичний контур на Варіант А (5% ЄП без ПДВ)? Усі подальші розрахунки декларацій зміняться.',
+      details: [
+        `Поточний режим: ${fopConfig.taxSystem === 'SINGLE_TAX_3_5_NO_VAT' ? '5% ЄП (без ПДВ)' : '3% ЄП + 20% ПДВ'}`,
+        `Новий режим: ${isVat ? '3% ЄП + 20% ПДВ' : '5% ЄП (без ПДВ)'}`,
+      ],
+      confirmLabel: 'Змінити режим',
+      tone: 'warning',
+      requireAckCheckbox: true,
+      ackLabel: 'Підтверджую зміну ставки єдиного податку / ПДВ для ФОП 3-ї групи',
+    });
+    if (!ok) return;
+    if (isVat) {
       void onUpdateFopConfig({
         taxSystem: 'SINGLE_TAX_3_3_WITH_VAT',
         singleTaxRate: 3,
@@ -162,7 +180,18 @@ export const TaxComplianceAuditTab: React.FC<TaxComplianceAuditTabProps> = ({
                 <button
                   type="button"
                   data-testid="toggle-esv-exempt-btn"
-                  onClick={() => void onUpdateFopConfig({ esvExempt: !fopConfig.esvExempt })}
+                  onClick={async () => {
+                    const nextExempt = !fopConfig.esvExempt;
+                    const ok = await confirm({
+                      title: 'Зміна статусу пільги з ЄСВ',
+                      message: nextExempt
+                        ? 'Активувати пільгу з ЄСВ «за себе» (0 грн/міс замість 1 902,34 грн/міс)?'
+                        : 'Вимкнути пільгу та нараховувати ЄСВ «за себе» 1 902,34 грн/міс?',
+                      confirmLabel: 'Підтвердити зміну',
+                      tone: 'warning',
+                    });
+                    if (ok) void onUpdateFopConfig({ esvExempt: nextExempt });
+                  }}
                   className="px-3 h-8 rounded-[10px] border border-black/12 dark:border-white/15 bg-white dark:bg-white/10 text-[12px] font-semibold text-[#12141A] dark:text-white cursor-pointer"
                 >
                   {fopConfig.esvExempt ? 'Пільга активна (0 грн)' : 'Сплачується (1 902,34 грн/міс)'}

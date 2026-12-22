@@ -289,3 +289,92 @@ export const getPeriodBucketColumns = (
   }
   return out;
 };
+
+export interface DateRangeIso {
+  fromIso: string;
+  toIso: string;
+}
+
+export const normalizeDateRange = (aIso: string, bIso: string): DateRangeIso => {
+  const a = aIso.slice(0, 10);
+  const b = bIso.slice(0, 10);
+  return a <= b ? { fromIso: a, toIso: b } : { fromIso: b, toIso: a };
+};
+
+export const diffDaysInclusive = (fromIso: string, toIso: string): number => {
+  const norm = normalizeDateRange(fromIso, toIso);
+  const start = isoToLocalDate(norm.fromIso);
+  const end = isoToLocalDate(norm.toIso);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 1;
+  const msPerDay = 86_400_000;
+  return Math.max(1, Math.round((end.getTime() - start.getTime()) / msPerDay) + 1);
+};
+
+export const formatDateRangeUk = (fromIso: string, toIso: string): string => {
+  const norm = normalizeDateRange(fromIso, toIso);
+  if (norm.fromIso === norm.toIso) {
+    return formatDateUkFromIso(norm.fromIso);
+  }
+  return `${formatDateUkFromIso(norm.fromIso)} – ${formatDateUkFromIso(norm.toIso)}`;
+};
+
+export const formatShortDateRangeUk = (fromIso: string, toIso: string): string => {
+  const norm = normalizeDateRange(fromIso, toIso);
+  if (norm.fromIso === norm.toIso) {
+    return formatShortUkFromIso(norm.fromIso);
+  }
+  return `${formatShortUkFromIso(norm.fromIso)} – ${formatShortUkFromIso(norm.toIso)}`;
+};
+
+export const getBucketColumnsForRange = (
+  fromIso: string,
+  toIso: string
+): PeriodBucketColumn[] => {
+  const norm = normalizeDateRange(fromIso, toIso);
+  const days = diffDaysInclusive(norm.fromIso, norm.toIso);
+
+  if (days === 1) {
+    const short = formatShortUkFromIso(norm.fromIso);
+    return [
+      { key: `${norm.fromIso}-09`, label: `09:00 · ${short}`, fromIso: norm.fromIso, toIso: norm.fromIso },
+      { key: `${norm.fromIso}-12`, label: `12:00 · ${short}`, fromIso: norm.fromIso, toIso: norm.fromIso },
+      { key: `${norm.fromIso}-15`, label: `15:00 · ${short}`, fromIso: norm.fromIso, toIso: norm.fromIso },
+      { key: `${norm.fromIso}-18`, label: `18:00 · ${short}`, fromIso: norm.fromIso, toIso: norm.fromIso },
+      { key: `${norm.fromIso}-21`, label: `21:00 · ${short}`, fromIso: norm.fromIso, toIso: norm.fromIso },
+    ];
+  }
+
+  if (days <= 14) {
+    const out: PeriodBucketColumn[] = [];
+    for (let i = 0; i < days; i += 1) {
+      const iso = addDaysIso(norm.fromIso, i);
+      out.push({
+        key: iso,
+        label: formatShortUkFromIso(iso),
+        fromIso: iso,
+        toIso: iso,
+      });
+    }
+    return out;
+  }
+
+  const targetBuckets = Math.min(11, Math.ceil(days / 7));
+  const chunkSize = Math.ceil(days / targetBuckets);
+  const out: PeriodBucketColumn[] = [];
+  let cursor = norm.fromIso;
+  while (cursor <= norm.toIso) {
+    const rawEnd = addDaysIso(cursor, chunkSize - 1);
+    const end = rawEnd <= norm.toIso ? rawEnd : norm.toIso;
+    out.push({
+      key: `${cursor}_${end}`,
+      label:
+        cursor === end
+          ? formatShortUkFromIso(cursor)
+          : `${formatShortUkFromIso(cursor)}–${formatShortUkFromIso(end)}`,
+      fromIso: cursor,
+      toIso: end,
+    });
+    cursor = addDaysIso(end, 1);
+  }
+  return out;
+};

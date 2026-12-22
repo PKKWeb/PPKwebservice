@@ -55,6 +55,7 @@ import {
   type TelegramDialogFilter,
 } from '../utils/telegramChatState';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { useConfirm } from '../components/ConfirmDialog';
 
 interface ChatsScreenProps {
   status: TelegramStatusSnapshot;
@@ -141,6 +142,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
   onDeleteMessage,
   onOpenMobileMenu,
 }) => {
+  const confirm = useConfirm();
   // Owner login mode & inputs
   const [loginMethod, setLoginMethod] = useState<'qr' | 'phone'>('qr');
   const [phoneInput, setPhoneInput] = useState('+380');
@@ -907,7 +909,18 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                 {status.canManageConnection && (
                   <button
                     type="button"
-                    onClick={onLogoutTelegram}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Відключити Telegram (${status.scopeLabel})?`,
+                        message:
+                          'Поточна авторизована сесія Telegram буде завершена. Для відновлення доступу до чатів знадобиться повторний вхід по QR або SMS-коду.',
+                        confirmLabel: 'Відключити Telegram',
+                        cancelLabel: 'Скасувати',
+                        tone: 'warning',
+                        irreversible: true,
+                      });
+                      if (ok) onLogoutTelegram();
+                    }}
                     title={`Відключити Telegram (${status.scopeLabel})`}
                     aria-label={`Відключити Telegram (${status.scopeLabel})`}
                     className="w-8 h-8 rounded-full hover:bg-[#D93829]/10 text-[#5D6475] hover:text-[#D93829] dark:text-[#B8C5D9] dark:hover:text-[#FF8C82] inline-flex items-center justify-center cursor-pointer transition-colors"
@@ -1209,7 +1222,20 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                                 {msg.out && (
                                   <button
                                     type="button"
-                                    onClick={() => void onDeleteMessage(activeDialog.id, msg.id)}
+                                    onClick={async () => {
+                                      const preview = (msg.text || '').trim().slice(0, 80);
+                                      const ok = await confirm({
+                                        title: 'Видалити повідомлення в Telegram?',
+                                        message:
+                                          'Повідомлення буде безповоротно видалено у вибраному діалозі Telegram.',
+                                        details: preview ? [`Текст: «${preview}${msg.text && msg.text.length > 80 ? '…' : ''}»`] : undefined,
+                                        confirmLabel: 'Видалити',
+                                        cancelLabel: 'Скасувати',
+                                        tone: 'danger',
+                                        irreversible: true,
+                                      });
+                                      if (ok) await onDeleteMessage(activeDialog.id, msg.id);
+                                    }}
                                     title="Видалити"
                                     aria-label="Видалити повідомлення"
                                     className="p-1 rounded hover:bg-[#D93829]/20 cursor-pointer"
