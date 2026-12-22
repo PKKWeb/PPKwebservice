@@ -5,9 +5,11 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  FileSpreadsheet,
   Lock,
   Scale,
   ShieldCheck,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -20,6 +22,11 @@ import {
   FOP3_2026_CONSTANTS,
   round2,
 } from '../../utils/fop3Accounting';
+import {
+  BANK_FORMAT_LABELS,
+  matchStatementRowsToZReports,
+  parseBankStatementCsv,
+} from '../../utils/bankStatementParser';
 import { formatCurrencyUk } from '../../utils/formatters';
 import { getTodayIso } from '../../utils/dateUtils';
 import { RETAIL_OUTLETS } from '../../utils/businessLogic';
@@ -52,6 +59,10 @@ export const ZReportsReconciliationTab: React.FC<ZReportsReconciliationTabProps>
   const [feeInput, setFeeInput] = useState('');
   const [statementDateInput, setStatementDateInput] = useState(() => getTodayIso());
   const [submitting, setSubmitting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [statementRaw, setStatementRaw] = useState('');
+  const [statementFileName, setStatementFileName] = useState('');
+  const [batchApplying, setBatchApplying] = useState(false);
   const confirm = useConfirm();
 
   const canReconcile = userClassId === 'accountant' || userClassId === 'owner';
@@ -146,6 +157,86 @@ export const ZReportsReconciliationTab: React.FC<ZReportsReconciliationTabProps>
   );
   const modalDiff = round2(modalReconstructed - modalExpectedCard);
   const modalWillMatch = Math.abs(modalDiff) <= FOP3_2026_CONSTANTS.RECONCILIATION_TOLERANCE_UAH;
+
+  const parsedStatement = useMemo(
+    () => parseBankStatementCsv(statementRaw, fopConfig.acquiringFeeDefaultPct),
+    [statementRaw, fopConfig.acquiringFeeDefaultPct]
+  );
+
+  const statementMatches = useMemo(
+    () =>
+      parsedStatement.rows.length > 0
+        ? matchStatementRowsToZReports(parsedStatement.rows, zReports)
+        : [],
+    [parsedStatement.rows, zReports]
+  );
+
+  const applicableMatches = useMemo(
+    () => statementMatches.filter((m) => m.statementRow !== null && m.status !== 'unmatched'),
+    [statementMatches]
+  );
+
+  const handleStatementFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStatementFileName(file.name);
+    const text = await file.text();
+    setStatementRaw(text);
+    e.target.value = '';
+  };
+
+  const handleLoadSampleStatement = () => {
+    const pendingWithCard = zReports.filter((z) => z.cardTerminalGross > 0).slice(0, 5);
+    const rows = pendingWithCard.map((z) => {
+      const cardNet = round2(Math.max(0, z.cardTerminalGross - z.returnsCardGross));
+      const fee = round2(cardNet * (fopConfig.acquiringFeeDefaultPct / 100));
+      const credited = round2(cardNet - fee);
+      return `${z.shiftDateIso};${credited.toFixed(2).replace('.', ',')};${fee.toFixed(2).replace('.', ',')};Еквайринг ${z.fiscalZNumber} ${z.outlet};Банк-Еквайр`;
+    });
+    setStatementFileName('sample-iban-statement.csv');
+    setStatementRaw(
+      ['Дата;Зараховано;Комісія еквайрингу;Призначення платежу;Контрагент', ...rows].join('\n')
+    );
+  };
+
+  const handleApplyBatchImport = async () => {
+    if (applicableMatches.length === 0) return;
+    const matchedCount = applicableMatches.filter((m) => m.status === 'matched').length;
+    const mismatchCount = applicableMatches.filter((m) => m.status === 'mismatch').length;
+
+    const ok = await confirm({
+      title: 'Застосувати масову звірку IBAN?',
+      message: `Знайдено ${applicableMatches.length} збігів із банківською випискою (${BANK_FORMAT_LABELS[parsedStatement.format]}).`,
+      details: [
+        `Повних збігів (±1 грн): ${matchedCount}`,
+        `Розбіжностей: ${mismatchCount}`,
+        statementFileName ? `Файл: ${statementFileName}` : 'Вставлений текст CSV',
+      ],
+      confirmLabel: 'Застосувати звірку',
+      tone: mismatchCount > 0 ? 'warning' : 'primary',
+      irreversible: true,
+      requireAckCheckbox: mismatchCount > 0,
+      ackLabel: 'Підтверджую фіксацію звірки включно з виявленими розбіжностями',
+    });
+    if (!ok) return;
+
+    setBatchApplying(true);
+    try {
+      for (const m of applicableMatches) {
+        if (!m.statementRow) continue;
+        await onReconcileZReport(m.zReport.id, {
+          bankNetCreditedAmount: m.statementRow.amountUah,
+          acquiringFeeAmount: m.statementRow.feeUah,
+          bankStatementDateIso: m.statementRow.dateIso,
+        });
+      }
+      setImportOpen(false);
+      setStatementRaw('');
+      setStatementFileName('');
+    } finally {
+      setBatchApplying(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -249,14 +340,27 @@ export const ZReportsReconciliationTab: React.FC<ZReportsReconciliationTabProps>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleDownloadZ1C}
-          className="h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5 shrink-0" />
-          Експорт Z-звітів (1С CSV)
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canReconcile && (
+            <button
+              type="button"
+              data-testid="open-bank-import-btn"
+              onClick={() => setImportOpen(true)}
+              className="h-10 px-4 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              Імпорт виписки IBAN
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleDownloadZ1C}
+            className="h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            Експорт Z-звітів (1С CSV)
+          </button>
+        </div>
       </div>
 
       {/* WORM Z-Reports Table */}
@@ -568,6 +672,189 @@ export const ZReportsReconciliationTab: React.FC<ZReportsReconciliationTabProps>
                 </button>
               </div>
             </form>
+          </div>,
+          document.body
+        )}
+
+      {/* Automated Bank Statement CSV Import Modal */}
+      {importOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-[#12141A]/45 dark:bg-black/65 backdrop-blur-sm"
+            onClick={() => setImportOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              data-testid="bank-statement-import-modal"
+              className="glass-card w-full max-w-[780px] max-h-[90vh] overflow-y-auto rounded-[24px] p-6 space-y-4 shadow-2xl bg-white dark:bg-[#162235]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-[11.5px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] uppercase tracking-wider">
+                    Monobank · ПриватБанк · ПУМБ · IBAN CSV
+                  </div>
+                  <h3 className="text-[19px] font-bold text-[#12141A] dark:text-white mt-0.5">
+                    Автоматичний імпорт банківської виписки
+                  </h3>
+                  <p className="text-[12.5px] text-[#6C788C] dark:text-[#A8B7CE]">
+                    Система автоматично визначає формат банку та зіставляє зарахування з WORM Z-звітами (±3 дні).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(false)}
+                  aria-label="Закрити імпорт виписки"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer">
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Завантажити CSV / TSV
+                  <input
+                    type="file"
+                    accept=".csv,.tsv,.txt"
+                    onChange={(e) => void handleStatementFileChange(e)}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleLoadSampleStatement}
+                  className="h-10 px-4 rounded-full bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-medium text-[#12141A] dark:text-white cursor-pointer"
+                >
+                  Підставити тестову виписку
+                </button>
+                {statementFileName && (
+                  <span className="text-[12px] font-mono text-[#6C788C] dark:text-[#A8B7CE]">
+                    {statementFileName}
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="bank-statement-raw"
+                  className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]"
+                >
+                  Або вставте рядки виписки (CSV / TSV)
+                </label>
+                <textarea
+                  id="bank-statement-raw"
+                  rows={5}
+                  value={statementRaw}
+                  onChange={(e) => setStatementRaw(e.target.value)}
+                  placeholder="Дата;Зараховано;Комісія еквайрингу;Призначення платежу"
+                  className="w-full p-3 rounded-[12px] bg-[#F4F7FB] dark:bg-white/5 border border-black/10 dark:border-white/15 font-mono text-[12px] text-[#12141A] dark:text-white focus:outline-none"
+                />
+              </div>
+
+              {statementRaw.trim() && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                    <span className="px-2.5 py-0.5 rounded-[8px] bg-[#DFF2FC] dark:bg-[#1FA4DC]/20 text-[#004B9B] dark:text-[#7CD4F8] font-semibold">
+                      Формат: {BANK_FORMAT_LABELS[parsedStatement.format]}
+                    </span>
+                    <span className="text-[#5D6475] dark:text-[#B8C5D9]">
+                      Розпізнано рядків: <strong>{parsedStatement.rows.length}</strong>
+                    </span>
+                    {parsedStatement.skippedLines > 0 && (
+                      <span className="text-[#D97706]">
+                        Пропущено: {parsedStatement.skippedLines}
+                      </span>
+                    )}
+                    <span className="text-[#15803D] dark:text-[#6EE091]">
+                      Збігів із Z-звітами: <strong>{applicableMatches.length}</strong>
+                    </span>
+                  </div>
+
+                  {statementMatches.length > 0 && (
+                    <div className="rounded-[14px] border border-black/8 dark:border-white/10 overflow-x-auto max-h-[260px]">
+                      <table className="w-full text-left border-collapse text-[12.5px]">
+                        <thead className="bg-[#F4F7FB] dark:bg-white/5 text-[11px] uppercase tracking-wider text-[#6C788C] dark:text-[#A8B7CE]">
+                          <tr>
+                            <th className="py-2 px-3">Z-звіт</th>
+                            <th className="py-2 px-3 text-right">Термінал</th>
+                            <th className="py-2 px-3 text-right">Зараховано / Комісія</th>
+                            <th className="py-2 px-3 text-right">Різниця</th>
+                            <th className="py-2 px-3 text-right">Статус</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-black/6 dark:divide-white/10 text-[#12141A] dark:text-white">
+                          {statementMatches
+                            .filter((m) => m.expectedCardGross > 0)
+                            .map((m) => (
+                              <tr key={m.zReport.id}>
+                                <td className="py-2 px-3">
+                                  <div className="font-mono font-semibold">{m.zReport.fiscalZNumber}</div>
+                                  <div className="text-[11px] text-[#6C788C] dark:text-[#A8B7CE]">
+                                    {m.zReport.shiftDateIso} · {m.zReport.outlet}
+                                  </div>
+                                </td>
+                                <td className="py-2 px-3 text-right tabular-nums font-medium">
+                                  {formatCurrencyUk(m.expectedCardGross, 2)}
+                                </td>
+                                <td className="py-2 px-3 text-right tabular-nums">
+                                  {m.statementRow ? (
+                                    <>
+                                      <div>{formatCurrencyUk(m.statementRow.amountUah, 2)}</div>
+                                      <div className="text-[11px] text-[#6C788C] dark:text-[#A8B7CE]">
+                                        ком. {formatCurrencyUk(m.statementRow.feeUah, 2)} · {m.statementRow.dateIso}
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <span className="text-[#8A91A3]">—</span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 text-right tabular-nums">
+                                  {m.statementRow ? formatCurrencyUk(m.diffUah, 2) : '—'}
+                                </td>
+                                <td className="py-2 px-3 text-right">
+                                  {m.status === 'matched' ? (
+                                    <span className="text-[11.5px] font-semibold text-[#15803D] dark:text-[#6EE091]">
+                                      Збіг
+                                    </span>
+                                  ) : m.status === 'mismatch' ? (
+                                    <span className="text-[11.5px] font-semibold text-[#DC2626] dark:text-[#FF8C82]">
+                                      Розбіжність
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11.5px] text-[#8A91A3]">Не знайдено</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(false)}
+                  className="h-10 px-4 rounded-full bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white cursor-pointer"
+                >
+                  Скасувати
+                </button>
+                <button
+                  type="button"
+                  disabled={batchApplying || applicableMatches.length === 0}
+                  data-testid="apply-bank-import-btn"
+                  onClick={() => void handleApplyBatchImport()}
+                  className="h-10 px-5 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {batchApplying
+                    ? 'Застосування…'
+                    : `Застосувати звірку (${applicableMatches.length})`}
+                </button>
+              </div>
+            </div>
           </div>,
           document.body
         )}

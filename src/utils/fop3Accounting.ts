@@ -378,10 +378,22 @@ export function buildZReportFromReceipts(input: {
     const bd = calculateFiscalReceiptBreakdown(r.items, input.products, input.fopConfig, {
       isReturn: r.isReturn,
     });
+    const cashPart =
+      r.paymentMethod === 'Готівка'
+        ? bd.totalGross
+        : r.paymentMethod === 'Комбінована'
+          ? Math.max(0, round2(r.splitCashAmount ?? 0))
+          : 0;
+    const cardPart =
+      r.paymentMethod === 'Картка'
+        ? bd.totalGross
+        : r.paymentMethod === 'Комбінована'
+          ? Math.max(0, round2(r.splitCardAmount ?? Math.max(0, bd.totalGross - cashPart)))
+          : 0;
     if (r.isReturn) {
       returnsCount += 1;
-      if (r.paymentMethod === 'Готівка') returnsCashGross += bd.totalGross;
-      else returnsCardGross += bd.totalGross;
+      returnsCashGross += cashPart;
+      returnsCardGross += cardPart;
       // Повернення зменшує базу ЄП та роздрібного акцизу
       exciseSalesGross -= bd.exciseSalesGross;
       exciseBaseAmount -= bd.exciseBaseAmount;
@@ -391,8 +403,8 @@ export function buildZReportFromReceipts(input: {
       vatAmount -= bd.vatAmount;
     } else {
       salesCount += 1;
-      if (r.paymentMethod === 'Готівка') cashSalesGross += bd.totalGross;
-      else cardTerminalGross += bd.totalGross;
+      cashSalesGross += cashPart;
+      cardTerminalGross += cardPart;
       exciseSalesGross += bd.exciseSalesGross;
       exciseBaseAmount += bd.exciseBaseAmount;
       exciseTax5Amount += bd.exciseTax5Amount;

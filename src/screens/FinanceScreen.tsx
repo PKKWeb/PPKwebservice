@@ -16,13 +16,17 @@ import {
   Scale,
   ShieldCheck,
   FileSpreadsheet,
+  Upload,
+  X,
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import type {
   BeerTechLossAct,
   EmployeeClassId,
   ErpActivityLogEntry,
   FinanceOperation,
   FopEntityConfig,
+  OneCExchangeLogEntry,
   Order,
   PayrollMonthlyCompliance,
   PosReceipt,
@@ -32,6 +36,7 @@ import type {
   TradeLocationRegistry,
   ZReportRecord,
 } from '../types/crm';
+import { parse1CImportContent } from '../utils/bankStatementParser';
 import { computeFinanceAnalytics } from '../utils/businessLogic';
 import {
   computeFop3TaxSummary,
@@ -90,6 +95,8 @@ interface FinanceScreenProps {
   onApproveTechLoss: (actId: string) => Promise<void> | void;
   onVerifyForm496Doc?: (docId: string, docNumber: string) => Promise<void> | void;
   onExport1C: () => void;
+  oneCLogs?: OneCExchangeLogEntry[];
+  onImport1COperations?: (ops: FinanceOperation[], fileName: string, skipped: number) => void;
   onOpenMobileMenu: () => void;
   sharedDateRange?: DateRangeIso | null;
   onChangeSharedDateRange?: (range: DateRangeIso | null) => void;
@@ -124,6 +131,8 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
   onApproveTechLoss,
   onVerifyForm496Doc,
   onExport1C,
+  oneCLogs = [],
+  onImport1COperations,
   onOpenMobileMenu,
   sharedDateRange = null,
   onChangeSharedDateRange,
@@ -144,6 +153,9 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
   const [opTypeFilter, setOpTypeFilter] = useState<'Усі' | 'Дохід' | 'Витрата' | 'Відхилено'>('Усі');
   const [exportFormat, setExportFormat] = useState('CSV (UTF-8)');
   const [exportPeriod, setExportPeriod] = useState<'range' | 'today'>('range');
+  const [oneCImportOpen, setOneCImportOpen] = useState(false);
+  const [oneCImportRaw, setOneCImportRaw] = useState('');
+  const [oneCImportFileName, setOneCImportFileName] = useState('');
 
   React.useEffect(() => {
     if (!sharedDateRange) return;
@@ -295,6 +307,48 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
     a.click();
     URL.revokeObjectURL(url);
     onExport1C();
+  };
+
+  const parsed1CImport = useMemo(
+    () =>
+      oneCImportRaw.trim()
+        ? parse1CImportContent(oneCImportRaw, oneCImportFileName || 'import.csv')
+        : { operations: [], skipped: 0 },
+    [oneCImportRaw, oneCImportFileName]
+  );
+
+  const handleOneCFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOneCImportFileName(file.name);
+    const text = await file.text();
+    setOneCImportRaw(text);
+    e.target.value = '';
+  };
+
+  const handleConfirmOneCImport = async () => {
+    if (!onImport1COperations || parsed1CImport.operations.length === 0) return;
+    const totalSum = parsed1CImport.operations.reduce((s, op) => s + op.amount, 0);
+    const ok = await confirm({
+      title: 'Імпортувати операції з 1С?',
+      message: `У журнал фінансових операцій буде додано ${parsed1CImport.operations.length} записів із файлу обміну.`,
+      details: [
+        `Файл: ${oneCImportFileName || 'вставлений текст'}`,
+        `Загальна сума: ${formatCurrencyUk(totalSum, 2)}`,
+        `Пропущено рядків: ${parsed1CImport.skipped}`,
+      ],
+      confirmLabel: 'Імпортувати',
+      tone: 'primary',
+    });
+    if (!ok) return;
+    onImport1COperations(
+      parsed1CImport.operations,
+      oneCImportFileName || '1c-manual-import.csv',
+      parsed1CImport.skipped
+    );
+    setOneCImportOpen(false);
+    setOneCImportRaw('');
+    setOneCImportFileName('');
   };
 
   const formatLogTimestamp = (iso: string): string => {
@@ -1246,8 +1300,54 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
 
               <div className="rounded-[14px] bg-[#DFF2FC]/80 dark:bg-[#1FA4DC]/20 border border-[#1FA4DC]/20 dark:border-[#1FA4DC]/35 p-3 flex items-center gap-2 text-[12px] text-[#004B9B] dark:text-[#8CD9FA]">
                 <Send className="w-4 h-4 shrink-0" />
-                Файл синхронізується з PostgreSQL
+                Файловий обмін (CSV/JSON), без прямого API 1С
               </div>
+
+              {onImport1COperations && (
+                <button
+                  type="button"
+                  data-testid="open-1c-import-btn"
+                  onClick={() => setOneCImportOpen(true)}
+                  className="w-full h-10 rounded-full bg-white dark:bg-white/10 border border-black/12 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Імпорт з 1С (CSV / JSON)
+                </button>
+              )}
+
+              {oneCLogs.length > 0 && (
+                <div className="pt-2 border-t border-black/6 dark:border-white/10 space-y-1.5">
+                  <div className="text-[11.5px] font-semibold text-[#6C788C] dark:text-[#A8B7CE] uppercase tracking-wider">
+                    Журнал обміну 1С
+                  </div>
+                  <div className="space-y-1.5 max-h-[160px] overflow-y-auto">
+                    {oneCLogs.slice(0, 5).map((log) => (
+                      <div
+                        key={log.id}
+                        className="rounded-[10px] bg-[#F4F7FB] dark:bg-white/5 px-2.5 py-1.5 text-[11.5px]"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`font-semibold ${
+                              log.direction === 'import'
+                                ? 'text-[#004B9B] dark:text-[#7CD4F8]'
+                                : 'text-[#15803D] dark:text-[#6EE091]'
+                            }`}
+                          >
+                            {log.direction === 'import' ? 'Імпорт' : 'Експорт'} · {log.recordsCount} зап.
+                          </span>
+                          <span className="tabular-nums text-[#8A91A3] dark:text-[#A8B7CE]">
+                            {formatCurrencyUk(log.totalAmountUah, 0)}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-[#8A91A3] dark:text-[#9AA8BE] truncate">
+                          {log.fileName}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1318,11 +1418,18 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
                         className={`px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold ${
                           r.paymentMethod === 'Картка'
                             ? 'bg-[#DFF2FC] dark:bg-[#1FA4DC]/20 text-[#004B9B] dark:text-[#8CD9FA]'
-                            : 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091]'
+                            : r.paymentMethod === 'Комбінована'
+                              ? 'bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FCD36A]'
+                              : 'bg-[#3F9B5B]/15 text-[#2C7B45] dark:text-[#6EE091]'
                         }`}
                       >
                         {r.paymentMethod}
                       </span>
+                      {r.isReturn && (
+                        <span className="ml-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#DC2626]/12 text-[#DC2626] dark:text-[#FF8C82]">
+                          Повернення
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 text-right font-bold tabular-nums">
                       {formatCurrencyUk(r.total, 2)}
@@ -1401,6 +1508,119 @@ export const FinanceScreen: React.FC<FinanceScreenProps> = ({
           )}
         </div>
       )}
+      {oneCImportOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-[#12141A]/45 dark:bg-black/65 backdrop-blur-sm"
+            onClick={() => setOneCImportOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              data-testid="one-c-import-modal"
+              className="glass-card w-full max-w-[680px] max-h-[90vh] overflow-y-auto rounded-[24px] p-6 space-y-4 shadow-2xl bg-white dark:bg-[#162235]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-[11.5px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] uppercase tracking-wider">
+                    Двосторонній файловий обмін 1С
+                  </div>
+                  <h3 className="text-[19px] font-bold text-[#12141A] dark:text-white mt-0.5">
+                    Імпорт операцій з 1С (CSV / JSON)
+                  </h3>
+                  <p className="text-[12.5px] text-[#6C788C] dark:text-[#A8B7CE]">
+                    Підтримуються CSV (колонки: Дата;Документ;Контрагент;Тип;Оплата;Сума) та JSON-масиви операцій.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOneCImportOpen(false)}
+                  aria-label="Закрити імпорт з 1С"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#8A91A3] hover:text-[#12141A] dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer">
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Обрати файл (.csv / .json)
+                  <input
+                    type="file"
+                    accept=".csv,.json,.txt"
+                    onChange={(e) => void handleOneCFileChange(e)}
+                    className="hidden"
+                  />
+                </label>
+                {oneCImportFileName && (
+                  <span className="text-[12px] font-mono text-[#6C788C] dark:text-[#A8B7CE]">
+                    {oneCImportFileName}
+                  </span>
+                )}
+              </div>
+
+              <textarea
+                rows={5}
+                value={oneCImportRaw}
+                onChange={(e) => setOneCImportRaw(e.target.value)}
+                placeholder={'Дата;Документ;Контрагент;Тип;Оплата;Сума\n2026-12-22;ПН-104;Броварня Правда;Витрата;Рахунок;14500,00'}
+                className="w-full p-3 rounded-[12px] bg-[#F4F7FB] dark:bg-white/5 border border-black/10 dark:border-white/15 font-mono text-[12px] text-[#12141A] dark:text-white focus:outline-none"
+              />
+
+              {oneCImportRaw.trim() && (
+                <div className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9] space-y-2">
+                  <div>
+                    Готово до імпорту: <strong>{parsed1CImport.operations.length}</strong> операцій · Сума:{' '}
+                    <strong className="tabular-nums">
+                      {formatCurrencyUk(
+                        parsed1CImport.operations.reduce((s, o) => s + o.amount, 0),
+                        2
+                      )}
+                    </strong>
+                    {parsed1CImport.skipped > 0 && (
+                      <span className="ml-2 text-[#D97706]">Пропущено: {parsed1CImport.skipped}</span>
+                    )}
+                  </div>
+                  {parsed1CImport.operations.length > 0 && (
+                    <div className="rounded-[12px] border border-black/8 dark:border-white/10 max-h-[180px] overflow-y-auto divide-y divide-black/6 dark:divide-white/10">
+                      {parsed1CImport.operations.slice(0, 10).map((op) => (
+                        <div key={op.id} className="px-3 py-2 flex items-center justify-between gap-2 text-[12px]">
+                          <div className="truncate">
+                            <span className="font-semibold text-[#12141A] dark:text-white">{op.document}</span>{' '}
+                            · {op.counterparty} ({op.type})
+                          </div>
+                          <span className="tabular-nums font-semibold shrink-0 text-[#12141A] dark:text-white">
+                            {formatCurrencyUk(op.amount, 2)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setOneCImportOpen(false)}
+                  className="h-10 px-4 rounded-full bg-white dark:bg-white/10 border border-black/10 dark:border-white/15 text-[13px] font-medium text-[#12141A] dark:text-white cursor-pointer"
+                >
+                  Скасувати
+                </button>
+                <button
+                  type="button"
+                  disabled={parsed1CImport.operations.length === 0}
+                  data-testid="confirm-1c-import-btn"
+                  onClick={() => void handleConfirmOneCImport()}
+                  className="h-10 px-5 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Імпортувати ({parsed1CImport.operations.length})
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

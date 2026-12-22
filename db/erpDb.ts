@@ -459,7 +459,7 @@ export interface RecordSaleInput {
   outlet: string;
   employeeId?: string;
   source: 'pos' | 'simsales';
-  paymentMethod: 'Готівка' | 'Картка';
+  paymentMethod: 'Готівка' | 'Картка' | 'Комбінована';
   totalAmount: number;
   invoiceId?: string | null;
   authCode?: string | null;
@@ -867,7 +867,7 @@ export interface DbReceiptRecord {
   outletName: string;
   employeeId: string;
   source: 'pos' | 'simsales';
-  paymentMethod: 'Готівка' | 'Картка';
+  paymentMethod: 'Готівка' | 'Картка' | 'Комбінована';
   status: string;
   totalAmount: number;
   exportedTo1C: boolean;
@@ -967,7 +967,7 @@ export async function getErpLedgerSnapshot(
       outlet_name: string;
       employee_id: string;
       source: 'pos' | 'simsales';
-      payment_method: 'Готівка' | 'Картка';
+      payment_method: 'Готівка' | 'Картка' | 'Комбінована';
       status: string;
       total_amount: string;
       exported_to_1c: boolean;

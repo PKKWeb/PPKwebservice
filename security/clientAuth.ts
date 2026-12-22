@@ -312,7 +312,7 @@ interface RawLedgerApiSnapshot {
     receiptNumber: string;
     outletName: string;
     source: 'pos' | 'simsales';
-    paymentMethod: 'Готівка' | 'Картка';
+    paymentMethod: 'Готівка' | 'Картка' | 'Комбінована';
     totalAmount: number;
     exportedTo1C: boolean;
     recordedAtIso: string;
@@ -333,7 +333,7 @@ interface RawLedgerApiSnapshot {
     authCode: string | null;
     terminalStatus: 'APPROVED' | 'DECLINED' | 'CASH' | 'MANUAL';
     direction: 'INFLOW' | 'OUTFLOW' | 'DECLINED';
-    paymentMethod: 'Готівка' | 'Картка' | 'Рахунок';
+    paymentMethod: 'Готівка' | 'Картка' | 'Комбінована' | 'Рахунок';
     amount: number;
     documentRef: string;
     counterparty: string;
@@ -424,7 +424,7 @@ export async function recordPosSaleOnServer(payload: {
   receiptId: string;
   receiptNumber: string;
   outlet: string;
-  paymentMethod: 'Готівка' | 'Картка';
+  paymentMethod: 'Готівка' | 'Картка' | 'Комбінована';
   discountCardNumber?: string;
   discountTotalUah?: number;
   items: Array<{
@@ -814,7 +814,7 @@ export async function fetchVaultStatusFromServer(): Promise<
 export async function syncVaultToR2OnServer(): Promise<
   | {
       ok: true;
-      data: { uploaded: number; alreadyExists: number; failed: number; errors: string[] };
+      data: import('../src/types/crm').VaultSyncR2Result;
     }
   | { ok: false; message: string }
 > {
@@ -827,7 +827,7 @@ export async function syncVaultToR2OnServer(): Promise<
     });
     const json = await safeParseJson<{
       ok?: boolean;
-      data?: { uploaded: number; alreadyExists: number; failed: number; errors: string[] };
+      data?: import('../src/types/crm').VaultSyncR2Result;
       message?: string;
     }>(res);
     if (!res.ok || !json?.ok || !json.data) {
@@ -836,6 +836,60 @@ export async function syncVaultToR2OnServer(): Promise<
     return { ok: true, data: json.data };
   } catch {
     return { ok: false, message: 'Помилка мережі при синхронізації з Cloudflare R2.' };
+  }
+}
+
+export async function fetchVaultFoldersFromServer(): Promise<
+  import('../src/types/crm').VaultFolderSummary[] | null
+> {
+  try {
+    const res = await fetch('/api/vault/folders', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultFolderSummary[];
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) return null;
+    return json.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadVaultFolderManifestFromServer(
+  folderPrefix: string
+): Promise<{ ok: true; fileName: string } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(
+      `/api/vault/folders/manifest?prefix=${encodeURIComponent(folderPrefix)}`,
+      {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: getAuthHeaders(false),
+      }
+    );
+    if (!res.ok) {
+      const errJson = await safeParseJson<{ message?: string }>(res);
+      return { ok: false, message: errJson?.message || 'Не вдалося завантажити журнал папки.' };
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = /filename="([^"]+)"/i.exec(disp);
+    const fileName = match?.[1] || `${folderPrefix}_manifest.json`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return { ok: true, fileName };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при завантаженні журналу папки.' };
   }
 }
 

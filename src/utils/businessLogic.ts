@@ -929,9 +929,21 @@ function buildRetailOutletStats(
       ) * 10
     ) / 10;
 
-  const cardCount = outletReceipts.filter((r) => r.paymentMethod === 'Картка').length;
-  const cardPct = outletChecks > 0 ? Math.round((cardCount / outletChecks) * 100) : 0;
-  const cashPct = outletChecks > 0 ? 100 - cardPct : 0;
+  const cashVolume = outletReceipts.reduce((s, r) => {
+    if (r.paymentMethod === 'Готівка') return s + Math.abs(r.total);
+    if (r.paymentMethod === 'Комбінована') return s + Math.max(0, r.splitCashAmount ?? 0);
+    return s;
+  }, 0);
+  const cardVolume = outletReceipts.reduce((s, r) => {
+    if (r.paymentMethod === 'Картка') return s + Math.abs(r.total);
+    if (r.paymentMethod === 'Комбінована') {
+      return s + Math.max(0, r.splitCardAmount ?? Math.max(0, Math.abs(r.total) - (r.splitCashAmount ?? 0)));
+    }
+    return s;
+  }, 0);
+  const paymentVolTotal = cashVolume + cardVolume;
+  const cardPct = paymentVolTotal > 0 ? Math.round((cardVolume / paymentVolTotal) * 100) : 0;
+  const cashPct = paymentVolTotal > 0 ? 100 - cardPct : 0;
 
   const outletOffline = outletReceipts.filter((r) => r.offlineSaved).length;
   const outletPending1C = outletReceipts.filter((r) => !r.exportedTo1C).length;
@@ -1668,15 +1680,26 @@ export function computeFinanceAnalytics(input: {
 
   const cashInRegisters =
     Math.round(
-      receiptsInRange
-        .filter((r) => r.paymentMethod === 'Готівка')
-        .reduce((s, r) => s + r.total, 0) * 100
+      receiptsInRange.reduce((s, r) => {
+        if (r.paymentMethod === 'Готівка') return s + r.total;
+        if (r.paymentMethod === 'Комбінована') {
+          const sign = r.total < 0 ? -1 : 1;
+          return s + sign * Math.max(0, r.splitCashAmount ?? 0);
+        }
+        return s;
+      }, 0) * 100
     ) / 100;
   const cardTotal =
     Math.round(
-      receiptsInRange
-        .filter((r) => r.paymentMethod === 'Картка')
-        .reduce((s, r) => s + r.total, 0) * 100
+      receiptsInRange.reduce((s, r) => {
+        if (r.paymentMethod === 'Картка') return s + r.total;
+        if (r.paymentMethod === 'Комбінована') {
+          const sign = r.total < 0 ? -1 : 1;
+          const cashPart = Math.max(0, r.splitCashAmount ?? 0);
+          return s + sign * Math.max(0, r.splitCardAmount ?? Math.max(0, Math.abs(r.total) - cashPart));
+        }
+        return s;
+      }, 0) * 100
     ) / 100;
 
   const unexported1CCount = receiptsInRange.filter((r) => !r.exportedTo1C).length;

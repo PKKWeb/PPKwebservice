@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FileText,
   FolderArchive,
+  FolderOpen,
   History,
   Lock,
   RefreshCw,
@@ -28,8 +29,10 @@ import type {
   VaultAuditLogEntry,
   VaultDocCategory,
   VaultDocumentRecord,
+  VaultFolderSummary,
   VaultLocationId,
   VaultStatusInfo,
+  VaultSyncR2Result,
 } from '../types/crm';
 import {
   buildDpsBundleChecklist,
@@ -45,8 +48,10 @@ import { formatDateUkFromIso, getTodayIso, addDaysIso } from '../utils/dateUtils
 import { formatCurrencyUk } from '../utils/formatters';
 import {
   buildDpsBundleOnServer,
+  downloadVaultFolderManifestFromServer,
   fetchVaultAuditLogsFromServer,
   fetchVaultDocumentsFromServer,
+  fetchVaultFoldersFromServer,
   fetchVaultStatusFromServer,
   requestVaultPresignedDownload,
   runVaultOcrOnServer,
@@ -206,6 +211,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
   const [statusInfo, setStatusInfo] = useState<VaultStatusInfo | null>(null);
   const [docs, setDocs] = useState<VaultDocumentRecord[]>([]);
+  const [folders, setFolders] = useState<VaultFolderSummary[]>([]);
+  const [viewMode, setViewMode] = useState<'files' | 'folders'>('files');
+  const [lastSyncResult, setLastSyncResult] = useState<VaultSyncR2Result | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -230,7 +238,8 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const [uploadCounterparty, setUploadCounterparty] = useState('');
   const [uploadEdrpou, setUploadEdrpou] = useState('');
   const [uploadAmount, setUploadAmount] = useState('');
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
   const [uploadRunOcr, setUploadRunOcr] = useState(true);
   const [uploadSubmitting, setUploadSubmitting] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -267,15 +276,17 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const loadVaultData = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
-    const [status, list] = await Promise.all([
+    const [status, list, folderList] = await Promise.all([
       fetchVaultStatusFromServer(),
       fetchVaultDocumentsFromServer(),
+      fetchVaultFoldersFromServer(),
     ]);
     if (!status && !list) {
       setLoadError('Не вдалося завантажити каталог Е-Архіву. Перевірте підключення до сервера.');
     }
     if (status) setStatusInfo(status);
     if (list) setDocs(list);
+    if (folderList) setFolders(folderList);
     setLoading(false);
   }, []);
 
@@ -417,74 +428,116 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     setInspectLoading(false);
   };
 
+  const inferMimeForFile = (file: File): string => {
+    if (file.type) return file.type;
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.xml')) return 'application/xml';
+    if (lower.endsWith('.csv')) return 'text/csv';
+    if (lower.endsWith('.p7s')) return 'application/pkcs7-signature';
+    if (lower.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'application/pdf';
+  };
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setUploadError(null);
-    if (!uploadTitle.trim()) {
+    if (!uploadTitle.trim() && uploadFiles.length <= 1) {
       setUploadError('Вкажіть назву документа.');
       return;
     }
-    if (!uploadFile) {
-      setUploadError('Оберіть файл для завантаження в сховище.');
+    if (uploadFiles.length === 0) {
+      setUploadError('Оберіть хоча б один файл для завантаження в сховище.');
       return;
     }
-    if (uploadFile.size > VAULT_MAX_FILE_BYTES) {
-      setUploadError('Розмір файлу перевищує ліміт 25 МБ.');
-      return;
-    }
-    const inferredMime =
-      uploadFile.type ||
-      (uploadFile.name.endsWith('.xml')
-        ? 'application/xml'
-        : uploadFile.name.endsWith('.csv')
-        ? 'text/csv'
-        : uploadFile.name.endsWith('.p7s')
-        ? 'application/pkcs7-signature'
-        : 'application/pdf');
-    if (!VAULT_ALLOWED_MIME_TYPES.has(inferredMime)) {
-      setUploadError(
-        'Недозволений формат файлу. Дозволено: PDF, XML, JPG, PNG, WEBP, CSV, XLSX, P7S.'
-      );
-      return;
+    for (const f of uploadFiles) {
+      if (f.size > VAULT_MAX_FILE_BYTES) {
+        setUploadError(`Файл «${f.name}» перевищує ліміт 25 МБ.`);
+        return;
+      }
+      if (!VAULT_ALLOWED_MIME_TYPES.has(inferMimeForFile(f))) {
+        setUploadError(
+          `Файл «${f.name}» має недозволений формат. Дозволено: PDF, XML, JPG, PNG, WEBP, CSV, XLSX, P7S.`
+        );
+        return;
+      }
     }
 
     setUploadSubmitting(true);
+    const createdDocs: VaultDocumentRecord[] = [];
+    const failedFiles: string[] = [];
     try {
-      const fileBase64 = await fileToBase64(uploadFile);
       const parsedAmt = uploadAmount.trim() ? Number(uploadAmount.replace(',', '.')) : undefined;
-      const res = await uploadVaultDocumentOnServer({
-        docCategory: uploadCategory,
-        docSubtype: uploadSubtype,
-        title: uploadTitle.trim(),
-        documentNumber: uploadDocNumber.trim() || undefined,
-        documentDateIso: uploadDateIso,
-        locationId: uploadLocationId,
-        counterpartyName: uploadCounterparty.trim() || undefined,
-        counterpartyEdrpou: uploadEdrpou.trim() || undefined,
-        amountUah: parsedAmt && Number.isFinite(parsedAmt) ? parsedAmt : undefined,
-        fileName: uploadFile.name,
-        mimeType: inferredMime,
-        fileBase64,
-        runOcr: uploadRunOcr,
-      });
-      if (!res.ok) {
-        setUploadError(res.message);
-        setUploadSubmitting(false);
+      for (let i = 0; i < uploadFiles.length; i += 1) {
+        const file = uploadFiles[i];
+        setUploadProgress(
+          uploadFiles.length > 1
+            ? `Завантаження ${i + 1} з ${uploadFiles.length}: ${file.name}…`
+            : `Завантаження: ${file.name}…`
+        );
+        const fileBase64 = await fileToBase64(file);
+        const baseName = file.name.replace(/\.[^.]+$/, '');
+        const resolvedTitle =
+          uploadFiles.length === 1
+            ? uploadTitle.trim()
+            : uploadTitle.trim()
+              ? `${uploadTitle.trim()} — ${baseName}`
+              : baseName;
+
+        const res = await uploadVaultDocumentOnServer({
+          docCategory: uploadCategory,
+          docSubtype: uploadSubtype,
+          title: resolvedTitle,
+          documentNumber: uploadDocNumber.trim() || undefined,
+          documentDateIso: uploadDateIso,
+          locationId: uploadLocationId,
+          counterpartyName: uploadCounterparty.trim() || undefined,
+          counterpartyEdrpou: uploadEdrpou.trim() || undefined,
+          amountUah:
+            uploadFiles.length === 1 && parsedAmt && Number.isFinite(parsedAmt)
+              ? parsedAmt
+              : undefined,
+          fileName: file.name,
+          mimeType: inferMimeForFile(file),
+          fileBase64,
+          runOcr: uploadRunOcr,
+        });
+        if (res.ok) {
+          createdDocs.push(res.data);
+        } else {
+          failedFiles.push(`${file.name}: ${res.message}`);
+        }
+      }
+
+      if (createdDocs.length > 0) {
+        setDocs((prev) => [...createdDocs, ...prev]);
+        onNotify(
+          createdDocs.length === 1
+            ? `Файл заархівовано в ${createdDocs[0].storageKey} (журнал папки оновлено)`
+            : `Завантажено файлів: ${createdDocs.length} · журнали папок оновлено`
+        );
+      }
+
+      if (failedFiles.length > 0) {
+        setUploadError(failedFiles.join(' | '));
+        await loadVaultData();
         return;
       }
-      setDocs((prev) => [res.data, ...prev]);
+
       setUploadOpen(false);
       setUploadTitle('');
       setUploadDocNumber('');
       setUploadCounterparty('');
       setUploadEdrpou('');
       setUploadAmount('');
-      setUploadFile(null);
-      onNotify(`Файл заархівовано в ${res.data.storageKey} (SHA-256 підтверджено)`);
+      setUploadFiles([]);
       void loadVaultData();
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Помилка читання файлу.');
     } finally {
+      setUploadProgress(null);
       setUploadSubmitting(false);
     }
   };
@@ -533,39 +586,50 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             Оновити
           </button>
 
-          {(currentUser.classId === 'owner' || currentUser.classId === 'accountant') &&
-            statusInfo?.r2Configured && (
-              <button
-                type="button"
-                disabled={syncingR2}
-                data-testid="vault-sync-r2-btn"
-                onClick={async () => {
-                  setSyncingR2(true);
-                  try {
-                    const res = await syncVaultToR2OnServer();
-                    if (!res.ok) {
-                      onNotify(res.message);
-                    } else if (res.data.failed > 0) {
+          {(currentUser.classId === 'owner' || currentUser.classId === 'accountant') && (
+            <button
+              type="button"
+              disabled={syncingR2}
+              data-testid="vault-sync-r2-btn"
+              onClick={async () => {
+                setSyncingR2(true);
+                try {
+                  const res = await syncVaultToR2OnServer();
+                  if (!res.ok) {
+                    onNotify(res.message);
+                  } else {
+                    setLastSyncResult(res.data);
+                    if (res.data.failed > 0) {
                       onNotify(
-                        `R2 синхронізація: завантажено ${res.data.uploaded}, помилок ${res.data.failed}: ${res.data.errors[0] ?? ''}`
+                        `Вивантаження R2: +${res.data.uploaded} файлів, ${res.data.manifestsWritten} маніфестів, помилок ${res.data.failed}`
+                      );
+                    } else if (res.data.storageMode === 'cloudflare_r2') {
+                      onNotify(
+                        `Вивантажено в R2: +${res.data.uploaded} файлів, вже було ${res.data.alreadyExists}, маніфестів ${res.data.manifestsWritten}, журналів ${res.data.logsWritten}.`
                       );
                     } else {
                       onNotify(
-                        `Cloudflare R2 синхронізовано: завантажено ${res.data.uploaded}, вже у бакеті ${res.data.alreadyExists}.`
+                        `Сформовано маніфестів: ${res.data.manifestsWritten} і журналів: ${res.data.logsWritten} (${res.data.logKey}). Для реального запису в R2 перевірте змінні R2_*.`
                       );
                     }
-                    await loadVaultData();
-                  } finally {
-                    setSyncingR2(false);
+                    setViewMode('folders');
                   }
-                }}
-                className="h-10 px-3.5 rounded-full glass-card text-[13px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1.5 cursor-pointer hover:bg-white/90 dark:hover:bg-white/15 disabled:opacity-50"
-                title="Завантажити відсутні документи та створити папки у бакеті Cloudflare R2"
-              >
-                <Cloud className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8]" />
-                {syncingR2 ? 'Синхронізація…' : 'Синхронізувати R2'}
-              </button>
-            )}
+                  await loadVaultData();
+                } finally {
+                  setSyncingR2(false);
+                }
+              }}
+              className="h-10 px-3.5 rounded-full glass-card text-[13px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1.5 cursor-pointer hover:bg-white/90 dark:hover:bg-white/15 disabled:opacity-50"
+              title="Вивантажити всі відсутні файли у Cloudflare R2 та записати маніфести й журнали роботи у кожну папку"
+            >
+              <Cloud className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8]" />
+              {syncingR2
+                ? 'Вивантаження…'
+                : statusInfo?.r2Configured
+                  ? 'Вивантажити в R2 + журнали'
+                  : 'Зібрати папки й журнали'}
+            </button>
+          )}
 
           {canExportDps && (
             <button
@@ -685,7 +749,172 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
         </div>
       )}
 
+      {/* Sync Result Summary Banner */}
+      {lastSyncResult && (
+        <div
+          data-testid="vault-sync-result-banner"
+          className={`rounded-[16px] border px-4 py-3 text-[12.5px] flex flex-wrap items-start justify-between gap-2 ${
+            lastSyncResult.failed > 0
+              ? 'bg-[#FDE8E6] dark:bg-[#D93829]/20 border-[#D93829]/25 text-[#A82419] dark:text-[#FF8C82]'
+              : 'bg-[#E9F7EF] dark:bg-[#16A34A]/15 border-[#16A34A]/25 text-[#15803D] dark:text-[#6EE091]'
+          }`}
+        >
+          <div className="space-y-0.5 min-w-0">
+            <div className="font-semibold">
+              {lastSyncResult.storageMode === 'cloudflare_r2'
+                ? 'Вивантаження у Cloudflare R2 завершено'
+                : 'Локальна підготовка папок і журналів (R2 очікує ключі)'}
+            </div>
+            <div className="opacity-90">
+              Нових файлів: <strong>{lastSyncResult.uploaded}</strong> · Вже було:{' '}
+              <strong>{lastSyncResult.alreadyExists}</strong> · Маніфестів:{' '}
+              <strong>{lastSyncResult.manifestsWritten}</strong> · Журналів роботи:{' '}
+              <strong>{lastSyncResult.logsWritten}</strong>
+              {lastSyncResult.failed > 0 && (
+                <>
+                  {' '}
+                  · Помилок: <strong>{lastSyncResult.failed}</strong>
+                </>
+              )}
+            </div>
+            <div className="font-mono text-[11px] opacity-85 break-all">
+              Глобальний журнал: {lastSyncResult.logKey}
+            </div>
+            {lastSyncResult.errors.length > 0 && (
+              <div className="text-[11.5px] mt-1">{lastSyncResult.errors[0]}</div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setLastSyncResult(null)}
+            aria-label="Приховати звіт синхронізації"
+            className="w-7 h-7 rounded-full flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* View Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="glass-card rounded-full p-1 inline-flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="vault-tab-files"
+            onClick={() => setViewMode('files')}
+            className={`h-8 px-4 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              viewMode === 'files'
+                ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                : 'text-[#5D6475] dark:text-[#B5BDCE]'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Файли ({filteredDocs.length})
+          </button>
+          <button
+            type="button"
+            data-testid="vault-tab-folders"
+            onClick={() => setViewMode('folders')}
+            className={`h-8 px-4 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              viewMode === 'folders'
+                ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                : 'text-[#5D6475] dark:text-[#B5BDCE]'
+            }`}
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            Папки та журнали R2 ({folders.length})
+          </button>
+        </div>
+      </div>
+
+      {/* Folders & Activity Logs View */}
+      {viewMode === 'folders' && (
+        <div className="glass-card rounded-[24px] p-4 space-y-3">
+          <div>
+            <h2 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+              Структура папок Cloudflare R2 та журнали роботи
+            </h2>
+            <p className="text-[12.5px] text-[#5D6475] dark:text-[#A8B7CE]">
+              Кожна дія (завантаження, синхронізація, верифікація, OCR, ZIP для ДПС) записується у{' '}
+              <code className="font-mono text-[11.5px]">_activity_logs/</code> та{' '}
+              <code className="font-mono text-[11.5px]">_folder_index.json</code> відповідної папки.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {folders.map((folder) => (
+              <div
+                key={folder.folderPrefix}
+                data-testid={`vault-folder-${folder.folderPrefix}`}
+                className="rounded-[18px] border border-black/8 dark:border-white/10 bg-white/75 dark:bg-white/5 p-4 flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="font-bold text-[13.5px] text-[#12141A] dark:text-white leading-snug">
+                      {folder.label}
+                    </div>
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-[8px] text-[10.5px] font-semibold ${
+                        folder.bucketKind === 'worm'
+                          ? 'bg-[#7C3AED]/12 text-[#6D28D9] dark:text-[#C4B5FD]'
+                          : 'bg-[#004B9B]/12 text-[#004B9B] dark:text-[#7CD4F8]'
+                      }`}
+                    >
+                      {folder.bucketKind === 'worm' ? 'WORM' : 'OPS'}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] text-[#6C788C] dark:text-[#A8B7CE] truncate">
+                    {folder.folderPrefix}/
+                  </div>
+                  <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
+                    Файлів: <strong>{folder.filesCount}</strong> · {formatFileBytes(folder.totalBytes)} ·
+                    Записів журналу: <strong>{folder.recentLogsCount}</strong>
+                  </div>
+                  <div className="font-mono text-[10.5px] text-[#8A91A3] truncate" title={folder.manifestKey}>
+                    Маніфест: {folder.manifestKey}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/6 dark:border-white/10">
+                  {folder.category !== 'system' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCategory(folder.category as VaultDocCategory);
+                        setViewMode('files');
+                      }}
+                      className="h-8 px-3 rounded-full bg-black/5 dark:bg-white/10 text-[12px] font-medium text-[#12141A] dark:text-white cursor-pointer"
+                    >
+                      Відкрити файли
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-medium text-[#6C788C] dark:text-[#A8B7CE]">
+                      {folder.r2Synced ? 'Записано в R2' : 'Локальний журнал'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    data-testid={`vault-folder-manifest-${folder.folderPrefix}`}
+                    onClick={async () => {
+                      const res = await downloadVaultFolderManifestFromServer(folder.folderPrefix);
+                      if (res.ok) {
+                        onNotify(`Завантажено журнал папки: ${res.fileName}`);
+                      } else {
+                        onNotify(res.message);
+                      }
+                    }}
+                    className="h-8 px-3 rounded-full bg-[#004B9B] hover:bg-[#063B7A] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    Журнал JSON
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Filter Tabs + Search */}
+      {viewMode === 'files' && (
       <div className="glass-card rounded-[24px] p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -765,8 +994,10 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           )}
         </div>
       </div>
+      )}
 
       {/* Main Catalog Table */}
+      {viewMode === 'files' && (
       <div className="glass-card rounded-[24px] p-4 overflow-hidden">
         {loadError && (
           <div className="mb-3 rounded-[14px] bg-[#FDE8E6] dark:bg-[#D93829]/20 px-4 py-3 text-[13px] text-[#A82419] dark:text-[#FF8C82] flex items-center gap-2">
@@ -975,6 +1206,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Upload Modal */}
       {uploadOpen &&
@@ -1063,7 +1295,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
               <div className="space-y-1">
                 <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
-                  Назва документа *
+                  {uploadFiles.length > 1
+                    ? 'Префікс назви (необовʼязково для пакетного завантаження)'
+                    : 'Назва документа *'}
                 </label>
                 <input
                   type="text"
@@ -1169,18 +1403,30 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
               <div className="rounded-[16px] border border-dashed border-[#004B9B]/35 bg-white/75 dark:bg-white/5 p-3.5 space-y-2">
                 <label className="block text-[12.5px] font-semibold text-[#12141A] dark:text-white">
-                  Файл документа (PDF, XML, JPG, PNG, WEBP, CSV, XLSX, P7S · до 25 МБ)
+                  Файл(и) документа — можна обрати декілька (PDF, XML, JPG, PNG, WEBP, CSV, XLSX, P7S · до 25 МБ кожен)
                 </label>
                 <input
                   type="file"
+                  multiple
                   data-testid="vault-upload-file"
                   accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,.csv,.xlsx,.p7s"
-                  onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                  onChange={(e) => setUploadFiles(Array.from(e.target.files ?? []))}
                   className="block w-full text-[12.5px] text-[#5D6475] dark:text-[#C5D2E6] file:mr-3 file:h-8 file:px-3 file:rounded-full file:border-0 file:bg-[#12141A] file:text-white file:text-[12px] file:font-semibold file:cursor-pointer"
                 />
-                {uploadFile && (
-                  <div className="text-[11.5px] text-[#2C7B45] dark:text-[#6EE091] font-medium">
-                    Обрано: {uploadFile.name} ({formatFileBytes(uploadFile.size)})
+                {uploadFiles.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[11.5px] text-[#2C7B45] dark:text-[#6EE091] font-medium">
+                      Обрано файлів: {uploadFiles.length} (
+                      {formatFileBytes(uploadFiles.reduce((s, f) => s + f.size, 0))})
+                    </div>
+                    <div className="text-[11px] text-[#6C788C] dark:text-[#A8B7CE] font-mono truncate">
+                      Папка запису: {VAULT_CATEGORY_META[uploadCategory].folderPrefix}/ + _activity_logs/
+                    </div>
+                  </div>
+                )}
+                {uploadProgress && (
+                  <div className="text-[11.5px] text-[#004B9B] dark:text-[#7CD4F8] font-medium">
+                    {uploadProgress}
                   </div>
                 )}
               </div>

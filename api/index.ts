@@ -724,7 +724,7 @@ ${envSnapshotText}${wsSnapshotText}
         receiptId: string;
         receiptNumber: string;
         outlet: 'Точка «Центр»' | 'Точка «Таїрова»' | 'Точка «Привоз»';
-        paymentMethod: 'Готівка' | 'Картка';
+        paymentMethod: 'Готівка' | 'Картка' | 'Комбінована';
         items: ValidatedPosSaleItem[];
         discountCardNumber?: string;
         discountTotalUah?: number;
@@ -736,7 +736,11 @@ ${envSnapshotText}${wsSnapshotText}
           required: true,
           values: ['Точка «Центр»', 'Точка «Таїрова»', 'Точка «Привоз»'],
         },
-        paymentMethod: { type: 'enum', required: true, values: ['Готівка', 'Картка'] },
+        paymentMethod: {
+          type: 'enum',
+          required: true,
+          values: ['Готівка', 'Картка', 'Комбінована'],
+        },
         items: { type: 'custom', required: true, validate: validatePosSaleItems },
         discountCardNumber: { type: 'string', required: false, minLength: 1, maxLength: 60 },
         discountTotalUah: { type: 'number', required: false, min: 0, max: 10_000_000 },
@@ -2498,12 +2502,62 @@ ${envSnapshotText}${wsSnapshotText}
           'Синхронізація файлів із Cloudflare R2 доступна Власнику або Бухгалтеру.'
         );
       }
-      const syncResult = await documentVaultService.syncMissingDocumentsToR2();
+      const actor = resolveVaultActor(session);
+      const syncResult = await documentVaultService.syncMissingDocumentsToR2(actor);
       return res.json({ ok: true, data: syncResult });
     } catch (error) {
       next(error);
     }
   });
+
+  app.get('/api/vault/folders', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const actor = resolveVaultActor(session);
+      const folders = await documentVaultService.listFolders(actor);
+      return res.json({ ok: true, data: folders });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get(
+    '/api/vault/folders/manifest',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const prefix = typeof req.query.prefix === 'string' ? req.query.prefix.trim() : '';
+        if (!prefix || !/^[0-9a-z_]+$/.test(prefix)) {
+          throw new AppSecurityError(400, 'INVALID_FOLDER_PREFIX', 'Некоректний префікс папки.');
+        }
+        const exported = await documentVaultService.exportFolderManifest(actor, prefix);
+        if (!exported) {
+          throw new AppSecurityError(
+            404,
+            'FOLDER_NOT_FOUND',
+            'Папку не знайдено або у вас недостатньо прав доступу.'
+          );
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${exported.fileName}"`
+        );
+        return res.status(200).send(exported.content);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   app.get('/api/vault/documents', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
     try {

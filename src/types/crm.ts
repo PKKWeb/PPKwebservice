@@ -296,6 +296,8 @@ export interface PosCartItem {
   discountRuleTitle?: string;
 }
 
+export type PosPaymentMethod = 'Готівка' | 'Картка' | 'Комбінована';
+
 export interface PosReceipt {
   id: string;
   receiptId?: string;
@@ -310,15 +312,25 @@ export interface PosReceipt {
   time: string;
   items: PosCartItem[];
   total: number;
-  paymentMethod: 'Готівка' | 'Картка';
+  paymentMethod: PosPaymentMethod;
+  /** Для комбінованої оплати: частка готівкою та карткою */
+  splitCashAmount?: number;
+  splitCardAmount?: number;
   exportedTo1C: boolean;
   offlineSaved: boolean;
+  /** Статус синхронізації з сервером / ПРРО */
+  syncStatus?: 'synced' | 'pending' | 'failed';
+  syncError?: string;
   /** Фіскальний номер чека ПРРО */
   fiscalNumber?: string;
   /** Виділений 5% роздрібний акциз у чеку */
   exciseTax5Amount?: number;
   /** Чи є операцією повернення */
   isReturn?: boolean;
+  /** Посилання на вихідний чек продажу для повернення */
+  returnOfReceiptId?: string;
+  returnOfReceiptNumber?: number;
+  returnReason?: string;
   /** Ознака наявності акта про повернення (> 100 грн) */
   returnActNumber?: string;
   /** Застосований дисконт (картка / штрихкод / телефон) */
@@ -342,7 +354,7 @@ export interface FinanceOperation {
   document: string;
   counterparty: string;
   type: 'Дохід' | 'Витрата';
-  method: 'Готівка' | 'Картка' | 'Рахунок';
+  method: 'Готівка' | 'Картка' | 'Рахунок' | 'Комбінована';
   amount: number;
   exported1C: boolean;
 }
@@ -953,6 +965,35 @@ export interface DpsBundleChecklistItem {
   ready: boolean;
 }
 
+export interface VaultFolderSummary {
+  folderPrefix: string;
+  label: string;
+  category: VaultDocCategory | 'system';
+  bucketKind: 'worm' | 'operational';
+  filesCount: number;
+  totalBytes: number;
+  wormLockedCount: number;
+  manifestKey: string;
+  logPrefix: string;
+  recentLogsCount: number;
+  lastActivityAtIso?: string;
+  r2Synced: boolean;
+  sampleKeys: string[];
+}
+
+export interface VaultSyncR2Result {
+  storageMode: 'cloudflare_r2' | 'local_preview';
+  uploaded: number;
+  alreadyExists: number;
+  failed: number;
+  manifestsWritten: number;
+  logsWritten: number;
+  folderCount: number;
+  syncedAtIso: string;
+  logKey: string;
+  errors: string[];
+}
+
 // ============================================================================
 // Дисконтна система (картки, штрихкоди, телефон, категорії товарів і точки)
 // ============================================================================
@@ -1030,3 +1071,51 @@ export interface TrashItemRecord {
   payload: Order | CrmTask | StoreTransfer | WarehouseShipment;
 }
 
+export interface Supplier {
+  id: string;
+  name: string;
+  edrpou: string;
+  contactName: string;
+  phone: string;
+  email: string;
+  category: string;
+  paymentTerms: string;
+  notes?: string;
+  active: boolean;
+  createdAtIso: string;
+}
+
+export interface SystemErrorEntry {
+  id: string;
+  source: 'pos_sync' | 'telegram' | 'vault_r2' | 'catalog' | 'finance_1c' | 'runtime' | 'integration';
+  severity: 'error' | 'warning' | 'info';
+  title: string;
+  message: string;
+  timestampIso: string;
+  resolved?: boolean;
+}
+
+export type BankStatementFormat = 'monobank' | 'privatbank' | 'pumb' | 'generic_iban';
+
+export interface BankStatementRow {
+  id: string;
+  dateIso: string;
+  amountUah: number;
+  feeUah: number;
+  grossAmountUah: number;
+  description: string;
+  counterparty?: string;
+  detectedFormat: BankStatementFormat;
+}
+
+export interface OneCExchangeLogEntry {
+  id: string;
+  direction: 'export' | 'import';
+  fileName: string;
+  recordsCount: number;
+  totalAmountUah: number;
+  timestampIso: string;
+  actor: string;
+  status: 'ok' | 'warning' | 'error';
+  note?: string;
+}

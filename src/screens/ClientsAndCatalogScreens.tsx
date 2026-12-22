@@ -11,11 +11,31 @@ import {
   RefreshCw,
   ChevronLeft,
   ChevronRight,
+  Pencil,
+  History,
+  Truck,
+  CheckCircle2,
+  XCircle,
+  WifiOff,
 } from 'lucide-react';
-import type { Client, Product } from '../types/crm';
+import type {
+  Client,
+  Order,
+  PosReceipt,
+  Product,
+  Supplier,
+  SystemErrorEntry,
+} from '../types/crm';
 import { formatCurrencyUk } from '../utils/formatters';
 import { MobileHeaderButton } from '../components/Sidebar';
 import { getAuthHeaders } from '../../security/clientAuth';
+import { useConfirm } from '../components/ConfirmDialog';
+import {
+  ClientEditorModal,
+  ClientHistoryModal,
+  ProductEditorModal,
+  SupplierEditorModal,
+} from '../components/CatalogCrudModals';
 
 interface FullCatalogRow {
   code: string;
@@ -41,16 +61,47 @@ interface CatalogProductsResponse {
 
 export const ClientsScreen: React.FC<{
   clients: Client[];
+  orders?: Order[];
+  posReceipts?: PosReceipt[];
+  onSaveClient?: (client: Client, isNew: boolean) => void;
+  onDeleteClient?: (clientId: string) => void;
   onOpenMobileMenu: () => void;
   onCreateOrderForClient: (client: Client) => void;
-}> = ({ clients, onOpenMobileMenu, onCreateOrderForClient }) => {
+}> = ({
+  clients,
+  orders = [],
+  posReceipts = [],
+  onSaveClient,
+  onDeleteClient,
+  onOpenMobileMenu,
+  onCreateOrderForClient,
+}) => {
+  const confirm = useConfirm();
   const [search, setSearch] = useState('');
+  const [editorTarget, setEditorTarget] = useState<Client | 'new' | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<Client | null>(null);
+
   const filtered = clients.filter(
     (c) =>
       !search.trim() ||
       c.name.toLowerCase().includes(search.toLowerCase()) ||
-      c.contactName.toLowerCase().includes(search.toLowerCase())
+      c.contactName.toLowerCase().includes(search.toLowerCase()) ||
+      c.phone.includes(search) ||
+      c.loyaltyCard.toLowerCase().includes(search.toLowerCase())
   );
+
+  const handleDelete = async (client: Client) => {
+    if (!onDeleteClient) return;
+    const ok = await confirm({
+      title: `Видалити клієнта «${client.name}»?`,
+      message: 'Картку клієнта буде видалено зі списку CRM (наявні чеки та замовлення залишаться).',
+      details: [`Картка: ${client.loyaltyCard}`, `Телефон: ${client.phone || '—'}`],
+      confirmLabel: 'Видалити',
+      tone: 'danger',
+      irreversible: true,
+    });
+    if (ok) onDeleteClient(client.id);
+  };
 
   return (
     <div className="space-y-4 pb-16">
@@ -62,6 +113,17 @@ export const ClientsScreen: React.FC<{
             <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{clients.length} гостей</span>
           </h1>
         </div>
+        {onSaveClient && (
+          <button
+            type="button"
+            data-testid="add-client-btn"
+            onClick={() => setEditorTarget('new')}
+            className="h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer self-start md:self-auto whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            Новий клієнт
+          </button>
+        )}
       </div>
 
       <div className="glass-card rounded-full h-11 px-4 max-w-[420px] flex items-center gap-2 min-w-0">
@@ -70,7 +132,7 @@ export const ClientsScreen: React.FC<{
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Пошук гостя, телефону…"
+          placeholder="Пошук гостя, телефону, картки…"
           className="w-full min-w-0 bg-transparent text-[13.5px] text-[#12141A] dark:text-white placeholder:text-[#8A91A3] dark:placeholder:text-[#96A8C2] focus:outline-none"
         />
       </div>
@@ -116,23 +178,76 @@ export const ClientsScreen: React.FC<{
               </div>
             </div>
 
-            <div className="pt-3 border-t border-black/5 dark:border-white/10 flex items-center justify-between gap-2">
-              <div className="text-[12.5px] tabular-nums min-w-0 truncate">
-                <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{c.ordersCount} зам. · </span>
-                <span className="font-bold text-[#12141A] dark:text-white">{formatCurrencyUk(c.totalRevenue)}</span>
+            <div className="pt-3 border-t border-black/5 dark:border-white/10 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[12.5px] tabular-nums min-w-0 truncate">
+                  <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{c.ordersCount} зам. · </span>
+                  <span className="font-bold text-[#12141A] dark:text-white">{formatCurrencyUk(c.totalRevenue)}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onCreateOrderForClient(c)}
+                  className="h-8 px-3 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>Замовлення</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => onCreateOrderForClient(c)}
-                className="h-8 px-3.5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Замовлення</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setHistoryTarget(c)}
+                  className="h-8 px-2.5 rounded-full bg-black/5 dark:bg-white/10 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  Історія
+                </button>
+                {onSaveClient && (
+                  <button
+                    type="button"
+                    onClick={() => setEditorTarget(c)}
+                    aria-label="Редагувати клієнта"
+                    className="h-8 px-2.5 rounded-full bg-black/5 dark:bg-white/10 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Змінити
+                  </button>
+                )}
+                {onDeleteClient && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(c)}
+                    aria-label="Видалити клієнта"
+                    className="h-8 px-2.5 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer ml-auto"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         ))}
       </div>
+
+      {editorTarget && onSaveClient && (
+        <ClientEditorModal
+          initial={editorTarget === 'new' ? null : editorTarget}
+          onSave={(saved, isNew) => {
+            onSaveClient(saved, isNew);
+            setEditorTarget(null);
+          }}
+          onClose={() => setEditorTarget(null)}
+        />
+      )}
+
+      {historyTarget && (
+        <ClientHistoryModal
+          client={historyTarget}
+          orders={orders}
+          posReceipts={posReceipts}
+          onClose={() => setHistoryTarget(null)}
+        />
+      )}
     </div>
   );
 };
@@ -141,10 +256,27 @@ const CATALOG_PAGE_SIZE = 50;
 
 export const ProductsScreen: React.FC<{
   products: Product[];
+  suppliers?: Supplier[];
   isOwner?: boolean;
+  onSaveProduct?: (product: Product, isNew: boolean) => void;
+  onDeleteProduct?: (productId: string) => void;
+  onSaveSupplier?: (supplier: Supplier, isNew: boolean) => void;
+  onDeleteSupplier?: (supplierId: string) => void;
   onOpenMobileMenu: () => void;
-}> = ({ products, isOwner = false, onOpenMobileMenu }) => {
-  const [viewMode, setViewMode] = useState<'crm' | 'full'>('crm');
+}> = ({
+  products,
+  suppliers = [],
+  isOwner = false,
+  onSaveProduct,
+  onDeleteProduct,
+  onSaveSupplier,
+  onDeleteSupplier,
+  onOpenMobileMenu,
+}) => {
+  const confirm = useConfirm();
+  const [viewMode, setViewMode] = useState<'crm' | 'full' | 'suppliers'>('crm');
+  const [productEditor, setProductEditor] = useState<Product | 'new' | null>(null);
+  const [supplierEditor, setSupplierEditor] = useState<Supplier | 'new' | null>(null);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Усі');
   const [page, setPage] = useState(1);
@@ -267,10 +399,50 @@ export const ProductsScreen: React.FC<{
     return Object.entries(map);
   }, [categoryCounts, fullCatalog]);
 
+  const filteredSuppliers = useMemo(
+    () =>
+      suppliers.filter(
+        (s) =>
+          !search.trim() ||
+          s.name.toLowerCase().includes(search.toLowerCase()) ||
+          s.edrpou.includes(search) ||
+          s.phone.includes(search)
+      ),
+    [suppliers, search]
+  );
+
   const headerCountText =
     viewMode === 'crm'
       ? `${products.length} позицій`
-      : `${fullCatalog.length || 1000} позицій`;
+      : viewMode === 'suppliers'
+        ? `${suppliers.length} постач.`
+        : `${fullCatalog.length || 1000} позицій`;
+
+  const handleDeleteProductClick = async (p: Product) => {
+    if (!onDeleteProduct) return;
+    const ok = await confirm({
+      title: `Видалити товар «${p.name}»?`,
+      message: 'Позицію буде видалено з каталогу CRM і каси (наявні архівні чеки не зміняться).',
+      details: [`Код 1С: ${p.code1C}`, `Ціна: ${formatCurrencyUk(p.price, 2)} / ${p.unit}`],
+      confirmLabel: 'Видалити товар',
+      tone: 'danger',
+      irreversible: true,
+    });
+    if (ok) onDeleteProduct(p.id);
+  };
+
+  const handleDeleteSupplierClick = async (s: Supplier) => {
+    if (!onDeleteSupplier) return;
+    const ok = await confirm({
+      title: `Видалити постачальника «${s.name}»?`,
+      message: 'Запис постачальника буде видалено з довідника.',
+      details: [`ЄДРПОУ: ${s.edrpou || '—'}`, `Контакт: ${s.phone || '—'}`],
+      confirmLabel: 'Видалити',
+      tone: 'danger',
+      irreversible: true,
+    });
+    if (ok) onDeleteSupplier(s.id);
+  };
 
   return (
     <div className="space-y-4 pb-16">
@@ -278,7 +450,9 @@ export const ProductsScreen: React.FC<{
         <div className="flex items-center gap-3">
           <MobileHeaderButton onOpen={onOpenMobileMenu} />
           <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none">
-            <span className="text-[#12141A] dark:text-white">Товари, </span>
+            <span className="text-[#12141A] dark:text-white">
+              {viewMode === 'suppliers' ? 'Постачальники, ' : 'Товари, '}
+            </span>
             <span className="text-[#8A91A3] dark:text-[#A8B7CE]">{headerCountText}</span>
           </h1>
         </div>
@@ -312,9 +486,49 @@ export const ProductsScreen: React.FC<{
               }`}
             >
               <Database className="w-3.5 h-3.5 shrink-0" />
-              <span>Повний каталог (1 000)</span>
+              <span>Каталог (1 000)</span>
+            </button>
+            <button
+              type="button"
+              data-testid="suppliers-tab-btn"
+              onClick={() => {
+                setViewMode('suppliers');
+                setPage(1);
+              }}
+              className={`h-8 px-3.5 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                viewMode === 'suppliers'
+                  ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                  : 'text-[#5D6475] dark:text-[#B8C5D9] hover:text-[#12141A] dark:hover:text-white'
+              }`}
+            >
+              <Truck className="w-3.5 h-3.5 shrink-0" />
+              <span>Постачальники ({suppliers.length})</span>
             </button>
           </div>
+
+          {viewMode === 'crm' && onSaveProduct && (
+            <button
+              type="button"
+              data-testid="add-product-btn"
+              onClick={() => setProductEditor('new')}
+              className="h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              Новий товар
+            </button>
+          )}
+
+          {viewMode === 'suppliers' && onSaveSupplier && (
+            <button
+              type="button"
+              data-testid="add-supplier-btn"
+              onClick={() => setSupplierEditor('new')}
+              className="h-10 px-4 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              Новий постачальник
+            </button>
+          )}
 
           {viewMode === 'full' && isOwner && (
             <button
@@ -408,6 +622,9 @@ export const ProductsScreen: React.FC<{
                 <th className="py-3 px-3 font-medium">Штрихкод</th>
                 <th className="py-3 px-3 font-medium text-right">Собівартість</th>
                 <th className="py-3 px-3 font-medium text-right">Прайс</th>
+                {(onSaveProduct || onDeleteProduct) && (
+                  <th className="py-3 px-3 font-medium text-right">Дії</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px] text-[#12141A] dark:text-white">
@@ -425,10 +642,95 @@ export const ProductsScreen: React.FC<{
                   <td className="px-3 text-right font-bold tabular-nums whitespace-nowrap">
                     {formatCurrencyUk(p.price, 2)} / {p.unit}
                   </td>
+                  {(onSaveProduct || onDeleteProduct) && (
+                    <td className="px-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        {onSaveProduct && (
+                          <button
+                            type="button"
+                            onClick={() => setProductEditor(p)}
+                            aria-label="Редагувати товар"
+                            className="w-8 h-8 rounded-full bg-black/5 dark:bg-white/10 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {onDeleteProduct && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteProductClick(p)}
+                            aria-label="Видалити товар"
+                            className="w-8 h-8 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      ) : viewMode === 'suppliers' ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {filteredSuppliers.length === 0 ? (
+            <div className="md:col-span-2 xl:col-span-3 glass-card rounded-[24px] p-8 text-center text-[13.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
+              Постачальників не знайдено. Натисніть «Новий постачальник», щоб додати.
+            </div>
+          ) : (
+            filteredSuppliers.map((s) => (
+              <div key={s.id} className="glass-card rounded-[24px] p-5 flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[15px] font-bold text-[#12141A] dark:text-white truncate">{s.name}</div>
+                      <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
+                        {s.category} {s.edrpou ? `· ЄДРПОУ ${s.edrpou}` : ''}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-[7px] text-[11px] font-semibold shrink-0 ${
+                        s.active
+                          ? 'bg-[#E5F7EC] dark:bg-[#1E8E4C]/25 text-[#1D6B3B] dark:text-[#75E29C]'
+                          : 'bg-black/8 dark:bg-white/10 text-[#5D6475] dark:text-[#B8C5D9]'
+                      }`}
+                    >
+                      {s.active ? 'Активний' : 'Пауза'}
+                    </span>
+                  </div>
+                  <div className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9] space-y-0.5">
+                    <div>{s.contactName || '—'} · <span className="tabular-nums">{s.phone || '—'}</span></div>
+                    {s.email && <div className="truncate">{s.email}</div>}
+                    <div className="text-[#004B9B] dark:text-[#7CD4F8] font-medium">{s.paymentTerms}</div>
+                  </div>
+                </div>
+                <div className="pt-2.5 border-t border-black/6 dark:border-white/10 flex items-center justify-end gap-1.5">
+                  {onSaveSupplier && (
+                    <button
+                      type="button"
+                      onClick={() => setSupplierEditor(s)}
+                      className="h-8 px-3 rounded-full bg-black/5 dark:bg-white/10 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      Змінити
+                    </button>
+                  )}
+                  {onDeleteSupplier && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSupplierClick(s)}
+                      aria-label="Видалити постачальника"
+                      className="h-8 px-2.5 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
         </div>
       ) : (
         <div className="glass-card rounded-[24px] p-4 overflow-x-auto min-w-0 space-y-3">
@@ -504,29 +806,332 @@ export const ProductsScreen: React.FC<{
           )}
         </div>
       )}
+      {productEditor && onSaveProduct && (
+        <ProductEditorModal
+          initial={productEditor === 'new' ? null : productEditor}
+          onSave={(saved, isNew) => {
+            onSaveProduct(saved, isNew);
+            setProductEditor(null);
+          }}
+          onClose={() => setProductEditor(null)}
+        />
+      )}
+
+      {supplierEditor && onSaveSupplier && (
+        <SupplierEditorModal
+          initial={supplierEditor === 'new' ? null : supplierEditor}
+          onSave={(saved, isNew) => {
+            onSaveSupplier(saved, isNew);
+            setSupplierEditor(null);
+          }}
+          onClose={() => setSupplierEditor(null)}
+        />
+      )}
     </div>
   );
 };
 
-export const ErrorsScreen: React.FC<{ onOpenMobileMenu: () => void }> = ({ onOpenMobileMenu }) => (
-  <div className="space-y-4 pb-16">
-    <div className="flex items-center gap-3">
-      <MobileHeaderButton onOpen={onOpenMobileMenu} />
-      <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none text-[#12141A] dark:text-white">
-        Помилки
-      </h1>
-    </div>
-    <div className="glass-card rounded-[24px] p-8 flex flex-col items-center justify-center text-center gap-3 min-w-0 overflow-hidden">
-      <span className="w-12 h-12 rounded-full bg-[#DFF2FC] dark:bg-[#1FA4DC]/25 text-[#004B9B] dark:text-[#8CD9FA] inline-flex items-center justify-center shrink-0">
-        <AlertTriangle className="w-6 h-6" />
-      </span>
-      <div className="text-[16px] font-bold text-[#12141A] dark:text-white">Критичних помилок інтеграцій немає</div>
-      <div className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE]">
-        Telegram, Instagram, Viber та обмін з 1С працюють у штатному режимі.
+interface HealthProbe {
+  id: string;
+  label: string;
+  status: 'ok' | 'warning' | 'error' | 'not_connected';
+  detail: string;
+}
+
+export const ErrorsScreen: React.FC<{
+  onOpenMobileMenu: () => void;
+  telegramAuthorized?: boolean;
+  telegramError?: string | null;
+  offlinePendingCount?: number;
+  isOnline?: boolean;
+  errors?: SystemErrorEntry[];
+  onRetryOfflineSync?: () => Promise<void> | void;
+  onClearErrors?: () => void;
+}> = ({
+  onOpenMobileMenu,
+  telegramAuthorized = false,
+  telegramError = null,
+  offlinePendingCount = 0,
+  isOnline = true,
+  errors = [],
+  onRetryOfflineSync,
+  onClearErrors,
+}) => {
+  const confirm = useConfirm();
+  const [probes, setProbes] = useState<HealthProbe[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [severityFilter, setSeverityFilter] = useState<'all' | 'error' | 'warning'>('all');
+
+  const runHealthChecks = async () => {
+    setChecking(true);
+    const results: HealthProbe[] = [];
+
+    try {
+      const r = await fetch('/api/catalog/status', { credentials: 'same-origin' });
+      const j = await r.json().catch(() => ({}));
+      results.push({
+        id: 'catalog',
+        label: 'Каталог товарів (PostgreSQL)',
+        status: r.ok && j?.ok ? 'ok' : 'warning',
+        detail:
+          r.ok && j?.ok
+            ? `Доступний · режим: ${j.source ?? 'ok'} (${j.totalRows ?? j.total ?? '—'} поз.)`
+            : j?.message ?? `HTTP ${r.status}`,
+      });
+    } catch {
+      results.push({
+        id: 'catalog',
+        label: 'Каталог товарів (PostgreSQL)',
+        status: 'error',
+        detail: 'Сервер недоступний або відсутнє з’єднання',
+      });
+    }
+
+    try {
+      const r = await fetch('/api/vault/status', {
+        credentials: 'same-origin',
+        headers: getAuthHeaders(false),
+      });
+      const j = await r.json().catch(() => ({}));
+      const st = j?.data ?? j;
+      if (r.ok && st?.r2Reachable) {
+        results.push({
+          id: 'vault',
+          label: 'Е-Архів документів (Cloudflare R2)',
+          status: 'ok',
+          detail: `R2 підключено · ${st.totalDocuments ?? 0} док.`,
+        });
+      } else if (r.ok) {
+        results.push({
+          id: 'vault',
+          label: 'Е-Архів документів (Cloudflare R2)',
+          status: 'warning',
+          detail: st?.lastError || `Режим: ${st?.storageMode ?? 'local_preview'} (R2 не підключено)`,
+        });
+      } else {
+        results.push({
+          id: 'vault',
+          label: 'Е-Архів документів (Cloudflare R2)',
+          status: 'warning',
+          detail: j?.message ?? `HTTP ${r.status}`,
+        });
+      }
+    } catch {
+      results.push({
+        id: 'vault',
+        label: 'Е-Архів документів (Cloudflare R2)',
+        status: 'error',
+        detail: 'Помилка запиту до /api/vault/status',
+      });
+    }
+
+    results.push({
+      id: 'telegram',
+      label: 'Telegram MTProto',
+      status: telegramError ? 'error' : telegramAuthorized ? 'ok' : 'warning',
+      detail: telegramError
+        ? telegramError
+        : telegramAuthorized
+          ? 'Сесія активна'
+          : 'Не авторизовано — підключіть у розділі «Чати»',
+    });
+
+    results.push({
+      id: 'pos_queue',
+      label: 'Офлайн-черга POS',
+      status: !isOnline ? 'warning' : offlinePendingCount > 0 ? 'warning' : 'ok',
+      detail: !isOnline
+        ? `Немає інтернету · у черзі ${offlinePendingCount} чек.`
+        : offlinePendingCount > 0
+          ? `${offlinePendingCount} чек. очікують синхронізації`
+          : 'Усі чеки синхронізовано',
+    });
+
+    results.push({
+      id: 'instagram',
+      label: 'Instagram Direct',
+      status: 'not_connected',
+      detail: 'Інтеграція не підключена (доступний лише Telegram)',
+    });
+
+    results.push({
+      id: 'viber',
+      label: 'Viber',
+      status: 'not_connected',
+      detail: 'Інтеграція не підключена (доступний лише Telegram)',
+    });
+
+    results.push({
+      id: 'onec',
+      label: 'Обмін з 1С',
+      status: 'warning',
+      detail: 'Файловий обмін (CSV/JSON імпорт та експорт) · прямий HTTP-API не підключений',
+    });
+
+    setProbes(results);
+    setChecking(false);
+  };
+
+  useEffect(() => {
+    void runHealthChecks();
+  }, [telegramAuthorized, telegramError, offlinePendingCount, isOnline]);
+
+  const visibleErrors = errors.filter(
+    (e) => severityFilter === 'all' || e.severity === severityFilter
+  );
+
+  const activeIssuesCount =
+    probes.filter((p) => p.status === 'error').length +
+    errors.filter((e) => e.severity === 'error').length;
+
+  const handleClear = async () => {
+    if (!onClearErrors) return;
+    const ok = await confirm({
+      title: 'Очистити журнал помилок?',
+      message: 'Усі зафіксовані системні повідомлення та помилки буде видалено з журналу.',
+      confirmLabel: 'Очистити',
+      tone: 'warning',
+    });
+    if (ok) onClearErrors();
+  };
+
+  return (
+    <div className="space-y-4 pb-16">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <MobileHeaderButton onOpen={onOpenMobileMenu} />
+          <h1 className="text-[32px] md:text-[44px] font-bold tracking-[-0.02em] leading-none text-[#12141A] dark:text-white">
+            Моніторинг і помилки
+          </h1>
+          {activeIssuesCount > 0 && (
+            <span className="h-7 px-2.5 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/25 text-[#A82419] dark:text-[#FF8C82] text-[12.5px] font-bold tabular-nums inline-flex items-center">
+              {activeIssuesCount}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {offlinePendingCount > 0 && onRetryOfflineSync && (
+            <button
+              type="button"
+              disabled={!isOnline}
+              onClick={() => void onRetryOfflineSync()}
+              className="h-9 px-3.5 rounded-full bg-[#E5A924] text-[#12141A] text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Синхронізувати POS ({offlinePendingCount})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void runHealthChecks()}
+            disabled={checking}
+            className="h-9 px-3.5 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+            Перевірити зараз
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+        {probes.map((p) => {
+          const badge =
+            p.status === 'ok'
+              ? { cls: 'bg-[#E5F7EC] dark:bg-[#1E8E4C]/25 text-[#1D6B3B] dark:text-[#75E29C]', icon: CheckCircle2, label: 'OK' }
+              : p.status === 'error'
+                ? { cls: 'bg-[#FDE8E6] dark:bg-[#D93829]/25 text-[#A82419] dark:text-[#FF8C82]', icon: XCircle, label: 'Помилка' }
+                : p.status === 'not_connected'
+                  ? { cls: 'bg-black/8 dark:bg-white/10 text-[#5D6475] dark:text-[#B8C5D9]', icon: WifiOff, label: 'Не підкл.' }
+                  : { cls: 'bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A]', icon: AlertTriangle, label: 'Увага' };
+          const Icon = badge.icon;
+          return (
+            <div key={p.id} className="glass-card rounded-[20px] p-4 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="text-[14px] font-bold text-[#12141A] dark:text-white">{p.label}</div>
+                <span className={`px-2 py-0.5 rounded-[7px] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 ${badge.cls}`}>
+                  <Icon className="w-3 h-3" />
+                  {badge.label}
+                </span>
+              </div>
+              <div className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9]">{p.detail}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="glass-card rounded-[24px] p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+              Журнал системних подій та помилок ({errors.length})
+            </h2>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {(['all', 'error', 'warning'] as const).map((sev) => (
+              <button
+                key={sev}
+                type="button"
+                onClick={() => setSeverityFilter(sev)}
+                className={`h-8 px-3 rounded-full text-[12px] font-semibold cursor-pointer ${
+                  severityFilter === sev
+                    ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                    : 'bg-black/5 dark:bg-white/10 text-[#5D6475] dark:text-[#B8C5D9]'
+                }`}
+              >
+                {sev === 'all' ? 'Усі' : sev === 'error' ? 'Помилки' : 'Попередження'}
+              </button>
+            ))}
+            {errors.length > 0 && onClearErrors && (
+              <button
+                type="button"
+                onClick={() => void handleClear()}
+                className="h-8 px-3 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] text-[12px] font-semibold cursor-pointer"
+              >
+                Очистити
+              </button>
+            )}
+          </div>
+        </div>
+
+        {visibleErrors.length === 0 ? (
+          <div className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE] py-6 text-center">
+            У журналі немає зафіксованих помилок за вибраним фільтром.
+          </div>
+        ) : (
+          <div className="divide-y divide-black/6 dark:divide-white/8">
+            {visibleErrors.map((err) => {
+              const dt = new Date(err.timestampIso);
+              const ts = Number.isNaN(dt.getTime())
+                ? err.timestampIso
+                : `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+              return (
+                <div key={err.id} className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-[13px]">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-[7px] text-[11px] font-semibold ${
+                          err.severity === 'error'
+                            ? 'bg-[#FDE8E6] dark:bg-[#D93829]/25 text-[#A82419] dark:text-[#FF8C82]'
+                            : 'bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A]'
+                        }`}
+                      >
+                        {err.source}
+                      </span>
+                      <span className="font-semibold text-[#12141A] dark:text-white">{err.title}</span>
+                    </div>
+                    <div className="text-[12.5px] text-[#5D6475] dark:text-[#B8C5D9] break-words">{err.message}</div>
+                  </div>
+                  <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums shrink-0">{ts}</div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 const TRASH_ENTITY_LABELS: Record<'order' | 'task' | 'transfer' | 'shipment', string> = {
   order: 'Замовлення',

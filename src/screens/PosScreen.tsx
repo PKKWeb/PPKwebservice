@@ -20,6 +20,11 @@ import {
   ArrowUp,
   ArrowDown,
   RotateCcw,
+  FileBarChart2,
+  Printer,
+  Wifi,
+  WifiOff,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   DiscountCardRecord,
@@ -28,6 +33,7 @@ import type {
   FopEntityConfig,
   OutletDiscountRule,
   PosCartItem,
+  PosPaymentMethod,
   PosReceipt,
   Product,
   ProductCategory,
@@ -51,6 +57,10 @@ import {
   validateFop3SaleCompliance,
 } from '../utils/fop3Accounting';
 import {
+  buildXReportSummary,
+  getReceiptPaymentSplit,
+} from '../utils/posOfflineQueue';
+import {
   getDefaultQuickProductIds,
   getQuickProductIdsForOutlet,
   loadQuickProductsMap,
@@ -63,6 +73,11 @@ import {
 import { getTodayIso } from '../utils/dateUtils';
 import { MobileHeaderButton } from '../components/Sidebar';
 import { useConfirm } from '../components/ConfirmDialog';
+import {
+  ReceiptPrintModal,
+  RefundReceiptModal,
+  XReportModal,
+} from '../components/pos/PosModals';
 
 interface PosScreenProps {
   products: Product[];
@@ -77,14 +92,27 @@ interface PosScreenProps {
   onRecordSale: (
     outlet: RetailOutlet,
     items: PosCartItem[],
-    paymentMethod: 'Готівка' | 'Картка',
+    paymentMethod: PosPaymentMethod,
     discountInfo?: {
       cardNumber: string;
       holderName: string;
       matchedBy: DiscountIdentificationMode;
       discountTotalUah: number;
-    }
+    },
+    splitAmounts?: { cashAmount: number; cardAmount: number }
   ) => void;
+  onRecordRefund?: (payload: {
+    originalReceipt: PosReceipt;
+    items: PosCartItem[];
+    refundMethod: PosPaymentMethod;
+    splitCashAmount?: number;
+    splitCardAmount?: number;
+    reason: string;
+  }) => Promise<void> | void;
+  offlinePendingCount?: number;
+  isOnline?: boolean;
+  syncingOffline?: boolean;
+  onSyncOfflineQueue?: () => Promise<void> | void;
   onCloseShiftZReport: (
     outlet: RetailOutlet,
     shiftReceipts: PosReceipt[],
@@ -122,6 +150,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   lockedOutlet,
   cashierName,
   onRecordSale,
+  onRecordRefund,
+  offlinePendingCount = 0,
+  isOnline = true,
+  syncingOffline = false,
+  onSyncOfflineQueue,
   onCloseShiftZReport,
   onExport1C,
   onOpenMobileMenu,
@@ -136,7 +169,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const effectiveOutlet: RetailOutlet = lockedOutlet ?? outlet;
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<PosCategoryFilter>('Швидкі товари');
-  const [paymentMethod, setPaymentMethod] = useState<'Готівка' | 'Картка'>('Готівка');
+  const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>('Готівка');
+  const [splitCashInput, setSplitCashInput] = useState('0');
   const [cart, setCart] = useState<PosCartItem[]>([]);
   const [discountQuery, setDiscountQuery] = useState('');
   const [appliedCardId, setAppliedCardId] = useState<string | null>(null);
@@ -144,6 +178,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [discountLookupError, setDiscountLookupError] = useState<string | null>(null);
   const [complianceError, setComplianceError] = useState<string | null>(null);
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
+  const [xReportOpen, setXReportOpen] = useState(false);
+  const [printTargetReceipt, setPrintTargetReceipt] = useState<PosReceipt | null>(null);
+  const [refundTargetReceipt, setRefundTargetReceipt] = useState<PosReceipt | null>(null);
   const [serviceInInput, setServiceInInput] = useState('2000');
   const [serviceOutInput, setServiceOutInput] = useState('0');
   const [closingShift, setClosingShift] = useState(false);
@@ -301,12 +338,13 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     let card = 0;
     let excise = 0;
     for (const r of sourceReceipts) {
+      const split = getReceiptPaymentSplit(r);
+      cash += split.cashAmount;
+      card += split.cardAmount;
       const bd = calculateFiscalReceiptBreakdown(r.items, products, fopConfig, {
         isReturn: r.isReturn,
       });
-      if (r.paymentMethod === 'Готівка') cash += bd.totalGross;
-      else card += bd.totalGross;
-      excise += bd.exciseTax5Amount;
+      excise += r.isReturn ? -bd.exciseTax5Amount : bd.exciseTax5Amount;
     }
     return {
       receipts: sourceReceipts,
@@ -314,9 +352,28 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       cash: round2(cash),
       card: round2(card),
       total: round2(cash + card),
-      excise: round2(excise),
+      excise: round2(Math.max(0, excise)),
     };
   }, [outletReceipts, products, fopConfig, todayIso]);
+
+  const xReportSummary = useMemo(
+    () =>
+      buildXReportSummary({
+        outlet: effectiveOutlet,
+        receipts: shiftPreview.receipts,
+        products,
+        fopConfig,
+        serviceInCash: Number(serviceInInput.replace(',', '.')) || 0,
+        serviceOutCash: Number(serviceOutInput.replace(',', '.')) || 0,
+      }),
+    [effectiveOutlet, shiftPreview.receipts, products, fopConfig, serviceInInput, serviceOutInput]
+  );
+
+  const parsedSplitCash = Math.max(
+    0,
+    Math.min(cartTotal, Number(splitCashInput.replace(',', '.')) || 0)
+  );
+  const parsedSplitCard = round2(Math.max(0, cartTotal - parsedSplitCash));
 
   const addItemToCart = (product: Product, qtyToAdd: number) => {
     setComplianceError(null);
@@ -411,12 +468,22 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           }
         : undefined;
 
+    const splitAmounts =
+      paymentMethod === 'Комбінована'
+        ? { cashAmount: round2(parsedSplitCash), cardAmount: round2(parsedSplitCard) }
+        : undefined;
+
     const details: string[] = [
       `Точка продажу: ${effectiveOutlet}`,
       `Позицій у чеку: ${effectiveCartItems.length}`,
-      `Спосіб оплати: ${paymentMethod}`,
+      splitAmounts
+        ? `Оплата: Комбінована (готівка ${formatCurrencyUk(splitAmounts.cashAmount, 2)} · картка ${formatCurrencyUk(splitAmounts.cardAmount, 2)})`
+        : `Спосіб оплати: ${paymentMethod}`,
       `До сплати: ${formatCurrencyUk(cartTotal, 2)}`,
     ];
+    if (!isOnline) {
+      details.push('Режим: ОФЛАЙН — чек буде поставлено в чергу синхронізації');
+    }
     if (cartBreakdown.exciseTax5Amount > 0) {
       details.push(`У т.ч. акциз 5%: ${formatCurrencyUk(cartBreakdown.exciseTax5Amount, 2)}`);
     }
@@ -438,8 +505,9 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     });
     if (!ok) return;
 
-    onRecordSale(effectiveOutlet, effectiveCartItems, paymentMethod, discountInfo);
+    onRecordSale(effectiveOutlet, effectiveCartItems, paymentMethod, discountInfo, splitAmounts);
     setCart([]);
+    setSplitCashInput('0');
     handleClearDiscount();
     setIsMobileCartOpen(false);
   };
@@ -528,10 +596,33 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center lg:justify-end gap-2">
-          <span className="h-9 px-3 rounded-full bg-[#FFF5D6] dark:bg-[#E5A924]/20 text-[#7A5400] dark:text-[#FCD36A] border border-[#E5A924]/25 text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="w-2 h-2 rounded-full bg-[#D93829] dark:bg-[#FF7367]" />
-            офлайн: {outletReceipts.length} чеків
+          <span
+            data-testid="pos-sync-status-badge"
+            className={`h-9 px-3 rounded-full border text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+              !isOnline || offlinePendingCount > 0
+                ? 'bg-[#FFF5D6] dark:bg-[#E5A924]/20 text-[#7A5400] dark:text-[#FCD36A] border-[#E5A924]/25'
+                : 'bg-[#E5F7EC] dark:bg-[#1E8E4C]/20 text-[#1D6B3B] dark:text-[#75E29C] border-[#1E8E4C]/20'
+            }`}
+          >
+            {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+            {!isOnline
+              ? `Офлайн · черга: ${offlinePendingCount}`
+              : offlinePendingCount > 0
+                ? `Очік. синхр.: ${offlinePendingCount}`
+                : `Онлайн · ${outletReceipts.length} чеків`}
           </span>
+
+          {offlinePendingCount > 0 && onSyncOfflineQueue && (
+            <button
+              type="button"
+              disabled={!isOnline || syncingOffline}
+              onClick={() => void onSyncOfflineQueue()}
+              className="h-9 px-3 rounded-full bg-[#E5A924] hover:bg-[#C99118] disabled:opacity-50 text-[#12141A] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingOffline ? 'animate-spin' : ''}`} />
+              Синхр. ({offlinePendingCount})
+            </button>
+          )}
 
           {lockedOutlet ? (
             <span
@@ -558,6 +649,16 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               ))}
             </select>
           )}
+
+          <button
+            type="button"
+            data-testid="open-x-report-btn"
+            onClick={() => setXReportOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] hover:bg-white dark:hover:bg-white/15 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FileBarChart2 className="w-3.5 h-3.5 shrink-0" />
+            X-звіт
+          </button>
 
           <button
             type="button"
@@ -931,22 +1032,50 @@ export const PosScreen: React.FC<PosScreenProps> = ({
               </div>
             )}
 
-            <div className="glass-card rounded-full p-1 grid grid-cols-2">
-              {(['Готівка', 'Картка'] as const).map((m) => (
+            <div className="glass-card rounded-full p-1 grid grid-cols-3 gap-0.5">
+              {(['Готівка', 'Картка', 'Комбінована'] as PosPaymentMethod[]).map((m) => (
                 <button
                   key={m}
                   type="button"
-                  onClick={() => setPaymentMethod(m)}
-                  className={`h-9 rounded-full text-[13px] font-medium inline-flex items-center justify-center cursor-pointer transition-colors ${
+                  onClick={() => {
+                    setPaymentMethod(m);
+                    if (m === 'Комбінована' && Number(splitCashInput) === 0 && cartTotal > 0) {
+                      setSplitCashInput(String(round2(cartTotal / 2)));
+                    }
+                  }}
+                  className={`h-9 rounded-full text-[12px] font-medium inline-flex items-center justify-center cursor-pointer transition-colors px-1 ${
                     paymentMethod === m
                       ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
                       : 'text-[#5D6475] dark:text-[#B5BDCE]'
                   }`}
                 >
-                  {m}
+                  {m === 'Комбінована' ? 'Комбо' : m}
                 </button>
               ))}
             </div>
+
+            {paymentMethod === 'Комбінована' && (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-[12px] bg-white/80 dark:bg-white/8 border border-black/10 dark:border-white/15 px-3 py-1.5">
+                  <div className="text-[10.5px] text-[#8A91A3] dark:text-[#A8B7CE]">Готівкою, ₴</div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={cartTotal}
+                    step="0.01"
+                    value={splitCashInput}
+                    onChange={(e) => setSplitCashInput(e.target.value)}
+                    className="w-full bg-transparent text-[14px] font-bold tabular-nums focus:outline-none text-[#12141A] dark:text-white"
+                  />
+                </div>
+                <div className="rounded-[12px] bg-black/4 dark:bg-white/5 border border-black/8 dark:border-white/10 px-3 py-1.5">
+                  <div className="text-[10.5px] text-[#8A91A3] dark:text-[#A8B7CE]">Карткою, ₴</div>
+                  <div className="text-[14px] font-bold tabular-nums text-[#004B9B] dark:text-[#7CD4F8]">
+                    {formatCurrencyUk(parsedSplitCard, 2)}
+                  </div>
+                </div>
+              </div>
+            )}
 
             <button
               type="button"
@@ -960,6 +1089,125 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           </div>
         </div>
       </div>
+      )}
+
+      {/* Desktop Receipts Journal (Print/QR + Refund/Item Cancellation) */}
+      {!isMobileViewport && (
+        <div className="glass-card rounded-[24px] p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                Журнал чеків точки · {effectiveOutlet}
+              </h2>
+              <div className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] tabular-nums">
+                Всього: {outletReceipts.length} · Не вивантажено в 1С: {unexportedReceipts.length} ({formatCurrencyUk(unexportedSum, 2)})
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setXReportOpen(true)}
+              className="h-9 px-3.5 rounded-full bg-black/5 dark:bg-white/10 text-[12.5px] font-semibold text-[#12141A] dark:text-white inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileBarChart2 className="w-3.5 h-3.5 text-[#004B9B] dark:text-[#7CD4F8]" />
+              Відкрити X-звіт
+            </button>
+          </div>
+
+          {outletReceipts.length === 0 ? (
+            <div className="text-[13px] text-[#8A91A3] dark:text-[#A8B7CE] py-4 text-center">
+              На цій точці ще немає проведених чеків.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13px] border-collapse">
+                <thead>
+                  <tr className="border-b border-black/8 dark:border-white/10 text-left text-[11.5px] uppercase tracking-wider text-[#8A91A3] dark:text-[#A8B7CE]">
+                    <th className="py-2 pr-3">Чек</th>
+                    <th className="py-2 pr-3">Час</th>
+                    <th className="py-2 pr-3">Позиції</th>
+                    <th className="py-2 pr-3">Оплата</th>
+                    <th className="py-2 pr-3">Статус</th>
+                    <th className="py-2 pr-3 text-right">Сума</th>
+                    <th className="py-2 text-right">Дії</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/6 dark:divide-white/8">
+                  {outletReceipts.slice(0, 20).map((r) => {
+                    const split = getReceiptPaymentSplit(r);
+                    return (
+                      <tr key={r.id} className="hover:bg-white/40 dark:hover:bg-white/5 transition-colors">
+                        <td className="py-2.5 pr-3 font-semibold tabular-nums whitespace-nowrap">
+                          {r.isReturn ? (
+                            <span className="text-[#A82419] dark:text-[#FF8C82]">↩ №{r.number}</span>
+                          ) : (
+                            <span>№{r.number}</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 tabular-nums text-[#5D6475] dark:text-[#B8C5D9] whitespace-nowrap">
+                          {r.date} {r.time}
+                        </td>
+                        <td className="py-2.5 pr-3 text-[#5D6475] dark:text-[#B8C5D9] max-w-[260px] truncate">
+                          {r.items.map((it) => `${it.name} (${formatQtyUk(it.qty, it.unit)})`).join(', ')}
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          {r.paymentMethod === 'Комбінована' ? (
+                            <span className="text-[12px]">
+                              Комбо ({formatCurrencyUk(Math.abs(split.cashAmount), 0)} / {formatCurrencyUk(Math.abs(split.cardAmount), 0)})
+                            </span>
+                          ) : (
+                            r.paymentMethod
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          {r.syncStatus === 'pending' ? (
+                            <span className="px-2 py-0.5 rounded-[7px] bg-[#FFF5D6] dark:bg-[#E5A924]/25 text-[#7A5400] dark:text-[#FCD36A] text-[11px] font-semibold">
+                              Офлайн-черга
+                            </span>
+                          ) : r.isReturn ? (
+                            <span className="px-2 py-0.5 rounded-[7px] bg-[#FDE8E6] dark:bg-[#D93829]/25 text-[#A82419] dark:text-[#FF8C82] text-[11px] font-semibold">
+                              Повернення
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-[7px] bg-[#E5F7EC] dark:bg-[#1E8E4C]/25 text-[#1D6B3B] dark:text-[#75E29C] text-[11px] font-semibold">
+                              Проведено
+                            </span>
+                          )}
+                        </td>
+                        <td className={`py-2.5 pr-3 text-right font-bold tabular-nums whitespace-nowrap ${r.isReturn ? 'text-[#A82419] dark:text-[#FF8C82]' : ''}`}>
+                          {r.isReturn ? `-${formatCurrencyUk(Math.abs(r.total), 2)}` : formatCurrencyUk(r.total, 2)}
+                        </td>
+                        <td className="py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPrintTargetReceipt(r)}
+                              title="Друк 58/80 мм / QR / PDF"
+                              className="h-8 px-2.5 rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              Чек
+                            </button>
+                            {!r.isReturn && onRecordRefund && (
+                              <button
+                                type="button"
+                                onClick={() => setRefundTargetReceipt(r)}
+                                title="Повернення або скасування позицій"
+                                className="h-8 px-2.5 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Поверн.
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       )}
 
       {/* MOBILE POS LAYOUT (<768px power outage mode) */}
@@ -1132,16 +1380,39 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
             <div className="glass-card rounded-[20px] divide-y divide-black/6 dark:divide-white/10">
               {outletReceipts.map((r) => (
-                <div key={r.id} className="px-4 py-3 flex items-center justify-between text-[13px] text-[#12141A] dark:text-white">
-                  <div>
-                    <div className="font-semibold">
-                      Чек №{r.number} · {r.paymentMethod}
+                <div key={r.id} className="px-4 py-3 flex items-center justify-between gap-2 text-[13px] text-[#12141A] dark:text-white">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">
+                      {r.isReturn ? '↩ ' : ''}Чек №{r.number} · {r.paymentMethod}
                     </div>
                     <div className="text-[11.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
                       {r.time} · {r.items.length} поз.
+                      {r.syncStatus === 'pending' ? ' · офлайн-черга' : ''}
                     </div>
                   </div>
-                  <div className="font-bold tabular-nums">{formatCurrencyUk(r.total, 2)}</div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <div className={`font-bold tabular-nums mr-1 ${r.isReturn ? 'text-[#A82419] dark:text-[#FF8C82]' : ''}`}>
+                      {r.isReturn ? `-${formatCurrencyUk(Math.abs(r.total), 2)}` : formatCurrencyUk(r.total, 2)}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPrintTargetReceipt(r)}
+                      aria-label="Друк чека"
+                      className="w-8 h-8 rounded-full bg-black/5 dark:bg-white/10 inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                    </button>
+                    {!r.isReturn && onRecordRefund && (
+                      <button
+                        type="button"
+                        onClick={() => setRefundTargetReceipt(r)}
+                        aria-label="Повернення"
+                        className="w-8 h-8 rounded-full bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -1332,22 +1603,49 @@ export const PosScreen: React.FC<PosScreenProps> = ({
                       </span>
                     </div>
 
-                    <div className="glass-card rounded-full p-1 grid grid-cols-2">
-                      {(['Готівка', 'Картка'] as const).map((m) => (
+                    <div className="glass-card rounded-full p-1 grid grid-cols-3 gap-0.5">
+                      {(['Готівка', 'Картка', 'Комбінована'] as PosPaymentMethod[]).map((m) => (
                         <button
                           key={m}
                           type="button"
-                          onClick={() => setPaymentMethod(m)}
-                          className={`h-10 rounded-full text-[13px] font-medium inline-flex items-center justify-center cursor-pointer transition-colors ${
+                          onClick={() => {
+                            setPaymentMethod(m);
+                            if (m === 'Комбінована' && Number(splitCashInput) === 0 && cartTotal > 0) {
+                              setSplitCashInput(String(round2(cartTotal / 2)));
+                            }
+                          }}
+                          className={`h-10 rounded-full text-[12px] font-medium inline-flex items-center justify-center cursor-pointer transition-colors ${
                             paymentMethod === m
                               ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
                               : 'text-[#5D6475] dark:text-[#B5BDCE]'
                           }`}
                         >
-                          {m}
+                          {m === 'Комбінована' ? 'Комбо' : m}
                         </button>
                       ))}
                     </div>
+                    {paymentMethod === 'Комбінована' && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-[12px] bg-white/80 dark:bg-white/8 border border-black/10 px-3 py-1.5">
+                          <div className="text-[10.5px] text-[#8A91A3]">Готівкою, ₴</div>
+                          <input
+                            type="number"
+                            min={0}
+                            max={cartTotal}
+                            step="0.01"
+                            value={splitCashInput}
+                            onChange={(e) => setSplitCashInput(e.target.value)}
+                            className="w-full bg-transparent text-[14px] font-bold tabular-nums focus:outline-none"
+                          />
+                        </div>
+                        <div className="rounded-[12px] bg-black/4 dark:bg-white/5 px-3 py-1.5">
+                          <div className="text-[10.5px] text-[#8A91A3]">Карткою, ₴</div>
+                          <div className="text-[14px] font-bold tabular-nums">
+                            {formatCurrencyUk(parsedSplitCard, 2)}
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <button
                       type="button"
@@ -1809,6 +2107,31 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           </div>,
           document.body
         )}
+
+      {xReportOpen && (
+        <XReportModal
+          summary={xReportSummary}
+          fopConfig={fopConfig}
+          onClose={() => setXReportOpen(false)}
+        />
+      )}
+
+      {printTargetReceipt && (
+        <ReceiptPrintModal
+          receipt={printTargetReceipt}
+          fopConfig={fopConfig}
+          location={activeLocation}
+          onClose={() => setPrintTargetReceipt(null)}
+        />
+      )}
+
+      {refundTargetReceipt && onRecordRefund && (
+        <RefundReceiptModal
+          originalReceipt={refundTargetReceipt}
+          onConfirmRefund={onRecordRefund}
+          onClose={() => setRefundTargetReceipt(null)}
+        />
+      )}
     </div>
   );
 };

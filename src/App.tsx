@@ -20,11 +20,13 @@ import type {
   FopEntityConfig,
   MonthlySalesPlan,
   NavScreenId,
+  OneCExchangeLogEntry,
   Order,
   OrderStage,
   OutletDiscountRule,
   PayrollMonthlyCompliance,
   PosCartItem,
+  PosPaymentMethod,
   PosReceipt,
   PrimaryInventoryDocument496,
   Product,
@@ -32,6 +34,8 @@ import type {
   RetailOutlet,
   StoreTransfer,
   StoreTransferStage,
+  Supplier,
+  SystemErrorEntry,
   TradeLocationRegistry,
   TrashItemEntityType,
   TrashItemRecord,
@@ -40,6 +44,14 @@ import type {
   WarehouseShipment,
   ZReportRecord,
 } from './types/crm';
+import {
+  enqueueOfflineItem,
+  loadOfflineQueue,
+  markOfflineAttemptFailed,
+  removeOfflineItem,
+  saveOfflineQueue,
+  type PosOfflineQueueItem,
+} from './utils/posOfflineQueue';
 import type { TelegramScopeId } from './types/telegram';
 import {
   SEED_AUTOMATIONS,
@@ -176,6 +188,53 @@ import {
 const POS_STORAGE_KEY = 'pinta_pos_receipts_v2';
 const THEME_STORAGE_KEY = 'pinta_dark_mode_v1';
 const TRASH_STORAGE_KEY = 'pinta_trash_items_v1';
+const CLIENTS_STORAGE_KEY = 'pinta_clients_v1';
+const PRODUCTS_STORAGE_KEY = 'pinta_products_v1';
+const SUPPLIERS_STORAGE_KEY = 'pinta_suppliers_v1';
+const SYSTEM_ERRORS_STORAGE_KEY = 'pinta_system_errors_v1';
+const ONEC_LOGS_STORAGE_KEY = 'pinta_1c_logs_v1';
+
+const SEED_SUPPLIERS: Supplier[] = [
+  {
+    id: 'sup-1',
+    name: 'ТОВ «Броварня Правда Дистрибуція»',
+    edrpou: '40123456',
+    contactName: 'Олександр Мельник',
+    phone: '+38 (067) 412-30-11',
+    email: 'orders@pravda-beer.example',
+    category: 'Крафтове пиво та сидр',
+    paymentTerms: 'Відтермінування 14 днів',
+    active: true,
+    notes: 'Щотижнева поставка кег 30/50 л, мінімум 5 кег.',
+    createdAtIso: '2026-12-01',
+  },
+  {
+    id: 'sup-2',
+    name: 'ФОП Коваленко І.В. «Одеса Снек»',
+    edrpou: '3124567890',
+    contactName: 'Ірина Коваленко',
+    phone: '+38 (050) 881-19-42',
+    email: 'sales@odesasnack.example',
+    category: 'Закуски, горішки, риба',
+    paymentTerms: 'Відтермінування 7 днів',
+    active: true,
+    notes: 'Доставка у вівторок та п’ятницю до 11:00.',
+    createdAtIso: '2026-12-05',
+  },
+  {
+    id: 'sup-3',
+    name: 'ТОВ «Пет-Тара Південь»',
+    edrpou: '38990011',
+    contactName: 'Сергій Бондар',
+    phone: '+38 (093) 204-55-09',
+    email: 'info@pettara.example',
+    category: 'Тара (ПЕТ 0.5 / 1 / 2 л, кришки)',
+    paymentTerms: 'Передоплата',
+    active: true,
+    notes: 'Передоплата за рахунком IBAN.',
+    createdAtIso: '2026-12-10',
+  },
+];
 
 const LazyDocsLibApp = lazy(() =>
   import('./docslib/DocsLibApp.tsx').then((m) => ({ default: m.DocsLibApp }))
@@ -224,8 +283,73 @@ export default function App() {
   // Domain state
   const [dashboardPeriod, setDashboardPeriod] = useState<DashboardPeriod>('quarter');
   const [customDateRange, setCustomDateRange] = useState<DateRangeIso | null>(null);
-  const [products, setProducts] = useState<Product[]>(SEED_PRODUCTS);
-  const [clients] = useState<Client[]>(SEED_CLIENTS);
+  const [products, setProducts] = useState<Product[]>(() => {
+    try {
+      const saved = localStorage.getItem(PRODUCTS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return SEED_PRODUCTS;
+  });
+  const [clients, setClients] = useState<Client[]>(() => {
+    try {
+      const saved = localStorage.getItem(CLIENTS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return SEED_CLIENTS;
+  });
+  const [suppliers, setSuppliers] = useState<Supplier[]>(() => {
+    try {
+      const saved = localStorage.getItem(SUPPLIERS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return SEED_SUPPLIERS;
+  });
+  const [systemErrors, setSystemErrors] = useState<SystemErrorEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem(SYSTEM_ERRORS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  });
+  const [oneCLogs, setOneCLogs] = useState<OneCExchangeLogEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem(ONEC_LOGS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  });
+  const [offlineQueue, setOfflineQueue] = useState<PosOfflineQueueItem[]>(() =>
+    loadOfflineQueue()
+  );
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [syncingOffline, setSyncingOffline] = useState(false);
   const [orders, setOrders] = useState<Order[]>(SEED_ORDERS);
   const [transfers, setTransfers] = useState<StoreTransfer[]>(SEED_STORE_TRANSFERS);
   const [selectedTelegramScope, setSelectedTelegramScope] = useState<TelegramScopeId | undefined>(
@@ -311,6 +435,103 @@ export default function App() {
       // Ignore storage errors
     }
   }, [trashItems]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CLIENTS_STORAGE_KEY, JSON.stringify(clients));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [clients]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PRODUCTS_STORAGE_KEY, JSON.stringify(products));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [products]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SUPPLIERS_STORAGE_KEY, JSON.stringify(suppliers));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [suppliers]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SYSTEM_ERRORS_STORAGE_KEY, JSON.stringify(systemErrors));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [systemErrors]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ONEC_LOGS_STORAGE_KEY, JSON.stringify(oneCLogs));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [oneCLogs]);
+
+  useEffect(() => {
+    saveOfflineQueue(offlineQueue);
+  }, [offlineQueue]);
+
+  const pushSystemError = useCallback(
+    (
+      source: SystemErrorEntry['source'],
+      severity: SystemErrorEntry['severity'],
+      title: string,
+      message?: string
+    ) => {
+      const entry: SystemErrorEntry = {
+        id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestampIso: new Date().toISOString(),
+        source,
+        severity,
+        title,
+        message: message ?? title,
+      };
+      setSystemErrors((prev) => [entry, ...prev].slice(0, 100));
+    },
+    []
+  );
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => {
+      setIsOnline(false);
+      pushSystemError(
+        'pos_sync',
+        'warning',
+        'Втрачено з’єднання з інтернетом',
+        'Нові чеки POS зберігаються в локальну офлайн-чергу до відновлення зв’язку.'
+      );
+    };
+    const handleWindowError = (event: ErrorEvent) => {
+      if (!event.message) return;
+      pushSystemError('runtime', 'error', event.message, event.filename);
+    };
+    const handleRejection = (event: PromiseRejectionEvent) => {
+      const reason =
+        event.reason instanceof Error ? event.reason.message : String(event.reason ?? '');
+      if (!reason) return;
+      pushSystemError('runtime', 'error', `Необроблений запит: ${reason}`);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('error', handleWindowError);
+    window.addEventListener('unhandledrejection', handleRejection);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('error', handleWindowError);
+      window.removeEventListener('unhandledrejection', handleRejection);
+    };
+  }, [pushSystemError]);
 
   // Reset owner Telegram scope selection when switching active employee
   useEffect(() => {
@@ -1267,16 +1488,88 @@ export default function App() {
     showToast(`Створено заявку ${created.number} для ${outlet}`);
   };
 
+  const handleSyncOfflineQueue = useCallback(async () => {
+    if (syncingOffline || offlineQueue.length === 0) return;
+    setSyncingOffline(true);
+    let syncedCount = 0;
+    let currentQueue = offlineQueue;
+    try {
+      for (const qItem of offlineQueue) {
+        const res = await recordPosSaleOnServer({
+          receiptId: qItem.receiptId,
+          receiptNumber: `№${qItem.receiptId.slice(-4)}`,
+          outlet: qItem.outlet,
+          paymentMethod: qItem.paymentMethod,
+          discountCardNumber: qItem.discountInfo?.cardNumber,
+          discountTotalUah: qItem.discountInfo?.discountTotalUah,
+          items: qItem.items.map((it) => ({
+            productIdOrCode: it.productId,
+            name: it.name,
+            unit: it.unit,
+            unitPrice: it.price,
+            quantity: it.qty,
+          })),
+        });
+        if (res) {
+          syncedCount += 1;
+          currentQueue = removeOfflineItem(currentQueue, qItem.id);
+          setPosReceipts((prev) =>
+            prev.map((r) =>
+              r.receiptId === qItem.receiptId || r.id === qItem.receiptId
+                ? { ...r, syncStatus: 'synced', syncError: undefined }
+                : r
+            )
+          );
+        } else {
+          currentQueue = markOfflineAttemptFailed(
+            currentQueue,
+            qItem.id,
+            'Сервер недоступний або сесія відсутня'
+          );
+          setPosReceipts((prev) =>
+            prev.map((r) =>
+              r.receiptId === qItem.receiptId || r.id === qItem.receiptId
+                ? { ...r, syncStatus: 'failed', syncError: 'Сервер недоступний' }
+                : r
+            )
+          );
+        }
+      }
+      setOfflineQueue(currentQueue);
+      if (syncedCount > 0) {
+        showToast(`Синхронізовано офлайн-чеків: ${syncedCount}`);
+        void refreshLedgerFromServer();
+      } else {
+        pushSystemError(
+          'pos_sync',
+          'warning',
+          `Не вдалося синхронізувати офлайн-чергу (${currentQueue.length} чек.)`,
+          'Перевірте з’єднання або увійдіть у систему повторно.'
+        );
+        showToast('Не вдалося синхронізувати чергу — перевірте з’єднання');
+      }
+    } finally {
+      setSyncingOffline(false);
+    }
+  }, [offlineQueue, pushSystemError, refreshLedgerFromServer, showToast, syncingOffline]);
+
+  useEffect(() => {
+    if (isOnline && offlineQueue.length > 0 && !syncingOffline) {
+      void handleSyncOfflineQueue();
+    }
+  }, [isOnline]);
+
   const handleRecordPosSale = (
     outlet: RetailOutlet,
     items: PosCartItem[],
-    paymentMethod: 'Готівка' | 'Картка',
+    paymentMethod: PosPaymentMethod,
     discountInfo?: {
       cardNumber: string;
       holderName: string;
       matchedBy: DiscountIdentificationMode;
       discountTotalUah: number;
-    }
+    },
+    splitAmounts?: { cashAmount: number; cardAmount: number }
   ) => {
     const safeOutlet = resolvePosOutletForUser(userProfile, outlet);
     const nextNum =
@@ -1299,12 +1592,18 @@ export default function App() {
       items,
       total,
       paymentMethod,
+      splitCashAmount: paymentMethod === 'Комбінована' ? splitAmounts?.cashAmount ?? 0 : undefined,
+      splitCardAmount:
+        paymentMethod === 'Комбінована'
+          ? splitAmounts?.cardAmount ?? Math.max(0, total - (splitAmounts?.cashAmount ?? 0))
+          : undefined,
       discountCardNumber: discountInfo?.cardNumber,
       discountCardHolder: discountInfo?.holderName,
       discountLookupType: discountInfo?.matchedBy,
       discountTotalUah: discountInfo?.discountTotalUah,
       exportedTo1C: false,
       offlineSaved: true,
+      syncStatus: isOnline ? 'pending' : 'pending',
     };
     setPosReceipts((prev) => [receipt, ...prev]);
     setFinanceOps((prev) => [
@@ -1312,7 +1611,12 @@ export default function App() {
         id: transactionId,
         transactionId,
         receiptId,
-        terminalStatus: paymentMethod === 'Картка' ? 'APPROVED' : 'CASH',
+        terminalStatus:
+          paymentMethod === 'Картка'
+            ? 'APPROVED'
+            : paymentMethod === 'Комбінована'
+              ? 'APPROVED'
+              : 'CASH',
         source: 'pos',
         outlet: safeOutlet,
         date: formatTodayUk(now),
@@ -1341,6 +1645,27 @@ export default function App() {
         return { ...p, stockTairova: Math.max(0, Math.round((p.stockTairova - sold.qty) * 100) / 100) };
       })
     );
+
+    const queuePayload: PosOfflineQueueItem = {
+      id: `oq-${receiptId}`,
+      receiptId,
+      outlet: safeOutlet,
+      items,
+      paymentMethod,
+      splitCashAmount: receipt.splitCashAmount,
+      splitCardAmount: receipt.splitCardAmount,
+      discountInfo,
+      total,
+      createdAtIso: now.toISOString(),
+      attempts: 0,
+    };
+
+    if (!isOnline) {
+      setOfflineQueue((prev) => enqueueOfflineItem(prev, queuePayload));
+      showToast(`Офлайн: чек №${nextNum} збережено в чергу синхронізації`);
+      return;
+    }
+
     showToast(
       discountInfo
         ? `Чек №${nextNum} · ${safeOutlet} (${formatCurrencyUk(total, 2)}, дисконт -${formatCurrencyUk(discountInfo.discountTotalUah, 2)}) збережено`
@@ -1363,20 +1688,242 @@ export default function App() {
       })),
     }).then((res) => {
       if (res) {
+        setPosReceipts((prev) =>
+          prev.map((r) => (r.id === receiptId ? { ...r, syncStatus: 'synced' } : r))
+        );
         void refreshLedgerFromServer();
       } else {
+        setOfflineQueue((prev) => enqueueOfflineItem(prev, queuePayload));
+        setPosReceipts((prev) =>
+          prev.map((r) =>
+            r.id === receiptId
+              ? { ...r, syncStatus: 'pending', syncError: 'Очікує повторної синхронізації' }
+              : r
+          )
+        );
+        pushSystemError(
+          'pos_sync',
+          'warning',
+          `Чек №${nextNum} поставлено в офлайн-чергу`,
+          `Не вдалося зберегти на сервері (${safeOutlet}).`
+        );
         appendLocalAndServerLog(
           'POS_SALE_RECORDED',
-          `Чек №${nextNum} · ${safeOutlet} (${formatCurrencyUk(total, 2)})`,
+          `Чек №${nextNum} · ${safeOutlet} (${formatCurrencyUk(total, 2)}) [офлайн-черга]`,
           { outlet: safeOutlet, receiptId, transactionId }
         );
       }
     });
   };
 
+  const handleRecordPosRefund = (payload: {
+    originalReceipt: PosReceipt;
+    items: PosCartItem[];
+    refundMethod: PosPaymentMethod;
+    splitCashAmount?: number;
+    splitCardAmount?: number;
+    reason: string;
+  }) => {
+    const { originalReceipt, items, refundMethod, splitCashAmount, splitCardAmount, reason } =
+      payload;
+    const safeOutlet = resolvePosOutletForUser(
+      userProfile,
+      originalReceipt.outlet as RetailOutlet
+    );
+    const nextNum = posReceipts.reduce((max, r) => Math.max(max, r.number), 0) + 1;
+    const now = new Date();
+    const todayIso = getTodayIso(now);
+    const receiptId = `POSRET-${Date.now()}`;
+    const transactionId = `POSTX-RET-${Date.now()}`;
+    const absTotal = calculatePosCartTotal(items);
+    const returnActNumber = absTotal > 100 ? `АКТ-ПОВ-${todayIso.replace(/-/g, '')}-${nextNum}` : undefined;
+
+    const refundReceipt: PosReceipt = {
+      id: receiptId,
+      receiptId,
+      transactionId,
+      source: 'pos',
+      number: nextNum,
+      outlet: safeOutlet,
+      date: formatTodayUk(now),
+      isoDate: todayIso,
+      time: formatTimeUk(now),
+      items,
+      total: -absTotal,
+      paymentMethod: refundMethod,
+      splitCashAmount: refundMethod === 'Комбінована' ? splitCashAmount ?? 0 : undefined,
+      splitCardAmount:
+        refundMethod === 'Комбінована'
+          ? splitCardAmount ?? Math.max(0, absTotal - (splitCashAmount ?? 0))
+          : undefined,
+      isReturn: true,
+      returnOfReceiptId: originalReceipt.id,
+      returnOfReceiptNumber: originalReceipt.number,
+      returnReason: reason,
+      returnActNumber,
+      exportedTo1C: false,
+      offlineSaved: true,
+      syncStatus: 'synced',
+    };
+
+    setPosReceipts((prev) => [refundReceipt, ...prev]);
+    setFinanceOps((prev) => [
+      {
+        id: transactionId,
+        transactionId,
+        receiptId,
+        terminalStatus: refundMethod === 'Готівка' ? 'CASH' : 'APPROVED',
+        source: 'pos',
+        outlet: safeOutlet,
+        date: formatTodayUk(now),
+        isoDate: todayIso,
+        document: `Повернення №${nextNum} (до №${originalReceipt.number})`,
+        counterparty: `Повернення · ${safeOutlet} (${reason})`,
+        type: 'Витрата',
+        method: refundMethod,
+        amount: -absTotal,
+        exported1C: false,
+      },
+      ...prev,
+    ]);
+    // Restore returned quantities back to outlet stock
+    setProducts((prev) =>
+      prev.map((p) => {
+        const ret = items.find((i) => i.productId === p.id);
+        if (!ret) return p;
+        if (safeOutlet === 'Точка «Центр»') {
+          return { ...p, stockCenter: Math.round((p.stockCenter + ret.qty) * 100) / 100 };
+        }
+        if (safeOutlet === 'Точка «Привоз»') {
+          return { ...p, stockPrivoz: Math.round((p.stockPrivoz + ret.qty) * 100) / 100 };
+        }
+        return { ...p, stockTairova: Math.round((p.stockTairova + ret.qty) * 100) / 100 };
+      })
+    );
+    appendLocalAndServerLog(
+      'POS_REFUND_RECORDED',
+      `Чек повернення №${nextNum} до №${originalReceipt.number} (${formatCurrencyUk(-absTotal, 2)}) · ${reason}`,
+      { outlet: safeOutlet, receiptId, transactionId }
+    );
+    showToast(
+      `Повернення №${nextNum} (-${formatCurrencyUk(absTotal, 2)}) проведено, залишки відновлено`
+    );
+  };
+
+  const handleSaveClient = (client: Client, isNew: boolean) => {
+    setClients((prev) =>
+      isNew ? [client, ...prev] : prev.map((c) => (c.id === client.id ? client : c))
+    );
+    appendLocalAndServerLog(
+      isNew ? 'CLIENT_CREATED' : 'CLIENT_UPDATED',
+      `${isNew ? 'Додано' : 'Оновлено'} клієнта «${client.name}»`
+    );
+    showToast(isNew ? `Клієнта «${client.name}» додано` : `Клієнта «${client.name}» оновлено`);
+  };
+
+  const handleDeleteClient = (clientId: string) => {
+    const target = clients.find((c) => c.id === clientId);
+    setClients((prev) => prev.filter((c) => c.id !== clientId));
+    if (target) {
+      appendLocalAndServerLog('CLIENT_DELETED', `Видалено клієнта «${target.name}»`);
+      showToast(`Клієнта «${target.name}» видалено`);
+    }
+  };
+
+  const handleSaveProduct = (product: Product, isNew: boolean) => {
+    setProducts((prev) =>
+      isNew ? [product, ...prev] : prev.map((p) => (p.id === product.id ? product : p))
+    );
+    appendLocalAndServerLog(
+      isNew ? 'PRODUCT_CREATED' : 'PRODUCT_UPDATED',
+      `${isNew ? 'Створено' : 'Оновлено'} товар «${product.name}» (${formatCurrencyUk(product.price, 2)})`
+    );
+    showToast(isNew ? `Товар «${product.name}» додано` : `Товар «${product.name}» оновлено`);
+  };
+
+  const handleDeleteProduct = (productId: string) => {
+    const target = products.find((p) => p.id === productId);
+    setProducts((prev) => prev.filter((p) => p.id !== productId));
+    if (target) {
+      appendLocalAndServerLog('PRODUCT_DELETED', `Видалено товар «${target.name}»`);
+      showToast(`Товар «${target.name}» видалено`);
+    }
+  };
+
+  const handleSaveSupplier = (supplier: Supplier, isNew: boolean) => {
+    setSuppliers((prev) =>
+      isNew ? [supplier, ...prev] : prev.map((s) => (s.id === supplier.id ? supplier : s))
+    );
+    appendLocalAndServerLog(
+      isNew ? 'SUPPLIER_CREATED' : 'SUPPLIER_UPDATED',
+      `${isNew ? 'Додано' : 'Оновлено'} постачальника «${supplier.name}»`
+    );
+    showToast(
+      isNew ? `Постачальника «${supplier.name}» додано` : `Постачальника «${supplier.name}» оновлено`
+    );
+  };
+
+  const handleDeleteSupplier = (supplierId: string) => {
+    const target = suppliers.find((s) => s.id === supplierId);
+    setSuppliers((prev) => prev.filter((s) => s.id !== supplierId));
+    if (target) {
+      appendLocalAndServerLog('SUPPLIER_DELETED', `Видалено постачальника «${target.name}»`);
+      showToast(`Постачальника «${target.name}» видалено`);
+    }
+  };
+
+  const handleImport1COperations = (
+    ops: FinanceOperation[],
+    fileName: string,
+    skipped: number
+  ) => {
+    if (ops.length === 0) return;
+    setFinanceOps((prev) => [...ops, ...prev]);
+    const totalAmountUah = Math.round(ops.reduce((s, o) => s + o.amount, 0) * 100) / 100;
+    const entry: OneCExchangeLogEntry = {
+      id: `1clog-${Date.now()}`,
+      timestampIso: new Date().toISOString(),
+      direction: 'import',
+      fileName,
+      recordsCount: ops.length,
+      totalAmountUah,
+      actor: userProfile.fullName,
+      status: skipped > 0 ? 'warning' : 'ok',
+      note: skipped > 0 ? `Пропущено рядків: ${skipped}` : undefined,
+    };
+    setOneCLogs((prev) => [entry, ...prev].slice(0, 50));
+    appendLocalAndServerLog(
+      'IMPORT_1C',
+      `Імпортовано з 1С (${fileName}): ${ops.length} операцій на ${formatCurrencyUk(totalAmountUah, 2)}`
+    );
+    showToast(`Імпортовано ${ops.length} операцій із 1С`);
+  };
+
+  const handleClearSystemErrors = () => {
+    setSystemErrors([]);
+    showToast('Журнал помилок очищено');
+  };
+
   const handleExport1C = () => {
+    const exportCount = financeOps.length;
+    const exportSum = Math.round(financeOps.reduce((s, o) => s + Math.abs(o.amount), 0) * 100) / 100;
     setPosReceipts((prev) => prev.map((r) => ({ ...r, exportedTo1C: true })));
     setFinanceOps((prev) => prev.map((op) => ({ ...op, exported1C: true })));
+    setOneCLogs((prev) =>
+      [
+        {
+          id: `1clog-exp-${Date.now()}`,
+          timestampIso: new Date().toISOString(),
+          direction: 'export' as const,
+          fileName: `pinta-transactions-${getTodayIso()}.csv`,
+          recordsCount: exportCount,
+          totalAmountUah: exportSum,
+          actor: userProfile.fullName,
+          status: 'ok' as const,
+        },
+        ...prev,
+      ].slice(0, 50)
+    );
     void exportLedgerTo1COnServer().then(() => refreshLedgerFromServer());
     appendLocalAndServerLog('EXPORT_1C', 'Дані чеків і транзакцій вивантажено в 1С (CSV UTF-8)');
     showToast('Дані вивантажено в 1С (CSV UTF-8)');
@@ -2214,6 +2761,10 @@ export default function App() {
         {effectiveScreen === 'clients' && (
           <ClientsScreen
             clients={clients}
+            orders={orders}
+            posReceipts={posReceipts}
+            onSaveClient={handleSaveClient}
+            onDeleteClient={handleDeleteClient}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onCreateOrderForClient={(client) => {
               const nextNum =
@@ -2259,7 +2810,12 @@ export default function App() {
         {effectiveScreen === 'products' && (
           <ProductsScreen
             products={products}
+            suppliers={suppliers}
             isOwner={userProfile.classId === 'owner'}
+            onSaveProduct={handleSaveProduct}
+            onDeleteProduct={handleDeleteProduct}
+            onSaveSupplier={handleSaveSupplier}
+            onDeleteSupplier={handleDeleteSupplier}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
           />
         )}
@@ -2296,6 +2852,11 @@ export default function App() {
             }
             cashierName={userProfile.classId === 'cashier' ? userProfile.displayName : undefined}
             onRecordSale={handleRecordPosSale}
+            onRecordRefund={handleRecordPosRefund}
+            offlinePendingCount={offlineQueue.length}
+            isOnline={isOnline}
+            syncingOffline={syncingOffline}
+            onSyncOfflineQueue={handleSyncOfflineQueue}
             onCloseShiftZReport={handleCloseShiftZReport}
             onExport1C={handleExport1C}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -2365,6 +2926,8 @@ export default function App() {
             onApproveTechLoss={handleApproveTechLoss}
             onVerifyForm496Doc={handleVerifyForm496Doc}
             onExport1C={handleExport1C}
+            oneCLogs={oneCLogs}
+            onImport1COperations={handleImport1COperations}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             sharedDateRange={customDateRange}
             onChangeSharedDateRange={setCustomDateRange}
@@ -2511,7 +3074,16 @@ export default function App() {
         )}
 
         {effectiveScreen === 'errors' && (
-          <ErrorsScreen onOpenMobileMenu={() => setMobileMenuOpen(true)} />
+          <ErrorsScreen
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            telegramAuthorized={telegramChat.status?.status === 'authorized'}
+            telegramError={telegramChat.authError}
+            offlinePendingCount={offlineQueue.length}
+            isOnline={isOnline}
+            errors={systemErrors}
+            onRetryOfflineSync={handleSyncOfflineQueue}
+            onClearErrors={handleClearSystemErrors}
+          />
         )}
 
         {effectiveScreen === 'trash' && (

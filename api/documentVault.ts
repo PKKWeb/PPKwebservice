@@ -47,12 +47,97 @@ import type {
   VaultAuditLogEntry,
   VaultDocCategory,
   VaultDocumentRecord,
+  VaultFolderSummary,
   VaultLocationId,
   VaultOcrExtractedData,
   VaultStatusInfo,
+  VaultSyncR2Result,
   VaultVerificationStatus,
   ZReportRecord,
 } from '../src/types/crm.ts';
+
+interface VaultFolderMetaDef {
+  folderPrefix: string;
+  label: string;
+  category: VaultDocCategory | 'system';
+  bucketKind: 'worm' | 'operational';
+}
+
+const VAULT_FOLDER_REGISTRY: VaultFolderMetaDef[] = [
+  {
+    folderPrefix: '00_system_logs',
+    label: '00 · Системні журнали та маніфести R2',
+    category: 'system',
+    bucketKind: 'operational',
+  },
+  {
+    folderPrefix: '01_legal_and_licenses',
+    label: '01 · Ліцензії, 20-ОПП та реєстрація',
+    category: 'license',
+    bucketKind: 'worm',
+  },
+  {
+    folderPrefix: '02_fiscal_z_reports',
+    label: '02 · Фіскальні Z-звіти ПРРО',
+    category: 'z_report',
+    bucketKind: 'worm',
+  },
+  {
+    folderPrefix: '03_tax_reports',
+    label: '03 · Податкові декларації та Квитанції №2',
+    category: 'tax_report',
+    bucketKind: 'worm',
+  },
+  {
+    folderPrefix: '04_primary_docs_496',
+    label: '04 · Первинка Наказу № 496 та ТТН',
+    category: 'primary_496',
+    bucketKind: 'worm',
+  },
+  {
+    folderPrefix: '05_transfers_and_warehouse',
+    label: '05 · Накладні переміщень та склад',
+    category: 'transfer',
+    bucketKind: 'worm',
+  },
+  {
+    folderPrefix: '06_bank_and_acquiring',
+    label: '06 · Банківські виписки IBAN та еквайринг',
+    category: 'bank',
+    bucketKind: 'worm',
+  },
+  {
+    folderPrefix: '07_hr_and_payroll',
+    label: '07 · Кадрові документи (75 років)',
+    category: 'hr',
+    bucketKind: 'worm',
+  },
+  {
+    folderPrefix: '08_shift_photos',
+    label: '08 · Фото змін та чек-листів точок',
+    category: 'operational',
+    bucketKind: 'operational',
+  },
+  {
+    folderPrefix: '09_chat_attachments',
+    label: '09 · Вкладення робочих чатів',
+    category: 'operational',
+    bucketKind: 'operational',
+  },
+  {
+    folderPrefix: '10_exports_and_templates',
+    label: '10 · Вивантаження 1С, CSV та шаблони',
+    category: 'operational',
+    bucketKind: 'operational',
+  },
+];
+
+const ALLOWED_FOLDER_PREFIXES = new Set(VAULT_FOLDER_REGISTRY.map((f) => f.folderPrefix));
+
+export function getFolderPrefixFromStorageKey(storageKey: string): string {
+  const firstSeg = String(storageKey || '').split('/')[0] ?? '';
+  return ALLOWED_FOLDER_PREFIXES.has(firstSeg) ? firstSeg : '10_exports_and_templates';
+}
 
 // Precomputed CRC32 table for standard ZIP archives
 const CRC32_TABLE = (() => {
@@ -996,28 +1081,109 @@ export class DocumentVaultService {
     await client.send(new PutObjectCommand(baseInput));
   }
 
-  async syncMissingDocumentsToR2(): Promise<{
-    uploaded: number;
-    alreadyExists: number;
-    failed: number;
-    errors: string[];
-  }> {
-    await this.hydrateFromPostgresIfNeeded();
+  private r2FolderSyncedSet = new Set<string>();
+  private lastGlobalSyncKey = '';
+
+  private async putJsonArtifact(
+    bucket: string,
+    key: string,
+    payload: unknown,
+    isImmutableLog: boolean
+  ): Promise<{ writtenToR2: boolean; error?: string }> {
+    const jsonBuf = Buffer.from(JSON.stringify(payload, null, 2), 'utf8');
+    const sha256 = crypto.createHash('sha256').update(jsonBuf).digest('hex');
+    this.objectBuffers.set(key, jsonBuf);
+
     const { client, cfg } = this.getS3Client();
     if (!client || !cfg.configured) {
+      return { writtenToR2: false };
+    }
+    try {
+      const md5Base64 = crypto.createHash('md5').update(jsonBuf).digest('base64');
+      await client.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          Body: jsonBuf,
+          ContentType: 'application/json; charset=utf-8',
+          ContentMD5: md5Base64,
+          Metadata: {
+            sha256,
+            artifact_kind: isImmutableLog ? 'activity_log' : 'folder_manifest',
+          },
+        })
+      );
+      return { writtenToR2: true };
+    } catch (err) {
       return {
-        uploaded: 0,
-        alreadyExists: 0,
-        failed: 0,
-        errors: [cfg.configError || 'Cloudflare R2 ще не налаштований у змінних середовища (R2_*).'],
+        writtenToR2: false,
+        error: err instanceof Error ? err.message : String(err),
       };
     }
+  }
+
+  private async recordFolderActivityLog(
+    folderPrefix: string,
+    entry: VaultAuditLogEntry,
+    doc?: VaultDocumentRecord
+  ): Promise<{ key: string; writtenToR2: boolean; error?: string }> {
+    const datePart = entry.createdAtIso.slice(0, 10);
+    const [yyyy, mm, dd] = datePart.split('-');
+    const safeTs = entry.createdAtIso.replace(/[:.]/g, '-');
+    const shortId = crypto.randomBytes(3).toString('hex');
+    const key = `${folderPrefix}/_activity_logs/${yyyy}/${mm}/${dd}/${safeTs}_${entry.action}_${shortId}.json`;
+    const { cfg } = this.getS3Client();
+    const targetBucket =
+      cfg.operationalBucket && cfg.operationalBucket !== cfg.wormBucket
+        ? cfg.operationalBucket
+        : cfg.wormBucket;
+    const payload = {
+      schema: 'PINTA-R2-FOLDER-ACTIVITY-V1',
+      folderPrefix,
+      logKey: key,
+      event: entry,
+      document: doc
+        ? {
+            id: doc.id,
+            title: doc.title,
+            documentNumber: doc.documentNumber,
+            storageKey: doc.storageKey,
+            locationId: doc.locationId,
+            sizeBytes: doc.sizeBytes,
+            sha256Checksum: doc.sha256Checksum,
+            isWormLocked: doc.isWormLocked,
+          }
+        : undefined,
+    };
+    const res = await this.putJsonArtifact(targetBucket, key, payload, true);
+    return { key, writtenToR2: res.writtenToR2, error: res.error };
+  }
+
+  async syncMissingDocumentsToR2(actor?: {
+    employeeId: string;
+    classId: EmployeeClassId;
+    name?: string;
+  }): Promise<VaultSyncR2Result> {
+    await this.hydrateFromPostgresIfNeeded();
+    const { client, cfg } = this.getS3Client();
+    const isLiveR2 = Boolean(client && cfg.configured);
+    const syncedAtIso = new Date().toISOString();
+    const datePart = syncedAtIso.slice(0, 10);
+    const [yyyy, mm, dd] = datePart.split('-');
+    const safeTs = syncedAtIso.replace(/[:.]/g, '-');
 
     let uploaded = 0;
     let alreadyExists = 0;
     let failed = 0;
+    let manifestsWritten = 0;
+    let logsWritten = 0;
     const errors: string[] = [];
 
+    if (!isLiveR2 && cfg.configError) {
+      errors.push(cfg.configError);
+    }
+
+    // 1. Upload all missing document objects into their deterministic R2 folder keys
     for (const doc of this.documents) {
       const targetBucket =
         doc.docCategory === 'operational' ? cfg.operationalBucket : cfg.wormBucket;
@@ -1025,11 +1191,18 @@ export class DocumentVaultService {
       const buf = this.objectBuffers.get(doc.storageKey);
       if (!buf) continue;
 
+      if (!isLiveR2 || !client) {
+        alreadyExists += 1;
+        this.r2FolderSyncedSet.add(getFolderPrefixFromStorageKey(doc.storageKey));
+        continue;
+      }
+
       try {
         await client.send(
           new HeadObjectCommand({ Bucket: targetBucket, Key: doc.storageKey })
         );
         alreadyExists += 1;
+        this.r2FolderSyncedSet.add(getFolderPrefixFromStorageKey(doc.storageKey));
         continue;
       } catch {
         // Object not in R2 yet — upload it now so folders/prefixes materialize
@@ -1049,6 +1222,7 @@ export class DocumentVaultService {
           doc.sha256Checksum
         );
         uploaded += 1;
+        this.r2FolderSyncedSet.add(getFolderPrefixFromStorageKey(doc.storageKey));
       } catch (err) {
         failed += 1;
         const msg = err instanceof Error ? err.message : String(err);
@@ -1056,7 +1230,152 @@ export class DocumentVaultService {
       }
     }
 
-    return { uploaded, alreadyExists, failed, errors };
+    // 2. Write per-folder _folder_index.json manifests and immutable sync activity logs
+    const docsById = new Map(this.documents.map((d) => [d.id, d]));
+    const manifestBucket =
+      cfg.operationalBucket && cfg.operationalBucket !== cfg.wormBucket
+        ? cfg.operationalBucket
+        : cfg.wormBucket;
+
+    const folderSummariesForGlobal: Array<{
+      folderPrefix: string;
+      filesCount: number;
+      totalBytes: number;
+      manifestKey: string;
+      logsCount: number;
+    }> = [];
+
+    for (const def of VAULT_FOLDER_REGISTRY) {
+      if (def.folderPrefix === '00_system_logs') continue;
+      const folderDocs = this.documents.filter(
+        (d) => getFolderPrefixFromStorageKey(d.storageKey) === def.folderPrefix
+      );
+      const folderLogs = this.auditLogs.filter((l) => {
+        const doc = docsById.get(l.documentId);
+        return doc && getFolderPrefixFromStorageKey(doc.storageKey) === def.folderPrefix;
+      });
+      const manifestKey = `${def.folderPrefix}/_folder_index.json`;
+      const totalBytes = folderDocs.reduce((s, d) => s + d.sizeBytes, 0);
+      const manifestPayload = {
+        schema: 'PINTA-R2-FOLDER-MANIFEST-V1',
+        folderPrefix: def.folderPrefix,
+        label: def.label,
+        bucketKind: def.bucketKind,
+        syncedAtIso,
+        syncedBy: actor?.name || actor?.employeeId || 'system',
+        filesCount: folderDocs.length,
+        totalBytes,
+        wormLockedCount: folderDocs.filter((d) => d.isWormLocked).length,
+        files: folderDocs.map((d) => ({
+          id: d.id,
+          title: d.title,
+          documentNumber: d.documentNumber,
+          documentDateIso: d.documentDateIso,
+          storageKey: d.storageKey,
+          mimeType: d.mimeType,
+          sizeBytes: d.sizeBytes,
+          sha256Checksum: d.sha256Checksum,
+          isWormLocked: d.isWormLocked,
+          retentionUntilIso: d.retentionUntilIso,
+          verificationStatus: d.verificationStatus,
+        })),
+        recentOperations: folderLogs.slice(0, 50),
+      };
+
+      const mfRes = await this.putJsonArtifact(manifestBucket, manifestKey, manifestPayload, false);
+      manifestsWritten += 1;
+      if (mfRes.writtenToR2) {
+        this.r2FolderSyncedSet.add(def.folderPrefix);
+      } else if (isLiveR2 && mfRes.error && errors.length < 5) {
+        errors.push(`${manifestKey}: ${mfRes.error}`);
+      }
+
+      if (folderDocs.length > 0 || folderLogs.length > 0) {
+        const syncLogKey = `${def.folderPrefix}/_activity_logs/${yyyy}/${mm}/${dd}/${safeTs}_sync.json`;
+        const logRes = await this.putJsonArtifact(
+          manifestBucket,
+          syncLogKey,
+          {
+            schema: 'PINTA-R2-SYNC-RUN-V1',
+            folderPrefix: def.folderPrefix,
+            syncedAtIso,
+            actor: actor?.name || actor?.employeeId || 'system',
+            filesCount: folderDocs.length,
+            totalBytes,
+            recentLogsCount: folderLogs.length,
+          },
+          true
+        );
+        logsWritten += 1;
+        if (isLiveR2 && logRes.error && errors.length < 5) {
+          errors.push(`${syncLogKey}: ${logRes.error}`);
+        }
+      }
+
+      folderSummariesForGlobal.push({
+        folderPrefix: def.folderPrefix,
+        filesCount: folderDocs.length,
+        totalBytes,
+        manifestKey,
+        logsCount: folderLogs.length,
+      });
+    }
+
+    // 3. Write immutable global sync journal under 00_system_logs/YYYY/MM/DD/
+    const logKey = `00_system_logs/${yyyy}/${mm}/${dd}/r2_sync_${safeTs}.json`;
+    const globalLogPayload = {
+      schema: 'PINTA-R2-GLOBAL-SYNC-LOG-V1',
+      storageMode: isLiveR2 ? 'cloudflare_r2' : 'local_preview',
+      syncedAtIso,
+      actor: actor?.name || actor?.employeeId || 'system',
+      actorClassId: actor?.classId || 'system',
+      wormBucket: cfg.wormBucket,
+      operationalBucket: cfg.operationalBucket,
+      uploaded,
+      alreadyExists,
+      failed,
+      manifestsWritten,
+      logsWritten,
+      folders: folderSummariesForGlobal,
+      errors,
+    };
+    await this.putJsonArtifact(manifestBucket, logKey, globalLogPayload, true);
+    await this.putJsonArtifact(
+      manifestBucket,
+      '00_system_logs/r2_manifest.json',
+      globalLogPayload,
+      false
+    );
+    logsWritten += 1;
+    manifestsWritten += 1;
+    this.lastGlobalSyncKey = logKey;
+    if (isLiveR2) this.r2FolderSyncedSet.add('00_system_logs');
+
+    // Record audit entry in memory + PG
+    const syncAudit: VaultAuditLogEntry = {
+      id: `aud-${Date.now()}-${this.auditLogs.length + 1}`,
+      documentId: 'system-r2-sync',
+      actorEmployeeId: actor?.employeeId ?? 'system',
+      actorName: actor?.name ?? 'Система',
+      actorClassId: actor?.classId ?? 'owner',
+      action: 'upload',
+      details: `Вивантаження в R2: +${uploaded} файлів, ${manifestsWritten} маніфестів, ${logsWritten} журналів (${logKey})`,
+      createdAtIso: syncedAtIso,
+    };
+    this.auditLogs.unshift(syncAudit);
+
+    return {
+      storageMode: isLiveR2 ? 'cloudflare_r2' : 'local_preview',
+      uploaded,
+      alreadyExists,
+      failed,
+      manifestsWritten,
+      logsWritten,
+      folderCount: VAULT_FOLDER_REGISTRY.length,
+      syncedAtIso,
+      logKey,
+      errors,
+    };
   }
 
   private async recordAudit(params: {
@@ -1087,6 +1406,146 @@ export class DocumentVaultService {
       ipAddress: params.ipAddress,
       details: params.details,
     }).catch(() => {});
+
+    const doc = this.documents.find((d) => d.id === params.documentId);
+    const folderPrefix = doc
+      ? getFolderPrefixFromStorageKey(doc.storageKey)
+      : '00_system_logs';
+    await this.recordFolderActivityLog(folderPrefix, entry, doc).catch(() => {});
+  }
+
+  async listFolders(actor: VaultAccessActor): Promise<VaultFolderSummary[]> {
+    await this.hydrateFromPostgresIfNeeded();
+    const accessibleDocs = filterAccessibleVaultDocuments(actor, this.documents);
+    const accessibleDocIds = new Set(accessibleDocs.map((d) => d.id));
+    const docById = new Map(accessibleDocs.map((d) => [d.id, d]));
+
+    return VAULT_FOLDER_REGISTRY.filter((def) => {
+      if (def.category === 'system') {
+        return actor.classId === 'owner' || actor.classId === 'accountant';
+      }
+      return accessibleDocs.some(
+        (d) => getFolderPrefixFromStorageKey(d.storageKey) === def.folderPrefix
+      ) || actor.classId === 'owner' || actor.classId === 'accountant';
+    }).map((def) => {
+      if (def.folderPrefix === '00_system_logs') {
+        const sysBufs = Array.from(this.objectBuffers.keys()).filter((k) =>
+          k.startsWith('00_system_logs/')
+        );
+        const sysLogs = this.auditLogs.filter(
+          (l) => l.documentId === 'system-r2-sync' || accessibleDocIds.has(l.documentId)
+        );
+        return {
+          folderPrefix: def.folderPrefix,
+          label: def.label,
+          category: 'system',
+          bucketKind: 'operational',
+          filesCount: sysBufs.length,
+          totalBytes: sysBufs.reduce((s, k) => s + (this.objectBuffers.get(k)?.length ?? 0), 0),
+          wormLockedCount: 0,
+          manifestKey: '00_system_logs/r2_manifest.json',
+          logPrefix: '00_system_logs/',
+          recentLogsCount: sysLogs.length,
+          lastActivityAtIso: sysLogs[0]?.createdAtIso,
+          r2Synced: this.r2FolderSyncedSet.has('00_system_logs'),
+          sampleKeys: sysBufs.slice(0, 3),
+        };
+      }
+
+      const folderDocs = accessibleDocs.filter(
+        (d) => getFolderPrefixFromStorageKey(d.storageKey) === def.folderPrefix
+      );
+      const folderLogs = this.auditLogs.filter((l) => {
+        const doc = docById.get(l.documentId);
+        return doc && getFolderPrefixFromStorageKey(doc.storageKey) === def.folderPrefix;
+      });
+      const lastDocIso = folderDocs
+        .map((d) => d.createdAtIso)
+        .sort((a, b) => b.localeCompare(a))[0];
+      const lastLogIso = folderLogs[0]?.createdAtIso;
+      const lastActivityAtIso =
+        lastLogIso && (!lastDocIso || lastLogIso > lastDocIso) ? lastLogIso : lastDocIso;
+
+      return {
+        folderPrefix: def.folderPrefix,
+        label: def.label,
+        category: def.category,
+        bucketKind: def.bucketKind,
+        filesCount: folderDocs.length,
+        totalBytes: folderDocs.reduce((s, d) => s + d.sizeBytes, 0),
+        wormLockedCount: folderDocs.filter((d) => d.isWormLocked).length,
+        manifestKey: `${def.folderPrefix}/_folder_index.json`,
+        logPrefix: `${def.folderPrefix}/_activity_logs/`,
+        recentLogsCount: folderLogs.length,
+        lastActivityAtIso,
+        r2Synced: this.r2FolderSyncedSet.has(def.folderPrefix),
+        sampleKeys: folderDocs.slice(0, 3).map((d) => d.storageKey),
+      };
+    });
+  }
+
+  async exportFolderManifest(
+    actor: VaultAccessActor,
+    rawPrefix: string
+  ): Promise<{ fileName: string; content: Buffer } | null> {
+    await this.hydrateFromPostgresIfNeeded();
+    const prefix = String(rawPrefix || '').trim();
+    const def = VAULT_FOLDER_REGISTRY.find((f) => f.folderPrefix === prefix);
+    if (!def) return null;
+
+    if (def.category === 'system' && actor.classId !== 'owner' && actor.classId !== 'accountant') {
+      return null;
+    }
+
+    const accessibleDocs = filterAccessibleVaultDocuments(actor, this.documents);
+    const docById = new Map(accessibleDocs.map((d) => [d.id, d]));
+
+    const folderDocs =
+      def.folderPrefix === '00_system_logs'
+        ? accessibleDocs
+        : accessibleDocs.filter(
+            (d) => getFolderPrefixFromStorageKey(d.storageKey) === def.folderPrefix
+          );
+
+    const folderLogs =
+      def.folderPrefix === '00_system_logs'
+        ? this.auditLogs.slice(0, 100)
+        : this.auditLogs
+            .filter((l) => {
+              const d = docById.get(l.documentId);
+              return d && getFolderPrefixFromStorageKey(d.storageKey) === def.folderPrefix;
+            })
+            .slice(0, 100);
+
+    const payload = {
+      schema: 'PINTA-R2-FOLDER-MANIFEST-V1',
+      generatedAtIso: new Date().toISOString(),
+      lastGlobalSyncKey: this.lastGlobalSyncKey || undefined,
+      folderPrefix: def.folderPrefix,
+      label: def.label,
+      bucketKind: def.bucketKind,
+      filesCount: folderDocs.length,
+      totalBytes: folderDocs.reduce((s, d) => s + d.sizeBytes, 0),
+      files: folderDocs.map((d) => ({
+        id: d.id,
+        title: d.title,
+        documentNumber: d.documentNumber,
+        documentDateIso: d.documentDateIso,
+        storageKey: d.storageKey,
+        mimeType: d.mimeType,
+        sizeBytes: d.sizeBytes,
+        sha256Checksum: d.sha256Checksum,
+        isWormLocked: d.isWormLocked,
+        retentionUntilIso: d.retentionUntilIso,
+        verificationStatus: d.verificationStatus,
+      })),
+      operationsLog: folderLogs,
+    };
+
+    return {
+      fileName: `${def.folderPrefix}_manifest_${new Date().toISOString().slice(0, 10)}.json`,
+      content: Buffer.from(JSON.stringify(payload, null, 2), 'utf8'),
+    };
   }
 
   async listDocuments(
