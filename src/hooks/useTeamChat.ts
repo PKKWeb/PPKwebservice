@@ -91,13 +91,28 @@ export function useTeamChat({
     };
   }, [authenticated, currentEmployeeId, syncFromServer]);
 
-  // Real-time WebSocket connection (/ws/team-chat) with auto-reconnect and state sync
+  // Real-time WebSocket connection (/ws/team-chat) with auto-reconnect and serverless HTTP fallback
   useEffect(() => {
     if (!authenticated || typeof window === 'undefined') return;
     let disposed = false;
+    let openedOnce = false;
+    let fallbackPollTimer: number | null = null;
+    const isVercelServerless = /\.vercel\.app$/i.test(window.location.hostname);
+
+    const startFallbackPolling = () => {
+      if (disposed || fallbackPollTimer !== null) return;
+      fallbackPollTimer = window.setInterval(() => {
+        if (!isChatsOpenRef.current) return;
+        void syncFromServer();
+      }, 15_000);
+    };
 
     const connect = () => {
       if (disposed) return;
+      if (isVercelServerless) {
+        startFallbackPolling();
+        return;
+      }
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/ws/team-chat`;
 
@@ -105,11 +120,13 @@ export function useTeamChat({
       try {
         ws = new WebSocket(wsUrl);
       } catch {
+        startFallbackPolling();
         return;
       }
       wsRef.current = ws;
 
       ws.onopen = () => {
+        openedOnce = true;
         const wasReconnect = reconnectAttemptRef.current > 0;
         reconnectAttemptRef.current = 0;
         if (wasReconnect) {
@@ -153,6 +170,11 @@ export function useTeamChat({
         }
         if (disposed) return;
         reconnectAttemptRef.current += 1;
+        // Stop retrying if host does not support WebSocket upgrades (e.g. serverless functions)
+        if (!openedOnce && reconnectAttemptRef.current >= 2) {
+          startFallbackPolling();
+          return;
+        }
         const delayMs = Math.min(10_000, 800 * Math.pow(1.6, reconnectAttemptRef.current - 1));
         reconnectTimerRef.current = window.setTimeout(connect, delayMs);
       };
@@ -171,6 +193,10 @@ export function useTeamChat({
     return () => {
       disposed = true;
       window.clearInterval(pruneTimer);
+      if (fallbackPollTimer !== null) {
+        window.clearInterval(fallbackPollTimer);
+        fallbackPollTimer = null;
+      }
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;

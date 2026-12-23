@@ -214,13 +214,29 @@ export function useTelegramChat({
     return () => window.clearInterval(timer);
   }, [authenticated, state.status.status, fetchStatus]);
 
-  // Real-time WebSocket connection (/ws/telegram?scope=...)
+  // Real-time WebSocket connection (/ws/telegram?scope=...) with serverless HTTP fallback
   useEffect(() => {
     if (!authenticated || typeof window === 'undefined') return;
     let disposed = false;
+    let openedOnce = false;
+    let fallbackPollTimer: number | null = null;
+    const isVercelServerless = /\.vercel\.app$/i.test(window.location.hostname);
+
+    const startFallbackPolling = () => {
+      if (disposed || fallbackPollTimer !== null) return;
+      fallbackPollTimer = window.setInterval(() => {
+        if (!isChatsOpenRef.current) return;
+        void fetchStatus();
+        void fetchDialogs();
+      }, 15_000);
+    };
 
     const connect = () => {
       if (disposed) return;
+      if (isVercelServerless) {
+        startFallbackPolling();
+        return;
+      }
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       let wsPath = appendScopeQuery('/ws/telegram', selectedScopeId);
       const token = getInMemoryAccessToken();
@@ -231,6 +247,7 @@ export function useTelegramChat({
       wsRef.current = ws;
 
       ws.onopen = () => {
+        openedOnce = true;
         const wasReconnect = reconnectAttemptRef.current > 0;
         reconnectAttemptRef.current = 0;
         if (wasReconnect) {
@@ -281,6 +298,11 @@ export function useTelegramChat({
         if (disposed) return;
         const attempt = reconnectAttemptRef.current;
         reconnectAttemptRef.current = Math.min(attempt + 1, 6);
+        // Stop retrying if host does not support WebSocket upgrades (e.g. serverless functions)
+        if (!openedOnce && reconnectAttemptRef.current >= 2) {
+          startFallbackPolling();
+          return;
+        }
         const delayMs = Math.min(1000 * 2 ** attempt, 15_000);
         reconnectTimerRef.current = window.setTimeout(connect, delayMs);
       };
@@ -305,6 +327,10 @@ export function useTelegramChat({
     return () => {
       disposed = true;
       window.clearInterval(pingInterval);
+      if (fallbackPollTimer !== null) {
+        window.clearInterval(fallbackPollTimer);
+        fallbackPollTimer = null;
+      }
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;

@@ -20,11 +20,18 @@ export interface SessionTokenPayload {
 }
 
 const PROCESS_FALLBACK_SECRET = crypto.randomBytes(32);
+let warnedMissingSecret = false;
 
 function getSigningKey(): Buffer {
   const envSecret = process.env.AUTH_SESSION_SECRET?.trim();
   if (envSecret && envSecret.length >= 32) {
     return crypto.createHash('sha256').update(envSecret).digest();
+  }
+  if (!warnedMissingSecret && (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)) {
+    warnedMissingSecret = true;
+    console.warn(
+      '[auth-session] AUTH_SESSION_SECRET is missing or shorter than 32 characters. Serverless instances will reject sessions signed by other instances (401 Unauthorized). Set AUTH_SESSION_SECRET (32+ random chars) in environment variables and redeploy.'
+    );
   }
   return PROCESS_FALLBACK_SECRET;
 }
