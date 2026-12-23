@@ -287,7 +287,8 @@ export async function insertVaultDocumentPg(
 }
 
 export async function listVaultDocumentsPg(
-  connectionString?: string
+  connectionString?: string,
+  ids?: string[]
 ): Promise<VaultDocumentRecord[] | null> {
   const pool = await ensureDocumentVaultSchema(connectionString);
   if (!pool) return null;
@@ -302,9 +303,9 @@ export async function listVaultDocumentsPg(
               uploaded_by_emp_id, uploaded_by_name, verified_by_emp_id, verified_by_name,
               created_at, archived_at
        FROM public.company_documents
-       WHERE archived_at IS NULL
+       WHERE archived_at IS NULL AND ($1::uuid[] IS NULL OR id = ANY($1::uuid[]))
        ORDER BY document_date DESC, created_at DESC
-       LIMIT 1000`
+       LIMIT 1000`, [ids ?? null]
     ),
     pool.query<{
       document_id: string;
@@ -313,7 +314,7 @@ export async function listVaultDocumentsPg(
       relation_role: VaultEntityLink['relationRole'];
     }>(
       `SELECT document_id::text, entity_type, entity_id, relation_role
-       FROM public.document_entity_links`
+       FROM public.document_entity_links WHERE $1::uuid[] IS NULL OR document_id = ANY($1::uuid[])`, [ids ?? null]
     ),
   ]);
 

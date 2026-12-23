@@ -1824,6 +1824,7 @@ export class DocumentVaultService {
     action: VaultAuditAction;
     ipAddress?: string;
     details?: string;
+    persisted?: boolean;
   }): Promise<void> {
     const entry: VaultAuditLogEntry = {
       id: `aud-${Date.now()}-${this.auditLogs.length + 1}`,
@@ -1837,7 +1838,7 @@ export class DocumentVaultService {
       createdAtIso: new Date().toISOString(),
     };
     this.auditLogs.unshift(entry);
-    await appendVaultAuditLogPg({
+    if (!params.persisted) await appendVaultAuditLogPg({
       documentId: params.documentId,
       actorEmployeeId: params.actor.employeeId,
       actorName: params.actor.name,
@@ -2921,14 +2922,39 @@ export class DocumentVaultService {
     return doc;
   }
 
+  // The queue can run in another process. Update only the OCR fields of cached entries.
+  async readQueueDocuments(ids: string[]): Promise<VaultDocumentRecord[]> {
+    if (!ids.length) return [];
+    const rows = await listVaultDocumentsPg(undefined, ids);
+    if (!rows) throw new Error('Queue catalog unavailable');
+    for (const row of rows) {
+      const cached = this.getDocumentById(row.id);
+      if (!cached) this.documents.push(row);
+      else if (row.ocrStatus === 'completed') {
+        cached.ocrStatus = row.ocrStatus;
+        cached.ocrText = row.ocrText;
+        cached.ocrExtracted = row.ocrExtracted;
+        cached.ocrError = undefined;
+      }
+    }
+    return rows;
+  }
+
   async runOcrExtraction(
     documentId: string,
     actor: VaultAccessActor & { name: string },
     ipAddress?: string,
-    options?: { applyMetadata?: boolean }
+    options?: {
+      applyMetadata?: boolean;
+      queued?: {
+        source: VaultDocumentRecord;
+        save: (text: string, data: VaultOcrExtractedData) => Promise<boolean>;
+      };
+    }
   ): Promise<VaultDocumentRecord> {
-    await this.hydrateFromPostgresIfNeeded();
-    const doc = this.getDocumentById(documentId);
+    if (!options?.queued) await this.hydrateFromPostgresIfNeeded();
+    const doc = options?.queued?.source ?? this.getDocumentById(documentId);
+    if (doc && doc.id !== documentId) throw new Error('OCR document mismatch');
     if (!doc) throw new Error('Документ не знайдено.');
     if (!canAccessVaultDocument(actor, doc, 'ocr') && actor.classId !== 'owner') {
       throw new Error('Запуск OCR-розпізнавання доступний Бухгалтеру, Керівнику або Власнику.');
@@ -3113,6 +3139,24 @@ export class DocumentVaultService {
 
     const shouldApply = Boolean(options?.applyMetadata);
     extracted.appliedToDocument = shouldApply;
+
+    if (options?.queued) {
+      // A title-only fallback is not a successful scan. Let the worker retry.
+      if (extracted.engine !== 'gemini_vision' || extracted.fallbackReason || !buffer) throw new Error('OCR unavailable');
+      const saved = await options.queued.save(ocrText, extracted);
+      if (saved) {
+        const updated = { ...doc, ocrStatus: 'completed' as const, ocrExtracted: extracted, ocrText };
+        const cached = this.getDocumentById(doc.id);
+        if (cached) Object.assign(cached, { ocrStatus: 'completed', ocrExtracted: extracted, ocrText, ocrError: undefined });
+        await this.recordAudit({
+          documentId: doc.id, actor, action: 'ocr_extract', ipAddress,
+          details: 'Пакетне OCR · без застосування реквізитів',
+          persisted: true,
+        });
+        return updated;
+      }
+      return doc;
+    }
 
     doc.ocrStatus = 'completed';
     doc.ocrError = undefined;

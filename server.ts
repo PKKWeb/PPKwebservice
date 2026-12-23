@@ -73,3 +73,17 @@ attachTelegramWebSocket(httpServer, sharedTelegramMtprotoService);
 httpServer.listen(port, '0.0.0.0', () => {
   console.log(`Server listening on port ${port}`);
 });
+
+if (process.env.PPK_OCR_WORKER === '1') {
+  const tick = async () => {
+    let waitMs = 5000;
+    try {
+      if (await apiApp.locals.processVaultJob()) waitMs = 500;
+    } catch {
+      console.warn('[vault] Черга OCR недоступна. Наступна спроба за 30 с.');
+      waitMs = 30000;
+    }
+    if (httpServer.listening) setTimeout(tick, waitMs).unref();
+  };
+  httpServer.once('listening', () => { void tick(); });
+}

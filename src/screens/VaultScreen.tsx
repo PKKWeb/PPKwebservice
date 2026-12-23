@@ -74,6 +74,7 @@ import {
   verifyVaultDocumentOnServer,
 } from '../../security/clientAuth';
 import { MobileHeaderButton } from '../components/Sidebar';
+import { OcrQueue } from '../components/operations/OcrQueue';
 import { useConfirm } from '../components/ConfirmDialog';
 
 interface VaultScreenProps {
@@ -227,6 +228,14 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
 
   const [statusInfo, setStatusInfo] = useState<VaultStatusInfo | null>(null);
   const [docs, setDocs] = useState<VaultDocumentRecord[]>([]);
+  const mergeQueuedOcr = useCallback((completed: VaultDocumentRecord[]) => {
+    const results = new Map(completed.map((doc) => [doc.id, doc]));
+    setDocs((prev) => prev.map((doc) => {
+      const result = results.get(doc.id);
+      return result ? { ...doc, ocrStatus: result.ocrStatus, ocrText: result.ocrText,
+        ocrExtracted: result.ocrExtracted, ocrError: undefined } : doc;
+    }));
+  }, []);
   const [folders, setFolders] = useState<VaultFolderSummary[]>([]);
   const [verifRequests, setVerifRequests] = useState<VaultVerificationRequest[]>([]);
   const [pendingVerifCount, setPendingVerifCount] = useState(0);
@@ -885,7 +894,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             <Sparkles className="w-4 h-4 text-[#E5A924]" />
           </div>
           <div className="text-[16px] font-bold text-[#12141A] dark:text-white tabular-nums">
-            {statusInfo?.ocrCompletedCount ?? docs.filter((d) => d.ocrStatus === 'completed').length}{' '}
+            {docs.filter((d) => d.ocrStatus === 'completed').length}{' '}
             розпізнано
           </div>
           <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9]">
@@ -1363,6 +1372,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
       {/* Main Catalog Table */}
       {viewMode === 'files' && (
       <div className="glass-card rounded-[24px] p-4 overflow-hidden">
+        {ALL_VAULT_CATEGORIES.some((c) => canAccessVaultCategory(actor, c, 'ocr')) && (
+          <OcrQueue key={actor.employeeId} docs={filteredDocs} actor={actor} onCompleted={mergeQueuedOcr} />
+        )}
         {loadError && (
           <div className="mb-3 rounded-[14px] bg-[#FDE8E6] dark:bg-[#D93829]/20 px-4 py-3 text-[13px] text-[#A82419] dark:text-[#FF8C82] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1877,7 +1889,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     onChange={(e) => setUploadRunOcr(e.target.checked)}
                     className="accent-[#004B9B]"
                   />
-                  <span>Запустити OCR-розпізнавання реквізитів та кодів УКТ ЗЕД після завантаження</span>
+                  <span>Запустити OCR одразу після завантаження. Для пакетного OCR зніміть позначку й додайте скани в чергу на вкладці «Файли».</span>
                 </label>
               )}
 

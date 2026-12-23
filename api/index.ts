@@ -1,6 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { attachOperations } from '../db/operations/routes.ts';
 import { createDocsLibRouter } from './docslib.ts';
 import {
   AppSecurityError,
@@ -346,6 +347,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
 
   // Приватна інтерактивна документація (/api/docs/*) із серверною авторизацією та ACL
   app.use(createDocsLibRouter(authService));
+  attachOperations(app, authService, documentVaultService);
 
   // Публічний індикатор статусу ШІ
   app.get('/api/ai/status', statusHandler);

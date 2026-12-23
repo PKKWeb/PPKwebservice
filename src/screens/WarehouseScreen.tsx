@@ -52,6 +52,7 @@ import {
   shouldDragOverCrossColumnMove,
 } from '../utils/kanbanDnd';
 import { checkEventOverTrash, setKanbanDragState } from '../utils/trashDropZone';
+import { Inventory } from '../components/operations/Inventory';
 import { useConfirm } from '../components/ConfirmDialog';
 
 interface WarehouseScreenProps {
@@ -124,9 +125,6 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
   const [recQty, setRecQty] = useState('120');
   const [recSupplier, setRecSupplier] = useState('ТОВ «Пивзавод Південь»');
   const [recAmount, setRecAmount] = useState('4560');
-
-  // Inventory counted map
-  const [countedMap, setCountedMap] = useState<Record<string, string>>({});
 
   const openShipment = shipments.find((s) => s.id === openShipmentId) ?? null;
 
@@ -800,87 +798,8 @@ export const WarehouseScreen: React.FC<WarehouseScreenProps> = ({
         </div>
       )}
 
-      {/* TAB 4: Інвентаризація */}
       {activeTab === 'inventory' && (
-        <div className="glass-card rounded-[24px] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-[18px] font-bold text-[#12141A] dark:text-white">
-                Інвентаризація головного складу
-              </h2>
-              <p className="text-[12.5px] text-[#8A91A3] dark:text-[#A8B7CE]">
-                Звіряйте фактичну наявність по зонах і фіксуйте розбіжності
-              </p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="text-[12px] text-[#8A91A3] dark:text-[#A8B7CE] border-b border-black/5 dark:border-white/10">
-                  <th className="py-3 px-3 font-medium">Товар</th>
-                  <th className="py-3 px-3 font-medium">Зона</th>
-                  <th className="py-3 px-3 font-medium text-right">За системою</th>
-                  <th className="py-3 px-3 font-medium text-right">Фактично</th>
-                  <th className="py-3 px-3 font-medium text-right">Дія</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-black/5 dark:divide-white/10 text-[13.5px] text-[#12141A] dark:text-white">
-                {products.slice(0, 7).map((p) => {
-                  const val = countedMap[p.id] ?? String(p.stockWarehouse);
-                  return (
-                    <tr key={p.id} className="h-[56px]">
-                      <td className="px-3 font-semibold">{p.name}</td>
-                      <td className="px-3 text-[#8A91A3] dark:text-[#A8B7CE]">{p.zone}</td>
-                      <td className="px-3 text-right tabular-nums">
-                        {formatQtyUk(p.stockWarehouse, p.unit)}
-                      </td>
-                      <td className="px-3 text-right">
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={val}
-                          onChange={(e) =>
-                            setCountedMap((prev) => ({ ...prev, [p.id]: e.target.value }))
-                          }
-                          aria-label={`Фактичний залишок ${p.name}`}
-                          className="w-24 h-8 px-2.5 rounded-[10px] bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[#12141A] dark:text-white text-right tabular-nums text-[13px] focus:outline-none"
-                        />
-                      </td>
-                      <td className="px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const actual = Math.max(0, Number(val) || 0);
-                            const delta = Math.round((actual - p.stockWarehouse) * 100) / 100;
-                            const ok = await confirm({
-                              title: `Зафіксувати інвентаризацію «${p.name}»?`,
-                              message:
-                                'Системний залишок на головному складі буде перезаписано фактичним значенням із записом у журнал подій.',
-                              details: [
-                                `За системою: ${formatQtyUk(p.stockWarehouse, p.unit)}`,
-                                `Фактично: ${formatQtyUk(actual, p.unit)}`,
-                                `Відхилення: ${delta > 0 ? '+' : ''}${formatQtyUk(delta, p.unit)}`,
-                              ],
-                              confirmLabel: 'Зафіксувати залишок',
-                              cancelLabel: 'Скасувати',
-                              tone: delta === 0 ? 'primary' : 'warning',
-                              irreversible: true,
-                            });
-                            if (ok) onAdjustInventory(p.id, actual);
-                          }}
-                          className="h-8 px-3 rounded-full bg-[#12141A] dark:bg-white text-white dark:text-[#12141A] text-[12px] font-medium cursor-pointer"
-                        >
-                          Зафіксувати
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <Inventory products={products} onPosted={onAdjustInventory} />
       )}
 
       {/* 480px Right Glass Drawer for Picking List */}
