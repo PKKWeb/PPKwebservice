@@ -6,6 +6,7 @@ import {
   FileText,
   History,
   Play,
+  RotateCcw,
 } from 'lucide-react';
 import {
   buildShiftReport,
@@ -19,6 +20,9 @@ interface ShiftReportTabProps {
   archivedReports: SimShiftReport[];
   onCloseShiftOnly: () => void;
   onStartNextShift: () => void;
+  onRollback?: () => void;
+  showRollback?: boolean;
+  rollingBack?: boolean;
 }
 
 export const ShiftReportTab: React.FC<ShiftReportTabProps> = ({
@@ -26,6 +30,9 @@ export const ShiftReportTab: React.FC<ShiftReportTabProps> = ({
   archivedReports,
   onCloseShiftOnly,
   onStartNextShift,
+  onRollback,
+  showRollback = false,
+  rollingBack = false,
 }) => {
   const liveReport = useMemo(() => buildShiftReport(currentState), [currentState]);
   const allReports = useMemo(
@@ -70,9 +77,21 @@ export const ShiftReportTab: React.FC<ShiftReportTabProps> = ({
               </span>{' '}
               · Тривалість симуляції:{' '}
               <span className="ph-mono tabular-nums font-semibold">
-                {formatDurationClock(selectedReport.elapsedSimSeconds)} / 15:00
+                {selectedReport.testRun
+                  ? `${formatDurationClock(selectedReport.testRun.elapsedSeconds)} / 05:00`
+                  : `${formatDurationClock(selectedReport.elapsedSimSeconds)} / 15:00`}
               </span>
             </p>
+            {selectedReport.testRun && (
+              <p className="mt-2 text-sm font-semibold" role="status">
+                {selectedReport.testRun.status === 'passed' ? 'Перевірку пройдено' :
+                  selectedReport.testRun.status === 'running' ? 'Перевірка триває' :
+                  `Неповний прогін. ${selectedReport.testRun.message}`}
+                {' · '}{selectedReport.metrics.visitsCompleted} візитів
+                {' · '}{selectedReport.testRun.storage === 'postgresql' ? 'Тестова PostgreSQL' :
+                  selectedReport.testRun.storage === 'memory' ? 'У пам’яті браузера' : 'Сховище не підтверджене'}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -87,6 +106,7 @@ export const ShiftReportTab: React.FC<ShiftReportTabProps> = ({
             {selectedReport.shiftId === liveReport.shiftId && liveReport.status === 'active' && (
               <button
                 type="button"
+                disabled={currentState.testRun?.status === 'running'}
                 onClick={onCloseShiftOnly}
                 className="ph-btn-secondary inline-flex items-center gap-2 px-3.5 py-2.5 text-sm whitespace-nowrap"
               >
@@ -96,6 +116,7 @@ export const ShiftReportTab: React.FC<ShiftReportTabProps> = ({
             )}
             <button
               type="button"
+              disabled={currentState.testRun?.status === 'running'}
               onClick={onStartNextShift}
               className="ph-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-sm whitespace-nowrap"
             >
@@ -103,6 +124,17 @@ export const ShiftReportTab: React.FC<ShiftReportTabProps> = ({
               Почати наступну зміну
               <ArrowRight className="h-4 w-4" />
             </button>
+            {showRollback && onRollback && (
+              <button
+                type="button"
+                disabled={rollingBack}
+                onClick={onRollback}
+                className="ph-btn-secondary inline-flex items-center gap-2 px-3.5 py-2.5 text-sm whitespace-nowrap"
+              >
+                <RotateCcw className="h-4 w-4" />
+                {rollingBack ? 'Відкат…' : 'Повернути до запуску бота'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -265,7 +297,7 @@ export const ShiftReportTab: React.FC<ShiftReportTabProps> = ({
                   selectedReport.receipts.map((r) => (
                     <tr key={`${r.receiptNumber}-${r.clock}`}>
                       <td className="ph-mono py-2.5 pr-3 text-xs">
-                        <div className="font-semibold text-[var(--ph-ink)]">{r.receiptNumber}</div>
+                        <div className="font-semibold text-[var(--ph-ink)]" title={r.receiptNumber}>{r.receiptNumber.replace(/^.{36}-NC-/, 'NC-')}</div>
                         <div className="text-[var(--ph-subtle)]">{r.clock}</div>
                       </td>
                       <td className="py-2.5 pr-3 text-xs">
@@ -278,7 +310,7 @@ export const ShiftReportTab: React.FC<ShiftReportTabProps> = ({
                       <td className="ph-mono py-2.5 pr-3 text-xs">
                         <div>{r.paymentMethod === 'CARD' ? 'Картка ПУМБ' : 'Готівка'}</div>
                         {r.invoiceId && (
-                          <div className="text-[var(--ph-subtle)]">{r.invoiceId}</div>
+                          <div className="text-[var(--ph-subtle)]" title={r.invoiceId}>{r.invoiceId.replace(/^.{36}-INV-/, 'INV-')}</div>
                         )}
                       </td>
                       <td className="ph-mono tabular-nums py-2.5 text-right font-semibold">

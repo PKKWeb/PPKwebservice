@@ -873,7 +873,8 @@ export interface VaultEntityLink {
     | 'order'
     | 'license'
     | 'employee'
-    | 'tax_period';
+    | 'tax_period'
+    | 'receipt';
   entityId: string;
   relationRole: 'primary' | 'origin_supplier_invoice' | 'kep_signature' | 'discrepancy_photo';
 }
@@ -960,6 +961,47 @@ export interface VaultStatusInfo {
   stage2PrepReady: boolean;
   ocrAiEnabled: boolean;
   lastError?: string;
+  bucketAutoCreated?: boolean;
+  operationalBucketReady?: boolean;
+  pendingOwnerVerifications?: number;
+  writeSubfolder?: string;
+}
+
+export interface VaultBucketEnsureResult {
+  configured: boolean;
+  wormBucket: string;
+  operationalBucket: string;
+  wormReady: boolean;
+  wormCreated: boolean;
+  operationalReady: boolean;
+  operationalCreated: boolean;
+  syncResult?: VaultSyncR2Result;
+  errors: string[];
+}
+
+export interface VaultVerificationRequest {
+  id: string;
+  documentId: string;
+  docCategory: VaultDocCategory;
+  docSubtype: string;
+  docTitle: string;
+  documentNumber?: string;
+  documentDateIso: string;
+  locationId: VaultLocationId;
+  amountUah?: number;
+  storageKey: string;
+  r2Written: boolean;
+  r2Error?: string;
+  source: 'pos' | 'z_report' | 'transfer' | 'upload' | 'simsales';
+  requestedByEmpId: string;
+  requestedByName: string;
+  requestedByClassId: EmployeeClassId;
+  note?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAtIso: string;
+  resolvedAtIso?: string;
+  resolvedByEmpId?: string;
+  resolvedByName?: string;
 }
 
 export interface DpsBundleChecklistItem {

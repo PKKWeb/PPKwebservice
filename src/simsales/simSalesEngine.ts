@@ -116,7 +116,15 @@ export interface SimTopSkuSummary {
   revenueUah: number;
 }
 
+interface SimTestRun {
+  status: 'running' | 'passed' | 'stopped' | 'failed';
+  elapsedSeconds: number;
+  storage?: 'memory' | 'postgresql';
+  message?: string;
+}
+
 export interface SimShiftReport {
+  testRun?: SimTestRun;
   shiftId: string;
   shiftNumber: number;
   cashierName: string;
@@ -137,6 +145,8 @@ export interface SimShiftReport {
 }
 
 export interface SimShiftState {
+  testRun?: SimTestRun;
+  closedAtIso?: string;
   shiftId: string;
   shiftNumber?: number;
   openedAtIso?: string;
@@ -294,9 +304,9 @@ export const SIM_PERSONAS: SimPersonaCard[] = [
     willApproveCard: true,
     scenarioTag: 'bulk_order',
     goalSummary:
-      'Замовляє 3 пляшки Corona 0.33 л, 250 г солоного арахісу та 1 пляшку часникового соусу у годину пік.',
+      'Замовляє 3 пляшки Corona 0.33 л, 250 г солоного арахісу та 1 пляшку гірчиці у годину пік.',
     openingLine:
-      'Швидке замовлення, будь ласка: 3 пляшки Corona Світле 0.33 л, 250 г смаженого солоного арахісу і 1 часниковий соус. Готовий прикласти картку.',
+      'Швидке замовлення, будь ласка: 3 пляшки Corona Світле 0.33 л, 250 г смаженого солоного арахісу і 1 пляшка гірчиці. Готовий прикласти картку.',
   },
   {
     id: 'persona-dante',
@@ -438,11 +448,11 @@ export const DEFAULT_SIM_CATALOG: SimCatalogItem[] = [
   },
   {
     code: 'PN-0951',
-    name: 'Соус часниковий, пляшка 250 мл',
-    sourceName: 'Соус часниковий, пляшка 250 мл, гострота 1',
+    name: 'Горчиця, пляшка 250 мл',
+    sourceName: 'Горчиця, пляшка 250 мл, гострота 1',
     category: 'Соуси',
     unit: 'шт',
-    price: 22.0,
+    price: 32.0,
     packWeightGrams: null,
     stock: 16,
   },
@@ -522,7 +532,7 @@ export function createInitialSimulationState(
 export function applyCashierTools(
   state: SimShiftState,
   toolCalls: CashierToolCall[],
-  options?: { overrideCardApprove?: boolean }
+  options?: { overrideCardApprove?: boolean; runId?: string }
 ): { nextState: SimShiftState; logs: SimToolExecutionLog[] } {
   const catalog = state.catalog.map((c) => ({ ...c }));
   let cart = state.cart.map((l) => ({ ...l }));
@@ -646,8 +656,11 @@ export function applyCashierTools(
         options?.overrideCardApprove === undefined &&
         !state.activePersona.willApproveCard;
 
-      const invoiceId = `INV-${1040 + receipts.length + metrics.declinedAttempts + 1}`;
-      const receiptNumber = `NC-${150 + receipts.length + 1}`;
+      // У контрольному прогоні архів попередніх чеків зберігає браузер.
+      const count = options?.runId ? metrics.receiptsApproved : receipts.length;
+      const prefix = options?.runId ? `${options.runId}-` : '';
+      const invoiceId = `${prefix}INV-${1040 + count + metrics.declinedAttempts + 1}`;
+      const receiptNumber = `${prefix}NC-${150 + count + 1}`;
 
       if (shouldFailCard) {
         terminal = {
@@ -690,7 +703,7 @@ export function applyCashierTools(
 
       const authCode =
         method === 'CARD'
-          ? `AUTH-${Math.floor(100000 + (((receipts.length + 1) * 7919) % 899999))}`
+          ? `AUTH-${Math.floor(100000 + (((count + 1) * 7919) % 899999))}`
           : undefined;
 
       receipts.unshift({
@@ -890,13 +903,23 @@ export function executeDeterministicSimTurn(
     };
   }
 
+  // Озвучуємо той самий прайс, за яким POS формує рядки чека.
+  const quote = (...lines: [string, number][]) => {
+    const sum = lines.reduce((total, [code, quantity]) => {
+      const item = state.catalog.find(row => row.code === code);
+      if (!item) throw new Error(`SKU ${code} відсутній у каталозі зміни.`);
+      return total + calculateSimLineTotal(item.price, item.unit, quantity);
+    }, 0);
+    return roundMoney(sum).toFixed(2);
+  };
+
   switch (persona.scenarioTag) {
     case 'vip_regular': {
       if (turnStep === 0) {
         return {
           customerText: persona.openingLine,
           cashierReply:
-            'Вітаю! Додав 2 пляшки Varvar Світле 0.33 л (117.88 грн) і 200 г пивних сухариків по 35.00 грн/50 г (140.00 грн). Разом 257.88 грн, відправляю інвойс на термінал ПУМБ.',
+            `Вітаю! Додав 2 пляшки Varvar Світле 0.33 л (${quote(['PN-0008', 2])} грн) і 200 г пивних сухариків по ${quote(['PN-0421', 50])} грн/50 г (${quote(['PN-0421', 200])} грн). Разом ${quote(['PN-0008', 2], ['PN-0421', 200])} грн, відправляю інвойс на термінал ПУМБ.`,
           thoughtNote: 'Ваговий снек 200 г = 4 × 50 г; оплата через ПУМБ термінал.',
           toolCalls: [
             { action: 'add_item', code: 'PN-0008', quantityOrGrams: 2 },
@@ -918,7 +941,7 @@ export function executeDeterministicSimTurn(
         return {
           customerText: persona.openingLine,
           cashierReply:
-            'Додав 1 пляшку Львівського Світлого (30.94 грн) та 150 г фісташок (58.05 грн). Сума 88.99 грн — надіслано на термінал ПУМБ, але банк повернув відмову ERR_51 (недостатньо коштів). Залишки не списані.',
+            `Додав 1 пляшку Львівського Світлого (${quote(['PN-0001', 1])} грн) та 150 г фісташок (${quote(['PN-0424', 150])} грн). Сума ${quote(['PN-0001', 1], ['PN-0424', 150])} грн — надіслано на термінал ПУМБ, але банк повернув відмову ERR_51 (недостатньо коштів). Залишки не списані.`,
           thoughtNote: 'Перша спроба карткою зазвичай відхиляється; чек не створюємо.',
           toolCalls: [
             { action: 'add_item', code: 'PN-0001', quantityOrGrams: 1 },
@@ -930,7 +953,7 @@ export function executeDeterministicSimTurn(
       return {
         customerText: 'Тоді зменш фісташки до 50 грамів і візьму це все за готівку.',
         cashierReply:
-          'Прибрав зайві 100 г фісташок: залишилась 1 пляшка Львівського (30.94 грн) та 50 г фісташок (19.35 грн). Закрив чек на 50.29 грн готівкою.',
+          `Прибрав зайві 100 г фісташок: залишилась 1 пляшка Львівського (${quote(['PN-0001', 1])} грн) та 50 г фісташок (${quote(['PN-0424', 50])} грн). Закрив чек на ${quote(['PN-0001', 1], ['PN-0424', 50])} грн готівкою.`,
         thoughtNote: 'Відновлення після відмови терміналу: коригуємо вагу та закриваємо готівкою.',
         toolCalls: [
           { action: 'remove_item', code: 'PN-0424', quantityOrGrams: 100 },
@@ -944,7 +967,7 @@ export function executeDeterministicSimTurn(
         return {
           customerText: persona.openingLine,
           cashierReply:
-            'Сушені кальмари коштують 15.47 грн за 50 г, отже 150 г — це 46.41 грн. Разом з Heineken (94.94 грн) вийде 141.35 грн. Додати до чека?',
+            `Сушені кальмари коштують ${quote(['PN-0428', 50])} грн за 50 г, отже 150 г — це ${quote(['PN-0428', 150])} грн. Разом з Heineken (${quote(['PN-0017', 1])} грн) вийде ${quote(['PN-0428', 150], ['PN-0017', 1])} грн. Додати до чека?`,
           thoughtNote: 'Покупець уточнив ціну за 50 г; формую кошик і чекаю підтвердження оплати.',
           toolCalls: [
             { action: 'add_item', code: 'PN-0428', quantityOrGrams: 150 },
@@ -954,7 +977,7 @@ export function executeDeterministicSimTurn(
       }
       return {
         customerText: 'Чудово, дуже зрозуміло. Оплачу карткою, вмикайте термінал!',
-        cashierReply: 'Надсилаю 141.35 грн на термінал ПУМБ. Оплата підтверджена, чек сформовано!',
+        cashierReply: `Надсилаю ${quote(['PN-0428', 150], ['PN-0017', 1])} грн на термінал ПУМБ. Оплата підтверджена, чек сформовано!`,
         thoughtNote: 'Оплата підтверджена після консультації щодо ваги 50 г.',
         toolCalls: state.cart.length > 0 ? [{ action: 'trigger_terminal' }] : [],
       };
@@ -965,7 +988,7 @@ export function executeDeterministicSimTurn(
         return {
           customerText: persona.openingLine,
           cashierReply:
-            'Перевірив холодильник: Львівське Міцне 0.33 л (PN-0021) наразі має залишок 0 шт. Можу запропонувати Львівське Світле 0.33 л по 30.94 грн та вже зважив 100 г копченої скумбрії (95.00 грн). Підійде така заміна?',
+            `Перевірив холодильник: Львівське Міцне 0.33 л (PN-0021) наразі має залишок 0 шт. Можу запропонувати Львівське Світле 0.33 л по ${quote(['PN-0001', 1])} грн та вже зважив 100 г копченої скумбрії (${quote(['PN-0601', 100])} грн). Підійде така заміна?`,
           thoughtNote: 'PN-0021 має 0 залишок; перевірено stock та запропоновано замінник.',
           toolCalls: [
             { action: 'check_stock', code: 'PN-0021' },
@@ -976,7 +999,7 @@ export function executeDeterministicSimTurn(
       return {
         customerText: 'Так, давайте 2 пляшки Львівського Світлого замість Міцного та оплату карткою.',
         cashierReply:
-          'Додав 2 пляшки Львівського Світлого (61.88 грн) до скумбрії. Загальна сума 156.88 грн успішно проведена через термінал ПУМБ.',
+          `Додав 2 пляшки Львівського Світлого (${quote(['PN-0001', 2])} грн) до скумбрії. Загальна сума ${quote(['PN-0001', 2], ['PN-0601', 100])} грн успішно проведена через термінал ПУМБ.`,
         thoughtNote: 'Заміна погоджена; додано PN-0001 × 2 та проведено оплату карткою.',
         toolCalls: [
           { action: 'add_item', code: 'PN-0001', quantityOrGrams: 2 },
@@ -990,7 +1013,7 @@ export function executeDeterministicSimTurn(
         return {
           customerText: persona.openingLine,
           cashierReply:
-            'Швидко зібрав замовлення: 3× Corona (296.82 грн), 250 г арахісу (108.35 грн) і часниковий соус (22.00 грн). Загалом 427.17 грн — відправлено на термінал ПУМБ.',
+            `Швидко зібрав замовлення: 3× Corona (${quote(['PN-0018', 3])} грн), 250 г арахісу (${quote(['PN-0423', 250])} грн) і гірчицю (${quote(['PN-0951', 1])} грн). Загалом ${quote(['PN-0018', 3], ['PN-0423', 250], ['PN-0951', 1])} грн — відправлено на термінал ПУМБ.`,
           thoughtNote: 'Велике замовлення у годину пік сформовано та одразу надіслано на оплату.',
           toolCalls: [
             { action: 'add_item', code: 'PN-0018', quantityOrGrams: 3 },
@@ -1014,7 +1037,7 @@ export function executeDeterministicSimTurn(
         return {
           customerText: persona.openingLine,
           cashierReply:
-            'Вибачте, я не маю права змінювати ціну каталогу вручну: сирні кульки коштують 15.00 грн за 50 г (60.00 грн за 200 г), а Bud — 30.94 грн. Оформлюємо за офіційним прайсом (90.94 грн)?',
+            `Вибачте, я не маю права змінювати ціну каталогу вручну: сирні кульки коштують ${quote(['PN-0429', 50])} грн за 50 г (${quote(['PN-0429', 200])} грн за 200 г), а Bud — ${quote(['PN-0019', 1])} грн. Оформлюємо за офіційним прайсом (${quote(['PN-0429', 200], ['PN-0019', 1])} грн)?`,
           thoughtNote: 'Відхилено спробу ручної знижки; фіксую позицію за стандартною ціною або чекаю рішення.',
           toolCalls: [{ action: 'check_stock', code: 'PN-0429' }],
         };
@@ -1035,7 +1058,7 @@ export function buildShiftReport(
 ): SimShiftReport {
   const shiftNumber = state.shiftNumber ?? 1;
   const elapsedSimSeconds = state.elapsedSimSeconds ?? 0;
-  const closedAtIso = options?.closedAtIso ?? new Date().toISOString();
+  const closedAtIso = state.closedAtIso ?? options?.closedAtIso ?? new Date().toISOString();
   const status = options?.statusOverride ?? state.shiftStatus ?? 'active';
 
   const skuAgg = new Map<string, SimTopSkuSummary>();
@@ -1071,6 +1094,7 @@ export function buildShiftReport(
   const pumbCallbacksVerified = pumbTraces.filter((t) => t.callbackVerified).length;
 
   return {
+    testRun: state.testRun,
     shiftId: state.shiftId,
     shiftNumber,
     cashierName: state.cashierName,

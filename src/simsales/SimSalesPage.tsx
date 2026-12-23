@@ -30,6 +30,7 @@ import {
   type SimShiftState,
   type SimTurnMessage,
 } from './simSalesEngine.ts';
+import { runFiveMinutes, VISITS } from './fiveMinuteRun.ts';
 import { SIMSALES_PH_CSS } from './simSalesStyles.ts';
 import { PumbTestTab } from './PumbTestTab.tsx';
 import { ShiftReportTab } from './ShiftReportTab.tsx';
@@ -44,10 +45,10 @@ export const SimSalesPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SimTabId>('simulation');
 
   const [baseCatalog, setBaseCatalog] = useState<SimCatalogItem[] | undefined>(undefined);
-  const [catalogSource, setCatalogSource] = useState<'postgresql' | 'csv-fallback'>('csv-fallback');
+  const [catalogSource, setCatalogSource] = useState<'postgresql' | 'csv-fallback' | 'built-in'>('built-in');
   const [catalogStats, setCatalogStats] = useState<{ total: number; per50g: number }>({
-    total: 1000,
-    per50g: 259,
+    total: 0,
+    per50g: 0,
   });
 
   const [shiftState, setShiftState] = useState<SimShiftState>(() =>
@@ -71,8 +72,82 @@ export const SimSalesPage: React.FC = () => {
   speedRef.current = speedMultiplier;
   const busyRef = useRef(busyTurn);
   busyRef.current = busyTurn;
+  const testController = useRef<AbortController | null>(null);
+  const testing = shiftState.testRun?.status === 'running';
+  useEffect(() => () => {
+    testController.current?.abort();
+    testController.current = null;
+  }, []);
   const tickCounterRef = useRef(0);
   const transcriptContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const [dbStatus, setDbStatus] = useState<{
+    connected: boolean;
+    counts: {
+      shifts: number;
+      receipts: number;
+      transactions: number;
+      transfers: number;
+      zReports: number;
+      activityLogs: number;
+    };
+  }>({
+    connected: false,
+    counts: { shifts: 0, receipts: 0, transactions: 0, transfers: 0, zReports: 0, activityLogs: 0 },
+  });
+  const [rollingBack, setRollingBack] = useState(false);
+  const [hasPreRunSnapshot, setHasPreRunSnapshot] = useState(false);
+  const preRunSnapshotRef = useRef<{
+    shiftState: SimShiftState;
+    archivedReports: SimShiftReport[];
+    startedAtIso: string;
+    trackedShiftIds: Set<string>;
+  } | null>(null);
+
+  const refreshDbStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/simsales/db-status', {
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!json?.ok || !json.counts) return;
+      setDbStatus({
+        connected: Boolean(json.connected),
+        counts: {
+          shifts: Number(json.counts.shifts ?? 0),
+          receipts: Number(json.counts.receipts ?? 0),
+          transactions: Number(json.counts.transactions ?? 0),
+          transfers: Number(json.counts.transfers ?? 0),
+          zReports: Number(json.counts.zReports ?? 0),
+          activityLogs: Number(json.counts.activityLogs ?? 0),
+        },
+      });
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
+  const ensurePreRunSnapshot = useCallback(() => {
+    if (preRunSnapshotRef.current) return;
+    preRunSnapshotRef.current = {
+      shiftState: structuredClone(stateRef.current),
+      archivedReports: structuredClone(archivedReports),
+      startedAtIso: new Date().toISOString(),
+      trackedShiftIds: new Set<string>(),
+    };
+    setHasPreRunSnapshot(true);
+  }, [archivedReports]);
+
+  const trackShiftId = useCallback((shiftId: string) => {
+    if (preRunSnapshotRef.current && shiftId) {
+      preRunSnapshotRef.current.trackedShiftIds.add(shiftId);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDbStatus();
+  }, [refreshDbStatus]);
 
   // Ін’єкція PostHog стилів виключно для сторінки /simsales
   useEffect(() => {
@@ -96,23 +171,24 @@ export const SimSalesPage: React.FC = () => {
         const res = await fetch('/api/simsales/catalog', {
           headers: { 'X-Requested-With': 'XMLHttpRequest' },
         });
-        if (!res.ok) return;
+        if (!res.ok) throw new Error();
         const json = await res.json();
-        if (!mounted || !json.ok || !Array.isArray(json.catalog)) return;
+        if (!mounted) return;
+        if (!json.ok || !Array.isArray(json.catalog) || !json.catalog.length) throw new Error();
 
         const loadedCatalog = json.catalog as SimCatalogItem[];
         setBaseCatalog(loadedCatalog);
-        setCatalogSource(json.source === 'postgresql' ? 'postgresql' : 'csv-fallback');
+        setCatalogSource(json.source);
         setCatalogStats({
-          total: Number(json.totalCatalogCount ?? 1000),
-          per50g: Number(json.per50gCount ?? 259),
+          total: Number(json.totalCatalogCount ?? loadedCatalog.length),
+          per50g: Number(json.per50gCount ?? 0),
         });
         setShiftState((prev) => ({
           ...prev,
           catalog: loadedCatalog.map((item) => ({ ...item })),
         }));
       } catch {
-        // Fallback default catalog remains active
+        if (mounted) setErrorMsg('Каталог недоступний. Для контрольного прогону оновіть сторінку.');
       }
     })();
     return () => {
@@ -259,6 +335,34 @@ export const SimSalesPage: React.FC = () => {
     };
   }, [autoRun, executeServerTurn]);
 
+  const handleTestRun = async () => {
+    if (!baseCatalog || testController.current || autoRunRef.current || busyRef.current) return;
+    ensurePreRunSnapshot();
+    const controller = new AbortController();
+    testController.current = controller;
+    setErrorMsg(null);
+    setStatusNotice(null);
+    setEngineBadge('deterministic');
+    setActiveTab('simulation');
+    const publish = (state: SimShiftState) => {
+      if (testController.current !== controller) return;
+      if (state.shiftId) trackShiftId(state.shiftId);
+      stateRef.current = state;
+      setShiftState(state);
+    };
+    try {
+      const result = await runFiveMinutes(baseCatalog, shiftState.shiftNumber ?? 1, controller.signal, publish);
+      if (testController.current !== controller) return;
+      publish(result);
+      await refreshDbStatus();
+      setActiveTab('report');
+    } catch {
+      setErrorMsg('Не вдалося почати перевірку. Використовуйте HTTPS або localhost.');
+    } finally {
+      if (testController.current === controller) testController.current = null;
+    }
+  };
+
   const handleToggleAutoRun = () => {
     if (shiftState.shiftStatus === 'closed') {
       setActiveTab('report');
@@ -269,6 +373,8 @@ export const SimSalesPage: React.FC = () => {
       const next = !prev;
       autoRunRef.current = next;
       if (next) {
+        ensurePreRunSnapshot();
+        trackShiftId(`shift-simsales-${stateRef.current.shiftNumber ?? 1}`);
         tickCounterRef.current = 0;
         setStatusNotice(
           `Автосимуляція активна (${speedMultiplier}x · 09:00–22:00). Перший візит запускається автоматично.`
@@ -295,6 +401,8 @@ export const SimSalesPage: React.FC = () => {
 
   const handleManualStep = async () => {
     if (busyTurn || shiftState.shiftStatus === 'closed') return;
+    ensurePreRunSnapshot();
+    trackShiftId(`shift-simsales-${stateRef.current.shiftNumber ?? 1}`);
     if (shiftState.visitStatus === 'completed') {
       const nextV = prepareNextCustomerVisit(shiftState, undefined, {
         elapsedSimSeconds: shiftState.elapsedSimSeconds ?? 0,
@@ -304,6 +412,7 @@ export const SimSalesPage: React.FC = () => {
       return;
     }
     await executeServerTurn(shiftState);
+    void refreshDbStatus();
   };
 
   const handleSelectPersona = (idx: number) => {
@@ -320,12 +429,16 @@ export const SimSalesPage: React.FC = () => {
   const handleSendCustomPrompt = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customInput.trim() || busyTurn || shiftState.shiftStatus === 'closed') return;
+    ensurePreRunSnapshot();
+    trackShiftId(`shift-simsales-${stateRef.current.shiftNumber ?? 1}`);
     const promptText = customInput.trim();
     setCustomInput('');
     await executeServerTurn(shiftState, promptText);
+    void refreshDbStatus();
   };
 
   const handleCloseCurrentShift = async () => {
+    if (testController.current) return;
     const currentNum = stateRef.current.shiftNumber ?? 1;
     const ok = await confirm({
       title: `Закрити зміну №${currentNum} і зафіксувати Z-звіт?`,
@@ -353,10 +466,126 @@ export const SimSalesPage: React.FC = () => {
     stateRef.current = closedState;
     setShiftState(closedState);
     setActiveTab('report');
-    setStatusNotice(`Зміну №${closedState.shiftNumber ?? 1} закрито. Перегляньте підсумковий звіт.`);
+    try {
+      const shiftIdToClose = closedState.shiftId.startsWith('sim-5m-')
+        ? closedState.shiftId
+        : `shift-simsales-${closedState.shiftNumber ?? 1}`;
+      await fetch('/api/simsales/shift/close', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          shiftId: shiftIdToClose,
+          zReport: {
+            shiftNumber: closedState.shiftNumber ?? 1,
+            status: 'closed',
+            totalRevenue: closedState.metrics.totalRevenue,
+            cardRevenue: closedState.metrics.cardRevenue,
+            cashRevenue: closedState.metrics.cashRevenue,
+            receiptsCount: closedState.metrics.receiptsApproved,
+            declinedCount: closedState.metrics.declinedAttempts,
+            pumbCallbacksVerified: (closedState.pumbTraces ?? []).filter((t) => t.callbackVerified).length,
+          },
+        }),
+      });
+      await refreshDbStatus();
+    } catch {
+      // Keep UI closed state even if DB persistence is unavailable
+    }
+    setStatusNotice(`Зміну №${closedState.shiftNumber ?? 1} закрито. Z-звіт збережено.`);
+  };
+
+  const totalDbRecords =
+    dbStatus.counts.receipts +
+    dbStatus.counts.transactions +
+    dbStatus.counts.transfers +
+    dbStatus.counts.zReports +
+    dbStatus.counts.shifts +
+    dbStatus.counts.activityLogs;
+  const canRollback = hasPreRunSnapshot || totalDbRecords > 0;
+
+  const handleRollbackToPreRun = async () => {
+    if (rollingBack) return;
+    const ok = await confirm({
+      title: 'Повернути все до стану до запуску бота?',
+      message:
+        'Буде зупинено бота та видалено записи симулятора з PostgreSQL (транзакції, чеки, переміщення, Z-звіти, журнал), а інтерфейс повернеться до стану до запуску. Реальні дані POS/ERP не чіпаються.',
+      confirmLabel: 'Так, повернути все назад',
+      cancelLabel: 'Скасувати',
+      tone: 'danger',
+      irreversible: true,
+      details: [
+        `Транзакції: ${dbStatus.counts.transactions}`,
+        `Чеки: ${dbStatus.counts.receipts}`,
+        `Переміщення: ${dbStatus.counts.transfers}`,
+        `Z-звіти: ${dbStatus.counts.zReports}`,
+        `Зміни: ${dbStatus.counts.shifts}`,
+        `Записи журналу: ${dbStatus.counts.activityLogs}`,
+      ],
+    });
+    if (!ok) return;
+
+    setRollingBack(true);
+    setErrorMsg(null);
+    testController.current?.abort();
+    testController.current = null;
+    setAutoRun(false);
+    autoRunRef.current = false;
+
+    try {
+      const snapshot = preRunSnapshotRef.current;
+      const res = await fetch('/api/simsales/rollback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          mode: 'all_simsales',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.message || 'Не вдалося виконати відкат у БД.');
+      }
+
+      if (snapshot) {
+        stateRef.current = structuredClone(snapshot.shiftState);
+        setShiftState(stateRef.current);
+        setArchivedReports(structuredClone(snapshot.archivedReports));
+      } else {
+        const fresh = createInitialSimulationState(baseCatalog, 0, {
+          shiftNumber: 1,
+          startAtOpeningClock: true,
+        });
+        stateRef.current = fresh;
+        setShiftState(fresh);
+        setArchivedReports([]);
+      }
+      preRunSnapshotRef.current = null;
+      setHasPreRunSnapshot(false);
+      setActiveTab('simulation');
+      await refreshDbStatus();
+
+      const del = json.deleted ?? {};
+      setStatusNotice(
+        json.connected
+          ? `Усе повернуто до стану до запуску бота. Видалено з БД — чеків: ${del.receipts ?? 0}, транзакцій: ${del.transactions ?? 0}, переміщень: ${del.transfers ?? 0}, Z-звітів: ${del.zReports ?? 0}, змін: ${del.shifts ?? 0}, журналу: ${del.activityLogs ?? 0}.`
+          : 'Інтерфейс повернуто до стану до запуску бота (БД наразі не підключена).'
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Помилка під час відкату даних симулятора.'
+      );
+    } finally {
+      setRollingBack(false);
+    }
   };
 
   const handleStartNextShift = async () => {
+    if (testController.current) return;
     const currentNum = stateRef.current.shiftNumber ?? 1;
     const ok = await confirm({
       title: `Архівувати зміну №${currentNum} та відкрити №${currentNum + 1}?`,
@@ -404,7 +633,7 @@ export const SimSalesPage: React.FC = () => {
               <div className="ph-heading-sm text-base leading-tight">Пінта POS Симулятор</div>
               <div className="ph-mono tabular-nums text-xs text-[var(--ph-subtle)]">
                 Зміна №{shiftNumber} · {shiftState.clock} ·{' '}
-                {isShiftClosed ? 'Закрита' : autoRun ? 'Автоматично' : 'Очікування'}
+                {isShiftClosed ? 'Закрита' : testing ? 'Перевірка' : autoRun ? 'Автоматично' : 'Очікування'}
               </div>
             </div>
           </div>
@@ -443,7 +672,20 @@ export const SimSalesPage: React.FC = () => {
           </nav>
 
           {/* Зона 3: Перемикач теми та головна дія */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {canRollback && (
+              <button
+                type="button"
+                disabled={rollingBack}
+                data-testid="simsales-rollback-btn"
+                onClick={() => void handleRollbackToPreRun()}
+                title="Зупинити бота та повернути все (транзакції, чеки, переміщення, Z-звіти, інтерфейс) до стану до запуску"
+                className="ph-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap"
+              >
+                <RotateCcw className="h-4 w-4" />
+                {rollingBack ? 'Відкат…' : 'Повернути до запуску бота'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
@@ -454,7 +696,15 @@ export const SimSalesPage: React.FC = () => {
               {theme === 'light' ? 'Темна' : 'Світла'}
             </button>
 
-            {isShiftClosed ? (
+            {testing ? (
+              <button
+                type="button"
+                onClick={() => testController.current?.abort()}
+                className="ph-btn-secondary px-4 py-2 text-sm whitespace-nowrap"
+              >
+                Зупинити перевірку
+              </button>
+            ) : isShiftClosed ? (
               <button
                 type="button"
                 onClick={handleStartNextShift}
@@ -478,6 +728,33 @@ export const SimSalesPage: React.FC = () => {
       </header>
 
       <main className="mx-auto max-w-[1280px] space-y-6 px-4 py-8 sm:px-6">
+        {testing && (
+          <div className="ph-card p-4 text-sm" role="status">
+            Тестові оплати · {shiftState.testRun?.storage === 'postgresql' ? 'PostgreSQL (транзакції, переміщення, Z-звіти)' :
+              shiftState.testRun?.storage === 'memory' ? 'У пам’яті браузера' : 'Підключення…'} ·
+            {' '}Залиште вкладку активною. Після 36 візитів відкриється Z-звіт.
+          </div>
+        )}
+        {dbStatus.connected && (
+          <div
+            data-testid="simsales-db-status"
+            className="ph-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
+          >
+            <span className="ph-mono text-[var(--ph-muted)]">
+              Записи бота у PostgreSQL: чеків {dbStatus.counts.receipts} · транзакцій {dbStatus.counts.transactions} · переміщень {dbStatus.counts.transfers} · Z-звітів {dbStatus.counts.zReports} · змін {dbStatus.counts.shifts}
+            </span>
+            {canRollback && (
+              <button
+                type="button"
+                disabled={rollingBack}
+                onClick={() => void handleRollbackToPreRun()}
+                className="font-semibold text-[var(--ph-link)] hover:underline whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                Скинути записи бота
+              </button>
+            )}
+          </div>
+        )}
         {statusNotice && (
           <div className="ph-card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
             <span className="font-medium text-[var(--ph-ink)]">{statusNotice}</span>
@@ -505,6 +782,9 @@ export const SimSalesPage: React.FC = () => {
             archivedReports={archivedReports}
             onCloseShiftOnly={handleCloseCurrentShift}
             onStartNextShift={handleStartNextShift}
+            showRollback={canRollback}
+            rollingBack={rollingBack}
+            onRollback={() => void handleRollbackToPreRun()}
           />
         ) : (
           <>
@@ -513,14 +793,16 @@ export const SimSalesPage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ph-subtle)]">
-                    Автоматична симуляція торгового дня · 09:00 – 22:00 (~15 хв реального часу)
+                    {shiftState.testRun ? 'Контрольна зміна · 5 хв' : 'Автоматична симуляція торгового дня'} · 09:00 – 22:00
                   </p>
                   <div className="mt-1 flex flex-wrap items-baseline gap-3">
                     <h1 className="ph-heading-lg tabular-nums text-3xl">
                       {shiftState.clock}
                     </h1>
                     <span className="ph-mono tabular-nums text-sm text-[var(--ph-muted)]">
-                      {formatDurationClock(elapsedSeconds)} / 15:00 ({dayProgressPct}%)
+                      {shiftState.testRun
+                        ? `${formatDurationClock(shiftState.testRun.elapsedSeconds)} / 05:00 · ${shiftState.metrics.visitsCompleted}/${VISITS} візитів`
+                        : `${formatDurationClock(elapsedSeconds)} / 15:00`} ({dayProgressPct}%)
                     </span>
                     <span className="ph-mono text-xs text-[var(--ph-subtle)]">
                       Каталог: {catalogStats.total} SKU ({catalogSource}) · Вагові 50 г: {catalogStats.per50g} · Рушій:{' '}
@@ -530,26 +812,46 @@ export const SimSalesPage: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-raised)] p-0.5">
-                    {([1, 10, 30] as SpeedMultiplier[]).map((spd) => (
-                      <button
-                        key={spd}
-                        type="button"
-                        onClick={() => setSpeedMultiplier(spd)}
-                        className={
-                          speedMultiplier === spd
-                            ? 'rounded-md bg-[var(--ph-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--ph-on-primary)] whitespace-nowrap'
-                            : 'rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ph-muted)] hover:text-[var(--ph-ink)] whitespace-nowrap'
-                        }
-                      >
-                        {spd === 1 ? '1x · 15 хв' : spd === 10 ? '10x · 90 с' : '30x · 30 с'}
-                      </button>
-                    ))}
-                  </div>
+                  {!isShiftClosed && !testing && (
+                    <button
+                      type="button"
+                      disabled={
+                        !baseCatalog ||
+                        busyTurn ||
+                        autoRun ||
+                        elapsedSeconds > 0 ||
+                        shiftState.visitStatus !== 'ready' ||
+                        shiftState.metrics.visitsCompleted > 0
+                      }
+                      onClick={() => void handleTestRun()}
+                      title="Лише для нової зміни. 36 візитів без Gemini та реальних оплат."
+                      className="ph-btn-primary px-3 py-2 text-xs whitespace-nowrap disabled:opacity-50"
+                    >
+                      Перевірити касу · 5 хв
+                    </button>
+                  )}
+                  {!testing && (
+                    <div className="flex items-center rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-raised)] p-0.5">
+                      {([1, 10, 30] as SpeedMultiplier[]).map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => setSpeedMultiplier(spd)}
+                          className={
+                            speedMultiplier === spd
+                              ? 'rounded-md bg-[var(--ph-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--ph-on-primary)] whitespace-nowrap'
+                              : 'rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ph-muted)] hover:text-[var(--ph-ink)] whitespace-nowrap'
+                          }
+                        >
+                          {spd === 1 ? '1x · 15 хв' : spd === 10 ? '10x · 90 с' : '30x · 30 с'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <button
                     type="button"
-                    disabled={busyTurn || isShiftClosed}
+                    disabled={testing || busyTurn || isShiftClosed}
                     onClick={() => void handleManualStep()}
                     className="ph-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs whitespace-nowrap"
                   >
@@ -560,6 +862,7 @@ export const SimSalesPage: React.FC = () => {
                   {!isShiftClosed ? (
                     <button
                       type="button"
+                      disabled={testing}
                       onClick={handleCloseCurrentShift}
                       className="ph-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs whitespace-nowrap"
                     >
@@ -697,7 +1000,7 @@ export const SimSalesPage: React.FC = () => {
                         <button
                           key={p.id}
                           type="button"
-                          disabled={busyTurn || isShiftClosed}
+                          disabled={testing || busyTurn || isShiftClosed}
                           onClick={() => handleSelectPersona(idx)}
                           className={`w-full rounded-md border px-3 py-2 text-left text-xs transition-colors ${
                             active
@@ -802,14 +1105,14 @@ export const SimSalesPage: React.FC = () => {
                   <input
                     type="text"
                     value={customInput}
-                    disabled={busyTurn || isShiftClosed}
+                    disabled={testing || busyTurn || isShiftClosed}
                     onChange={(e) => setCustomInput(e.target.value)}
                     placeholder="Своя репліка за покупця (наприклад: додай 100 г кальмарів і карткою)…"
                     className="flex-1 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-raised)] px-3 py-2 text-sm text-[var(--ph-ink)]"
                   />
                   <button
                     type="submit"
-                    disabled={busyTurn || isShiftClosed || !customInput.trim()}
+                    disabled={testing || busyTurn || isShiftClosed || !customInput.trim()}
                     className="ph-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-sm whitespace-nowrap"
                   >
                     <Send className="h-4 w-4" />

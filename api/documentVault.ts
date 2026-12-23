@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import {
+  CreateBucketCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
@@ -54,6 +55,7 @@ import type {
   StoreTransfer,
   VaultAuditAction,
   VaultAuditLogEntry,
+  VaultBucketEnsureResult,
   VaultDocCategory,
   VaultDocumentRecord,
   VaultFolderSummary,
@@ -61,6 +63,7 @@ import type {
   VaultOcrExtractedData,
   VaultStatusInfo,
   VaultSyncR2Result,
+  VaultVerificationRequest,
   VaultVerificationStatus,
   ZReportRecord,
 } from '../src/types/crm.ts';
@@ -146,6 +149,36 @@ const ALLOWED_FOLDER_PREFIXES = new Set(VAULT_FOLDER_REGISTRY.map((f) => f.folde
 export function getFolderPrefixFromStorageKey(storageKey: string): string {
   const firstSeg = String(storageKey || '').split('/')[0] ?? '';
   return ALLOWED_FOLDER_PREFIXES.has(firstSeg) ? firstSeg : '10_exports_and_templates';
+}
+
+/**
+ * Active subfolder inside every top-level R2 folder (default: "test").
+ * Set R2_WRITE_SUBFOLDER="" or "prod" / "root" / "none" to write directly into folder roots.
+ */
+export function resolveVaultWriteSubfolder(): string {
+  const raw = (process.env.R2_WRITE_SUBFOLDER ?? 'test').trim();
+  if (!raw || raw.toLowerCase() === 'none' || raw.toLowerCase() === 'root' || raw.toLowerCase() === 'prod') {
+    return '';
+  }
+  const clean = raw.replace(/[^a-zA-Z0-9_-]+/g, '').toLowerCase();
+  return clean || 'test';
+}
+
+export function applyVaultWriteSubfolder(storageKey: string, subfolder = resolveVaultWriteSubfolder()): string {
+  const cleanKey = String(storageKey || '').replace(/^\/+/, '');
+  if (!subfolder) return cleanKey;
+  const slashIdx = cleanKey.indexOf('/');
+  if (slashIdx <= 0) return cleanKey;
+  const prefix = cleanKey.slice(0, slashIdx);
+  const rest = cleanKey.slice(slashIdx + 1);
+  if (rest === subfolder || rest.startsWith(`${subfolder}/`)) {
+    return cleanKey;
+  }
+  return `${prefix}/${subfolder}/${rest}`;
+}
+
+export function getFolderWritePrefix(folderPrefix: string, subfolder = resolveVaultWriteSubfolder()): string {
+  return subfolder ? `${folderPrefix}/${subfolder}` : folderPrefix;
 }
 
 // Precomputed CRC32 table for standard ZIP archives
@@ -534,6 +567,69 @@ ${itemsXml}
   return Buffer.from(xml, 'utf8');
 }
 
+export interface ArchiveSaleReceiptInput {
+  receiptId: string;
+  receiptNumber: string;
+  outlet: string;
+  fopRnokpp?: string;
+  dateIso?: string;
+  createdAtIso?: string;
+  paymentMethod: string;
+  totalAmount: number;
+  invoiceId?: string | null;
+  authCode?: string | null;
+  counterparty?: string;
+  source: 'pos' | 'simsales';
+  items: Array<{
+    code?: string;
+    name: string;
+    unit: string;
+    unitPrice: number;
+    quantity: number;
+    lineTotal: number;
+  }>;
+}
+
+export function buildSaleReceiptXml(sale: ArchiveSaleReceiptInput, fopRnokpp: string): Buffer {
+  const dateIso = sale.dateIso || (sale.createdAtIso ? sale.createdAtIso.slice(0, 10) : new Date().toISOString().slice(0, 10));
+  const createdAt = sale.createdAtIso || new Date().toISOString();
+  const itemsXml = sale.items
+    .map(
+      (it) => `    <Item>
+      <Code>${escapeXml(it.code ?? '')}</Code>
+      <Name>${escapeXml(it.name)}</Name>
+      <Unit>${escapeXml(it.unit)}</Unit>
+      <UnitPrice>${Number(it.unitPrice || 0).toFixed(2)}</UnitPrice>
+      <Quantity>${Number(it.quantity || 0)}</Quantity>
+      <LineTotal>${Number(it.lineTotal || 0).toFixed(2)}</LineTotal>
+    </Item>`
+    )
+    .join('\n');
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<FiscalSaleReceipt schema="PINTA-SALE-R2-2026">
+  <Header>
+    <ReceiptId>${escapeXml(sale.receiptId)}</ReceiptId>
+    <ReceiptNumber>${escapeXml(sale.receiptNumber)}</ReceiptNumber>
+    <Source>${escapeXml(sale.source)}</Source>
+    <FopRnokpp>${escapeXml(fopRnokpp)}</FopRnokpp>
+    <Outlet>${escapeXml(sale.outlet)}</Outlet>
+    <Date>${escapeXml(dateIso)}</Date>
+    <CreatedAt>${escapeXml(createdAt)}</CreatedAt>
+    <PaymentMethod>${escapeXml(sale.paymentMethod)}</PaymentMethod>
+    <TotalAmount>${Number(sale.totalAmount || 0).toFixed(2)}</TotalAmount>
+    <InvoiceId>${escapeXml(sale.invoiceId ?? '')}</InvoiceId>
+    <AuthCode>${escapeXml(sale.authCode ?? '')}</AuthCode>
+    <Counterparty>${escapeXml(sale.counterparty ?? '')}</Counterparty>
+  </Header>
+  <Items>
+${itemsXml}
+  </Items>
+</FiscalSaleReceipt>
+`;
+  return Buffer.from(xml, 'utf8');
+}
+
 function buildMinimalPdfBuffer(title: string, lines: string[]): Buffer {
   const safeAscii = (s: string) =>
     s
@@ -642,6 +738,10 @@ export class DocumentVaultService {
   private s3Client: S3Client | null = null;
   private s3ConfigKey = '';
   private r2SeedSyncedKey = '';
+  private ensuredBuckets = new Set<string>();
+  private lastBucketAutoCreated = false;
+  private r2WriteStatus = new Map<string, { writtenToR2: boolean; error?: string }>();
+  private verificationRequests: VaultVerificationRequest[] = [];
   private pgHydrated = false;
   private pgHydratePromise: Promise<void> | null = null;
   private provideAiClient?: () => GoogleGenAI | null;
@@ -657,6 +757,7 @@ export class DocumentVaultService {
       crypto.randomBytes(32).toString('hex');
     this.provideAiClient = options?.aiClientProvider;
     this.seedInitialCompanyVault();
+    this.seedPendingVerificationRequests();
   }
 
   private getS3Client(): { client: S3Client | null; cfg: R2RuntimeConfig } {
@@ -706,14 +807,16 @@ export class DocumentVaultService {
           `Quarterly Fee: ${loc.alcoholLicenseQuarterlyFeeUah} UAH`,
         ]
       );
-      const storageKey = buildVaultStorageKey({
-        docCategory: 'license',
-        docSubtype: 'alcohol_license',
-        fopRnokpp,
-        documentDateIso: loc.alcoholLicenseValidFrom,
-        locationId: locId,
-        fileName: `License_${loc.alcoholLicenseNumber}_20OPP_${locId}.pdf`,
-      });
+      const storageKey = applyVaultWriteSubfolder(
+        buildVaultStorageKey({
+          docCategory: 'license',
+          docSubtype: 'alcohol_license',
+          fopRnokpp,
+          documentDateIso: loc.alcoholLicenseValidFrom,
+          locationId: locId,
+          fileName: `License_${loc.alcoholLicenseNumber}_20OPP_${locId}.pdf`,
+        })
+      );
       const docId = this.deterministicSeedDocId(storageKey);
       const ret = computeRetentionPolicy('license', loc.alcoholLicenseValidFrom, loc.alcoholLicenseValidTo);
       const sha = crypto.createHash('sha256').update(licPdf).digest('hex');
@@ -755,14 +858,16 @@ export class DocumentVaultService {
     for (const z of SEED_Z_REPORTS) {
       const locId = resolveVaultLocationId(z.outlet);
       const xmlBuf = buildZReportArchiveXml(z);
-      const storageKey = buildVaultStorageKey({
-        docCategory: 'z_report',
-        docSubtype: 'z_xml',
-        fopRnokpp: z.fopRnokpp,
-        documentDateIso: z.shiftDateIso,
-        locationId: locId,
-        fileName: `Z_${z.shiftDateIso}_${z.prroFiscalNumber}_${z.fiscalZNumber}.xml`,
-      });
+      const storageKey = applyVaultWriteSubfolder(
+        buildVaultStorageKey({
+          docCategory: 'z_report',
+          docSubtype: 'z_xml',
+          fopRnokpp: z.fopRnokpp,
+          documentDateIso: z.shiftDateIso,
+          locationId: locId,
+          fileName: `Z_${z.shiftDateIso}_${z.prroFiscalNumber}_${z.fiscalZNumber}.xml`,
+        })
+      );
       const ret = computeRetentionPolicy('z_report', z.shiftDateIso);
       const sha = crypto.createHash('sha256').update(xmlBuf).digest('hex');
       const rec: VaultDocumentRecord = {
@@ -810,14 +915,16 @@ export class DocumentVaultService {
         `UKTZED: ${d496.uktzedSummary}`,
         `Total Amount: ${d496.totalCostUah.toFixed(2)} UAH`,
       ]);
-      const storageKey = buildVaultStorageKey({
-        docCategory: 'primary_496',
-        docSubtype: 'supplier_invoice',
-        fopRnokpp,
-        documentDateIso: d496.docDateIso,
-        locationId: locId,
-        fileName: `${d496.docNumber}.pdf`,
-      });
+      const storageKey = applyVaultWriteSubfolder(
+        buildVaultStorageKey({
+          docCategory: 'primary_496',
+          docSubtype: 'supplier_invoice',
+          fopRnokpp,
+          documentDateIso: d496.docDateIso,
+          locationId: locId,
+          fileName: `${d496.docNumber}.pdf`,
+        })
+      );
       const ret = computeRetentionPolicy('primary_496', d496.docDateIso);
       const sha = crypto.createHash('sha256').update(pdfBuf).digest('hex');
       const rec: VaultDocumentRecord = {
@@ -874,14 +981,16 @@ export class DocumentVaultService {
       const trDate = sampleTransfer.isoDate ?? new Date().toISOString().slice(0, 10);
       const trXml = buildTransferWaybillXml(sampleTransfer, fopRnokpp);
       const locId = resolveVaultLocationId(sampleTransfer.toOutlet);
-      const storageKey = buildVaultStorageKey({
-        docCategory: 'transfer',
-        docSubtype: 'outlet_to_outlet',
-        fopRnokpp,
-        documentDateIso: trDate,
-        locationId: locId,
-        fileName: `${sampleTransfer.number}_${trDate}.xml`,
-      });
+      const storageKey = applyVaultWriteSubfolder(
+        buildVaultStorageKey({
+          docCategory: 'transfer',
+          docSubtype: 'outlet_to_outlet',
+          fopRnokpp,
+          documentDateIso: trDate,
+          locationId: locId,
+          fileName: `${sampleTransfer.number}_${trDate}.xml`,
+        })
+      );
       const ret = computeRetentionPolicy('transfer', trDate);
       const sha = crypto.createHash('sha256').update(trXml).digest('hex');
       const totalCost = sampleTransfer.items.reduce(
@@ -929,15 +1038,17 @@ export class DocumentVaultService {
       `Employer FOP RNOKPP: ${fopRnokpp}`,
       'Retention: 75 years (Order 578/5)',
     ]);
-    const hrKey = buildVaultStorageKey({
-      docCategory: 'hr',
-      docSubtype: 'employment_contract',
-      fopRnokpp,
-      documentDateIso: hrDate,
-      locationId: 'center',
-      employeeId: 'emp-4',
-      fileName: 'Contract_emp4_Savchenko.pdf',
-    });
+    const hrKey = applyVaultWriteSubfolder(
+      buildVaultStorageKey({
+        docCategory: 'hr',
+        docSubtype: 'employment_contract',
+        fopRnokpp,
+        documentDateIso: hrDate,
+        locationId: 'center',
+        employeeId: 'emp-4',
+        fileName: 'Contract_emp4_Savchenko.pdf',
+      })
+    );
     const hrRet = computeRetentionPolicy('hr', hrDate);
     this.documents.push({
       id: this.deterministicSeedDocId(hrKey),
@@ -1004,6 +1115,212 @@ export class DocumentVaultService {
     await this.pgHydratePromise;
   }
 
+  private seedPendingVerificationRequests(): void {
+    for (const doc of this.documents) {
+      if (doc.verificationStatus === 'approved_by_owner' || doc.verificationStatus === 'rejected') {
+        continue;
+      }
+      if (this.verificationRequests.some((r) => r.documentId === doc.id && r.status === 'pending')) {
+        continue;
+      }
+      const source: VaultVerificationRequest['source'] =
+        doc.docCategory === 'z_report'
+          ? 'z_report'
+          : doc.docCategory === 'transfer'
+          ? 'transfer'
+          : 'upload';
+      this.verificationRequests.push({
+        id: `vreq-${doc.id.slice(0, 8)}`,
+        documentId: doc.id,
+        docCategory: doc.docCategory,
+        docSubtype: doc.docSubtype,
+        docTitle: doc.title,
+        documentNumber: doc.documentNumber,
+        documentDateIso: doc.documentDateIso,
+        locationId: doc.locationId,
+        amountUah: doc.amountUah,
+        storageKey: doc.storageKey,
+        r2Written: this.r2WriteStatus.get(doc.storageKey)?.writtenToR2 ?? false,
+        r2Error: this.r2WriteStatus.get(doc.storageKey)?.error,
+        source,
+        requestedByEmpId: doc.uploadedByEmpId,
+        requestedByName: doc.uploadedByName || doc.uploadedByEmpId,
+        requestedByClassId: doc.docCategory === 'z_report' ? 'cashier' : 'accountant',
+        note:
+          doc.verificationStatus === 'verified_by_accountant'
+            ? 'Перевірено бухгалтером — очікує фінального затвердження власником'
+            : 'Очікує верифікації власником',
+        status: 'pending',
+        createdAtIso: doc.createdAtIso,
+      });
+    }
+  }
+
+  private enqueueOwnerVerificationRequest(params: {
+    doc: VaultDocumentRecord;
+    source: VaultVerificationRequest['source'];
+    requestedByEmpId: string;
+    requestedByName: string;
+    requestedByClassId: EmployeeClassId;
+    note?: string;
+    r2Written?: boolean;
+    r2Error?: string;
+  }): VaultVerificationRequest {
+    const existing = this.verificationRequests.find(
+      (r) => r.documentId === params.doc.id && r.status === 'pending'
+    );
+    if (existing) {
+      if (params.r2Written !== undefined) existing.r2Written = params.r2Written;
+      if (params.r2Error !== undefined) existing.r2Error = params.r2Error;
+      if (params.note) existing.note = params.note;
+      return existing;
+    }
+    const writeState = this.r2WriteStatus.get(params.doc.storageKey);
+    const req: VaultVerificationRequest = {
+      id: `vreq-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+      documentId: params.doc.id,
+      docCategory: params.doc.docCategory,
+      docSubtype: params.doc.docSubtype,
+      docTitle: params.doc.title,
+      documentNumber: params.doc.documentNumber,
+      documentDateIso: params.doc.documentDateIso,
+      locationId: params.doc.locationId,
+      amountUah: params.doc.amountUah,
+      storageKey: params.doc.storageKey,
+      r2Written: params.r2Written ?? writeState?.writtenToR2 ?? false,
+      r2Error: params.r2Error ?? writeState?.error,
+      source: params.source,
+      requestedByEmpId: params.requestedByEmpId,
+      requestedByName: params.requestedByName,
+      requestedByClassId: params.requestedByClassId,
+      note: params.note,
+      status: 'pending',
+      createdAtIso: new Date().toISOString(),
+    };
+    this.verificationRequests.unshift(req);
+    return req;
+  }
+
+  private isBucketMissingError(err: unknown): boolean {
+    if (!err || typeof err !== 'object') return false;
+    const e = err as {
+      name?: string;
+      Code?: string;
+      code?: string;
+      $metadata?: { httpStatusCode?: number };
+      message?: string;
+    };
+    const code = String(e.name || e.Code || e.code || '');
+    const status = e.$metadata?.httpStatusCode;
+    if (code === 'NoSuchBucket' || code === 'NotFound' || status === 404) {
+      return true;
+    }
+    const msg = String(e.message || '').toLowerCase();
+    return msg.includes('nosuchbucket') || msg.includes('specified bucket does not exist');
+  }
+
+  async ensureBucketExists(
+    bucketName: string,
+    force = false
+  ): Promise<{ ok: boolean; created: boolean; error?: string }> {
+    const { client, cfg } = this.getS3Client();
+    if (!client || !cfg.configured) {
+      return { ok: false, created: false, error: cfg.configError || 'Cloudflare R2 не налаштовано.' };
+    }
+    const cacheKey = `${this.s3ConfigKey}|${bucketName}`;
+    if (!force && this.ensuredBuckets.has(cacheKey)) {
+      return { ok: true, created: false };
+    }
+
+    try {
+      await client.send(new HeadBucketCommand({ Bucket: bucketName }));
+      this.ensuredBuckets.add(cacheKey);
+      return { ok: true, created: false };
+    } catch (headErr) {
+      if (!this.isBucketMissingError(headErr)) {
+        const msg = headErr instanceof Error ? headErr.message : String(headErr);
+        return { ok: false, created: false, error: msg };
+      }
+    }
+
+    try {
+      await client.send(new CreateBucketCommand({ Bucket: bucketName }));
+      this.ensuredBuckets.add(cacheKey);
+      this.lastBucketAutoCreated = true;
+      return { ok: true, created: true };
+    } catch (createErr) {
+      const errObj = createErr as { name?: string; Code?: string; message?: string };
+      const code = String(errObj?.name || errObj?.Code || '');
+      if (code === 'BucketAlreadyOwnedByYou' || code === 'BucketAlreadyExists') {
+        this.ensuredBuckets.add(cacheKey);
+        return { ok: true, created: false };
+      }
+      const rawMsg = errObj?.message || String(createErr);
+      return {
+        ok: false,
+        created: false,
+        error: `Не вдалося автоматично створити бакет «${bucketName}»: ${rawMsg}. Перевірте, що R2 API Token має права Admin Read & Write.`,
+      };
+    }
+  }
+
+  async ensureBucketsAndScaffold(actor?: {
+    employeeId: string;
+    classId: EmployeeClassId;
+    name?: string;
+  }): Promise<VaultBucketEnsureResult> {
+    await this.hydrateFromPostgresIfNeeded();
+    const { cfg } = this.getS3Client();
+    const errors: string[] = [];
+
+    if (!cfg.configured) {
+      if (cfg.configError) errors.push(cfg.configError);
+      return {
+        configured: false,
+        wormBucket: cfg.wormBucket,
+        operationalBucket: cfg.operationalBucket,
+        wormReady: false,
+        wormCreated: false,
+        operationalReady: false,
+        operationalCreated: false,
+        errors,
+      };
+    }
+
+    const wormRes = await this.ensureBucketExists(cfg.wormBucket, true);
+    if (!wormRes.ok && wormRes.error) errors.push(wormRes.error);
+
+    let opRes = wormRes;
+    if (cfg.operationalBucket && cfg.operationalBucket !== cfg.wormBucket) {
+      opRes = await this.ensureBucketExists(cfg.operationalBucket, true);
+      if (!opRes.ok && opRes.error) errors.push(opRes.error);
+    }
+
+    let syncResult: VaultSyncR2Result | undefined;
+    if (wormRes.ok) {
+      syncResult = await this.syncMissingDocumentsToR2(actor);
+      if (syncResult.errors.length > 0) {
+        errors.push(...syncResult.errors.slice(0, 3));
+      }
+    }
+
+    return {
+      configured: true,
+      wormBucket: cfg.wormBucket,
+      operationalBucket: cfg.operationalBucket,
+      wormReady: wormRes.ok,
+      wormCreated: wormRes.created,
+      operationalReady: opRes.ok,
+      operationalCreated: opRes.created,
+      syncResult,
+      errors,
+    };
+  }
+
+  getLastR2WriteResult(storageKey: string): { writtenToR2: boolean; error?: string } {
+    return this.r2WriteStatus.get(storageKey) ?? { writtenToR2: false };
+  }
+
   async getStatus(): Promise<VaultStatusInfo> {
     await this.hydrateFromPostgresIfNeeded();
     const { client, cfg } = this.getS3Client();
@@ -1015,12 +1332,25 @@ export class DocumentVaultService {
     }
 
     let r2Reachable = false;
+    let operationalBucketReady = false;
     let lastError: string | undefined = cfg.configError;
     if (client && cfg.configured) {
       try {
-        await client.send(new HeadBucketCommand({ Bucket: cfg.wormBucket }));
-        r2Reachable = true;
-        if (this.r2SeedSyncedKey !== this.s3ConfigKey) {
+        const wormRes = await this.ensureBucketExists(cfg.wormBucket);
+        r2Reachable = wormRes.ok;
+        if (!wormRes.ok && wormRes.error) {
+          lastError = wormRes.error;
+        }
+        if (cfg.operationalBucket && cfg.operationalBucket !== cfg.wormBucket) {
+          const opRes = await this.ensureBucketExists(cfg.operationalBucket);
+          operationalBucketReady = opRes.ok;
+          if (!opRes.ok && opRes.error && !lastError) {
+            lastError = opRes.error;
+          }
+        } else {
+          operationalBucketReady = r2Reachable;
+        }
+        if (r2Reachable && this.r2SeedSyncedKey !== this.s3ConfigKey) {
           this.r2SeedSyncedKey = this.s3ConfigKey;
           const syncRes = await this.syncMissingDocumentsToR2();
           if (syncRes.failed > 0 && syncRes.errors[0]) {
@@ -1032,6 +1362,10 @@ export class DocumentVaultService {
         lastError = err instanceof Error ? err.message : 'Помилка підключення до R2 бакета';
       }
     }
+
+    const pendingOwnerVerifications = this.verificationRequests.filter(
+      (r) => r.status === 'pending'
+    ).length;
 
     return {
       storageMode: cfg.configured ? 'cloudflare_r2' : 'local_preview',
@@ -1057,6 +1391,10 @@ export class DocumentVaultService {
       stage2PrepReady: true,
       ocrAiEnabled: Boolean(this.provideAiClient?.()),
       lastError,
+      bucketAutoCreated: this.lastBucketAutoCreated,
+      operationalBucketReady,
+      pendingOwnerVerifications,
+      writeSubfolder: resolveVaultWriteSubfolder() || undefined,
     };
   }
 
@@ -1067,10 +1405,21 @@ export class DocumentVaultService {
     mimeType: string,
     policy: { isWormLocked: boolean; wormLockMode: 'COMPLIANCE' | 'GOVERNANCE' | 'NONE'; retentionUntilIso: string },
     sha256: string
-  ): Promise<void> {
+  ): Promise<{ writtenToR2: boolean; error?: string }> {
     this.objectBuffers.set(key, buffer);
     const { client, cfg } = this.getS3Client();
-    if (!client || !cfg.configured) return;
+    if (!client || !cfg.configured) {
+      const res = { writtenToR2: false, error: cfg.configError };
+      this.r2WriteStatus.set(key, res);
+      return res;
+    }
+
+    const ensured = await this.ensureBucketExists(bucket);
+    if (!ensured.ok && ensured.error) {
+      const res = { writtenToR2: false, error: ensured.error };
+      this.r2WriteStatus.set(key, res);
+      return res;
+    }
 
     const md5Base64 = crypto.createHash('md5').update(buffer).digest('base64');
     const baseInput = {
@@ -1085,26 +1434,55 @@ export class DocumentVaultService {
       },
     };
 
-    if (policy.isWormLocked && cfg.explicitObjectLockMode !== 'BUCKET_DEFAULT') {
-      try {
-        await client.send(
-          new PutObjectCommand({
-            ...baseInput,
-            ObjectLockMode: cfg.explicitObjectLockMode,
-            ObjectLockRetainUntilDate: new Date(`${policy.retentionUntilIso}T23:59:59.000Z`),
-          })
-        );
-        return;
-      } catch (err) {
-        // Fallback if R2 bucket uses bucket-level default retention policy without explicit per-object lock headers
-        console.warn(
-          '[documentVault] Retry PutObject relying on R2 bucket-level WORM retention:',
-          err instanceof Error ? err.message : String(err)
-        );
+    const sendPut = async () => {
+      if (policy.isWormLocked && cfg.explicitObjectLockMode !== 'BUCKET_DEFAULT') {
+        try {
+          await client.send(
+            new PutObjectCommand({
+              ...baseInput,
+              ObjectLockMode: cfg.explicitObjectLockMode,
+              ObjectLockRetainUntilDate: new Date(`${policy.retentionUntilIso}T23:59:59.000Z`),
+            })
+          );
+          return;
+        } catch (err) {
+          if (this.isBucketMissingError(err)) throw err;
+          console.warn(
+            '[documentVault] Retry PutObject relying on R2 bucket-level WORM retention:',
+            err instanceof Error ? err.message : String(err)
+          );
+        }
       }
-    }
+      await client.send(new PutObjectCommand(baseInput));
+    };
 
-    await client.send(new PutObjectCommand(baseInput));
+    try {
+      await sendPut();
+      const res = { writtenToR2: true };
+      this.r2WriteStatus.set(key, res);
+      return res;
+    } catch (err) {
+      if (this.isBucketMissingError(err)) {
+        const retryEnsure = await this.ensureBucketExists(bucket, true);
+        if (retryEnsure.ok) {
+          try {
+            await sendPut();
+            const res = { writtenToR2: true };
+            this.r2WriteStatus.set(key, res);
+            return res;
+          } catch (retryErr) {
+            const msg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+            const res = { writtenToR2: false, error: msg };
+            this.r2WriteStatus.set(key, res);
+            return res;
+          }
+        }
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      const res = { writtenToR2: false, error: msg };
+      this.r2WriteStatus.set(key, res);
+      return res;
+    }
   }
 
   private r2FolderSyncedSet = new Set<string>();
@@ -1124,23 +1502,40 @@ export class DocumentVaultService {
     if (!client || !cfg.configured) {
       return { writtenToR2: false };
     }
+    const ensured = await this.ensureBucketExists(bucket);
+    if (!ensured.ok && ensured.error) {
+      return { writtenToR2: false, error: ensured.error };
+    }
+    const md5Base64 = crypto.createHash('md5').update(jsonBuf).digest('base64');
+    const cmd = new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: jsonBuf,
+      ContentType: 'application/json; charset=utf-8',
+      ContentMD5: md5Base64,
+      Metadata: {
+        sha256,
+        artifact_kind: isImmutableLog ? 'activity_log' : 'folder_manifest',
+      },
+    });
     try {
-      const md5Base64 = crypto.createHash('md5').update(jsonBuf).digest('base64');
-      await client.send(
-        new PutObjectCommand({
-          Bucket: bucket,
-          Key: key,
-          Body: jsonBuf,
-          ContentType: 'application/json; charset=utf-8',
-          ContentMD5: md5Base64,
-          Metadata: {
-            sha256,
-            artifact_kind: isImmutableLog ? 'activity_log' : 'folder_manifest',
-          },
-        })
-      );
+      await client.send(cmd);
       return { writtenToR2: true };
     } catch (err) {
+      if (this.isBucketMissingError(err)) {
+        const retryEnsure = await this.ensureBucketExists(bucket, true);
+        if (retryEnsure.ok) {
+          try {
+            await client.send(cmd);
+            return { writtenToR2: true };
+          } catch (retryErr) {
+            return {
+              writtenToR2: false,
+              error: retryErr instanceof Error ? retryErr.message : String(retryErr),
+            };
+          }
+        }
+      }
       return {
         writtenToR2: false,
         error: err instanceof Error ? err.message : String(err),
@@ -1157,7 +1552,8 @@ export class DocumentVaultService {
     const [yyyy, mm, dd] = datePart.split('-');
     const safeTs = entry.createdAtIso.replace(/[:.]/g, '-');
     const shortId = crypto.randomBytes(3).toString('hex');
-    const key = `${folderPrefix}/_activity_logs/${yyyy}/${mm}/${dd}/${safeTs}_${entry.action}_${shortId}.json`;
+    const writePrefix = getFolderWritePrefix(folderPrefix);
+    const key = `${writePrefix}/_activity_logs/${yyyy}/${mm}/${dd}/${safeTs}_${entry.action}_${shortId}.json`;
     const { cfg } = this.getS3Client();
     const targetBucket =
       cfg.operationalBucket && cfg.operationalBucket !== cfg.wormBucket
@@ -1228,6 +1624,7 @@ export class DocumentVaultService {
           new HeadObjectCommand({ Bucket: targetBucket, Key: doc.storageKey })
         );
         alreadyExists += 1;
+        this.r2WriteStatus.set(doc.storageKey, { writtenToR2: true });
         this.r2FolderSyncedSet.add(getFolderPrefixFromStorageKey(doc.storageKey));
         continue;
       } catch {
@@ -1235,7 +1632,7 @@ export class DocumentVaultService {
       }
 
       try {
-        await this.putBufferToStorage(
+        const putRes = await this.putBufferToStorage(
           targetBucket,
           doc.storageKey,
           buf,
@@ -1247,8 +1644,19 @@ export class DocumentVaultService {
           },
           doc.sha256Checksum
         );
-        uploaded += 1;
-        this.r2FolderSyncedSet.add(getFolderPrefixFromStorageKey(doc.storageKey));
+        if (putRes.writtenToR2) {
+          uploaded += 1;
+          this.r2FolderSyncedSet.add(getFolderPrefixFromStorageKey(doc.storageKey));
+          for (const vr of this.verificationRequests) {
+            if (vr.documentId === doc.id) {
+              vr.r2Written = true;
+              vr.r2Error = undefined;
+            }
+          }
+        } else {
+          failed += 1;
+          if (putRes.error && errors.length < 5) errors.push(`${doc.storageKey}: ${putRes.error}`);
+        }
       } catch (err) {
         failed += 1;
         const msg = err instanceof Error ? err.message : String(err);
@@ -1280,11 +1688,14 @@ export class DocumentVaultService {
         const doc = docsById.get(l.documentId);
         return doc && getFolderPrefixFromStorageKey(doc.storageKey) === def.folderPrefix;
       });
-      const manifestKey = `${def.folderPrefix}/_folder_index.json`;
+      const writePrefix = getFolderWritePrefix(def.folderPrefix);
+      const manifestKey = `${writePrefix}/_folder_index.json`;
       const totalBytes = folderDocs.reduce((s, d) => s + d.sizeBytes, 0);
       const manifestPayload = {
         schema: 'PINTA-R2-FOLDER-MANIFEST-V1',
         folderPrefix: def.folderPrefix,
+        writePrefix,
+        subfolder: resolveVaultWriteSubfolder() || 'root',
         label: def.label,
         bucketKind: def.bucketKind,
         syncedAtIso,
@@ -1317,13 +1728,14 @@ export class DocumentVaultService {
       }
 
       if (folderDocs.length > 0 || folderLogs.length > 0) {
-        const syncLogKey = `${def.folderPrefix}/_activity_logs/${yyyy}/${mm}/${dd}/${safeTs}_sync.json`;
+        const syncLogKey = `${writePrefix}/_activity_logs/${yyyy}/${mm}/${dd}/${safeTs}_sync.json`;
         const logRes = await this.putJsonArtifact(
           manifestBucket,
           syncLogKey,
           {
             schema: 'PINTA-R2-SYNC-RUN-V1',
             folderPrefix: def.folderPrefix,
+            writePrefix,
             syncedAtIso,
             actor: actor?.name || actor?.employeeId || 'system',
             filesCount: folderDocs.length,
@@ -1347,11 +1759,13 @@ export class DocumentVaultService {
       });
     }
 
-    // 3. Write immutable global sync journal under 00_system_logs/YYYY/MM/DD/
-    const logKey = `00_system_logs/${yyyy}/${mm}/${dd}/r2_sync_${safeTs}.json`;
+    // 3. Write immutable global sync journal under 00_system_logs/<subfolder>/YYYY/MM/DD/
+    const sysWritePrefix = getFolderWritePrefix('00_system_logs');
+    const logKey = `${sysWritePrefix}/${yyyy}/${mm}/${dd}/r2_sync_${safeTs}.json`;
     const globalLogPayload = {
       schema: 'PINTA-R2-GLOBAL-SYNC-LOG-V1',
       storageMode: isLiveR2 ? 'cloudflare_r2' : 'local_preview',
+      subfolder: resolveVaultWriteSubfolder() || 'root',
       syncedAtIso,
       actor: actor?.name || actor?.employeeId || 'system',
       actorClassId: actor?.classId || 'system',
@@ -1368,7 +1782,7 @@ export class DocumentVaultService {
     await this.putJsonArtifact(manifestBucket, logKey, globalLogPayload, true);
     await this.putJsonArtifact(
       manifestBucket,
-      '00_system_logs/r2_manifest.json',
+      `${sysWritePrefix}/r2_manifest.json`,
       globalLogPayload,
       false
     );
@@ -1455,6 +1869,7 @@ export class DocumentVaultService {
       ) || actor.classId === 'owner' || actor.classId === 'accountant';
     }).map((def) => {
       if (def.folderPrefix === '00_system_logs') {
+        const sysWritePrefix = getFolderWritePrefix('00_system_logs');
         const sysBufs = Array.from(this.objectBuffers.keys()).filter((k) =>
           k.startsWith('00_system_logs/')
         );
@@ -1469,8 +1884,8 @@ export class DocumentVaultService {
           filesCount: sysBufs.length,
           totalBytes: sysBufs.reduce((s, k) => s + (this.objectBuffers.get(k)?.length ?? 0), 0),
           wormLockedCount: 0,
-          manifestKey: '00_system_logs/r2_manifest.json',
-          logPrefix: '00_system_logs/',
+          manifestKey: `${sysWritePrefix}/r2_manifest.json`,
+          logPrefix: `${sysWritePrefix}/`,
           recentLogsCount: sysLogs.length,
           lastActivityAtIso: sysLogs[0]?.createdAtIso,
           r2Synced: this.r2FolderSyncedSet.has('00_system_logs'),
@@ -1478,6 +1893,7 @@ export class DocumentVaultService {
         };
       }
 
+      const folderWritePrefix = getFolderWritePrefix(def.folderPrefix);
       const folderDocs = accessibleDocs.filter(
         (d) => getFolderPrefixFromStorageKey(d.storageKey) === def.folderPrefix
       );
@@ -1500,8 +1916,8 @@ export class DocumentVaultService {
         filesCount: folderDocs.length,
         totalBytes: folderDocs.reduce((s, d) => s + d.sizeBytes, 0),
         wormLockedCount: folderDocs.filter((d) => d.isWormLocked).length,
-        manifestKey: `${def.folderPrefix}/_folder_index.json`,
-        logPrefix: `${def.folderPrefix}/_activity_logs/`,
+        manifestKey: `${folderWritePrefix}/_folder_index.json`,
+        logPrefix: `${folderWritePrefix}/_activity_logs/`,
         recentLogsCount: folderLogs.length,
         lastActivityAtIso,
         r2Synced: this.r2FolderSyncedSet.has(def.folderPrefix),
@@ -1548,6 +1964,8 @@ export class DocumentVaultService {
       generatedAtIso: new Date().toISOString(),
       lastGlobalSyncKey: this.lastGlobalSyncKey || undefined,
       folderPrefix: def.folderPrefix,
+      writePrefix: getFolderWritePrefix(def.folderPrefix),
+      subfolder: resolveVaultWriteSubfolder() || 'root',
       label: def.label,
       bucketKind: def.bucketKind,
       filesCount: folderDocs.length,
@@ -1680,15 +2098,17 @@ export class DocumentVaultService {
     const retention = computeRetentionPolicy(params.docCategory, params.documentDateIso);
     const storageBucket =
       retention.bucketKind === 'worm' ? cfg.wormBucket : cfg.operationalBucket;
-    const baseKey = buildVaultStorageKey({
-      docCategory: params.docCategory,
-      docSubtype: params.docSubtype,
-      fopRnokpp: params.fopRnokpp || DEFAULT_FOP_ENTITY_CONFIG.rnokpp,
-      documentDateIso: params.documentDateIso,
-      locationId: params.locationId,
-      fileName: params.fileName,
-      employeeId: params.actor.employeeId,
-    });
+    const baseKey = applyVaultWriteSubfolder(
+      buildVaultStorageKey({
+        docCategory: params.docCategory,
+        docSubtype: params.docSubtype,
+        fopRnokpp: params.fopRnokpp || DEFAULT_FOP_ENTITY_CONFIG.rnokpp,
+        documentDateIso: params.documentDateIso,
+        locationId: params.locationId,
+        fileName: params.fileName,
+        employeeId: params.actor.employeeId,
+      })
+    );
     const uniqueSuffix = crypto.randomBytes(3).toString('hex');
     const dotIdx = baseKey.lastIndexOf('.');
     const storageKey =
@@ -1697,7 +2117,7 @@ export class DocumentVaultService {
         : `${baseKey}_${uniqueSuffix}`;
 
     const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
-    await this.putBufferToStorage(storageBucket, storageKey, buffer, params.mimeType, retention, sha256);
+    const writeRes = await this.putBufferToStorage(storageBucket, storageKey, buffer, params.mimeType, retention, sha256);
 
     const record: VaultDocumentRecord = {
       id: crypto.randomUUID(),
@@ -1735,7 +2155,18 @@ export class DocumentVaultService {
       actor: params.actor,
       action: 'upload',
       ipAddress: params.ipAddress,
-      details: `SHA-256 ${sha256.slice(0, 12)} · ${record.sizeBytes} B`,
+      details: `SHA-256 ${sha256.slice(0, 12)} · ${record.sizeBytes} B${writeRes.writtenToR2 ? ' · R2 OK' : writeRes.error ? ` · R2 err: ${writeRes.error}` : ''}`,
+    });
+
+    this.enqueueOwnerVerificationRequest({
+      doc: record,
+      source: 'upload',
+      requestedByEmpId: params.actor.employeeId,
+      requestedByName: params.actor.name,
+      requestedByClassId: params.actor.classId,
+      note: `Новий документ завантажено до Е-Архіву`,
+      r2Written: writeRes.writtenToR2,
+      r2Error: writeRes.error,
     });
 
     if (params.runOcr) {
@@ -1747,7 +2178,8 @@ export class DocumentVaultService {
 
   async archiveZReport(
     z: ZReportRecord,
-    actor: VaultAccessActor & { name: string }
+    actor: VaultAccessActor & { name: string },
+    options?: { source?: 'z_report' | 'simsales'; tags?: string[] }
   ): Promise<VaultDocumentRecord> {
     await this.hydrateFromPostgresIfNeeded();
     const existing = this.documents.find(
@@ -1760,18 +2192,21 @@ export class DocumentVaultService {
     const xmlBuf = buildZReportArchiveXml(z);
     const { cfg } = this.getS3Client();
     const locId = resolveVaultLocationId(z.outlet);
-    const storageKey = buildVaultStorageKey({
-      docCategory: 'z_report',
-      docSubtype: 'z_xml',
-      fopRnokpp: z.fopRnokpp,
-      documentDateIso: z.shiftDateIso,
-      locationId: locId,
-      fileName: `Z_${z.shiftDateIso}_${z.prroFiscalNumber}_${z.fiscalZNumber}.xml`,
-    });
+    const storageKey = applyVaultWriteSubfolder(
+      buildVaultStorageKey({
+        docCategory: 'z_report',
+        docSubtype: 'z_xml',
+        fopRnokpp: z.fopRnokpp,
+        documentDateIso: z.shiftDateIso,
+        locationId: locId,
+        fileName: `Z_${z.shiftDateIso}_${z.prroFiscalNumber}_${z.fiscalZNumber}.xml`,
+      })
+    );
     const retention = computeRetentionPolicy('z_report', z.shiftDateIso);
     const sha256 = crypto.createHash('sha256').update(xmlBuf).digest('hex');
-    await this.putBufferToStorage(cfg.wormBucket, storageKey, xmlBuf, 'application/xml', retention, sha256);
+    const writeRes = await this.putBufferToStorage(cfg.wormBucket, storageKey, xmlBuf, 'application/xml', retention, sha256);
 
+    const isSim = options?.source === 'simsales';
     const record: VaultDocumentRecord = {
       id: crypto.randomUUID(),
       docCategory: 'z_report',
@@ -1794,7 +2229,7 @@ export class DocumentVaultService {
       verificationStatus: 'uploaded',
       ocrStatus: 'completed',
       ocrText: `${z.fiscalZNumber} ${z.prroFiscalNumber} ${z.katottgCode} ${z.totalSalesGross}`,
-      tags: ['z-звіт', 'авто-архів', 'worm-5y', locId],
+      tags: ['z-звіт', 'авто-архів', 'worm-5y', locId, ...(isSim ? ['simsales'] : []), ...(options?.tags ?? [])],
       uploadedByEmpId: actor.employeeId,
       uploadedByName: actor.name,
       entityLinks: [{ entityType: 'z_report', entityId: z.id, relationRole: 'primary' }],
@@ -1807,15 +2242,125 @@ export class DocumentVaultService {
       documentId: record.id,
       actor,
       action: 'upload',
-      details: `Авто-архівація WORM Z-звіту ${z.fiscalZNumber}`,
+      details: `Авто-архівація WORM Z-звіту ${z.fiscalZNumber}${writeRes.writtenToR2 ? ' (R2 OK)' : writeRes.error ? ` (R2 помилка: ${writeRes.error})` : ' (локальний буфер)'}`,
+    });
+
+    this.enqueueOwnerVerificationRequest({
+      doc: record,
+      source: isSim ? 'simsales' : 'z_report',
+      requestedByEmpId: actor.employeeId,
+      requestedByName: actor.name,
+      requestedByClassId: actor.classId,
+      note: isSim
+        ? `Simsales Z-звіт ${z.fiscalZNumber} на ${z.totalSalesGross.toFixed(2)} грн`
+        : `Новий Z-звіт ${z.fiscalZNumber} (${z.outlet}) на ${z.totalSalesGross.toFixed(2)} грн`,
+      r2Written: writeRes.writtenToR2,
+      r2Error: writeRes.error,
     });
     return record;
+  }
+
+  async archiveSaleReceipt(
+    sale: ArchiveSaleReceiptInput,
+    actor: VaultAccessActor & { name: string }
+  ): Promise<{ doc: VaultDocumentRecord; r2Written: boolean; r2Error?: string }> {
+    await this.hydrateFromPostgresIfNeeded();
+    const existing = this.documents.find(
+      (d) =>
+        d.docSubtype === 'pos_sale' &&
+        d.entityLinks.some((l) => l.entityType === 'receipt' && l.entityId === sale.receiptId)
+    );
+    if (existing) {
+      const ws = this.getLastR2WriteResult(existing.storageKey);
+      return { doc: existing, r2Written: ws.writtenToR2, r2Error: ws.error };
+    }
+
+    const fopRnokpp = sale.fopRnokpp || DEFAULT_FOP_ENTITY_CONFIG.rnokpp;
+    const dateIso =
+      sale.dateIso && /^\d{4}-\d{2}-\d{2}$/.test(sale.dateIso)
+        ? sale.dateIso
+        : (sale.createdAtIso || new Date().toISOString()).slice(0, 10);
+    const [yyyy, mm] = dateIso.split('-');
+    const locId = resolveVaultLocationId(sale.outlet);
+    const safeNum = String(sale.receiptNumber || sale.receiptId)
+      .replace(/[^\w.-]+/g, '_')
+      .slice(0, 64);
+    const storageKey = applyVaultWriteSubfolder(
+      `02_fiscal_z_reports/${fopRnokpp}/${yyyy}/${mm}/${locId}/sales/SALE_${dateIso}_${safeNum}.xml`
+    );
+    const xmlBuf = buildSaleReceiptXml(sale, fopRnokpp);
+    const { cfg } = this.getS3Client();
+    const retention = computeRetentionPolicy('z_report', dateIso);
+    const sha256 = crypto.createHash('sha256').update(xmlBuf).digest('hex');
+    const writeRes = await this.putBufferToStorage(
+      cfg.wormBucket,
+      storageKey,
+      xmlBuf,
+      'application/xml',
+      retention,
+      sha256
+    );
+
+    const record: VaultDocumentRecord = {
+      id: crypto.randomUUID(),
+      docCategory: 'operational',
+      docSubtype: 'pos_sale',
+      title: `Чек продажу ${sale.receiptNumber} (${sale.outlet} · ${sale.paymentMethod})`,
+      documentNumber: sale.receiptNumber,
+      documentDateIso: dateIso,
+      fopRnokpp,
+      locationId: locId,
+      counterpartyName: sale.counterparty || `Продаж · ${sale.outlet}`,
+      amountUah: Math.round(sale.totalAmount * 100) / 100,
+      storageBucket: cfg.wormBucket,
+      storageKey,
+      mimeType: 'application/xml',
+      sizeBytes: xmlBuf.length,
+      sha256Checksum: sha256,
+      isWormLocked: true,
+      wormLockMode: 'COMPLIANCE',
+      retentionUntilIso: retention.retentionUntilIso,
+      verificationStatus: 'uploaded',
+      ocrStatus: 'completed',
+      ocrText: `${sale.receiptNumber} ${sale.outlet} ${sale.paymentMethod} ${sale.totalAmount.toFixed(2)} ${sale.items.map((i) => i.name).join(' ')}`,
+      tags: ['продаж', 'чек', sale.source, locId],
+      uploadedByEmpId: actor.employeeId,
+      uploadedByName: actor.name,
+      entityLinks: [{ entityType: 'receipt', entityId: sale.receiptId, relationRole: 'primary' }],
+      createdAtIso: sale.createdAtIso || new Date().toISOString(),
+    };
+
+    this.documents.unshift(record);
+    await insertVaultDocumentPg(record).catch(() => {});
+    await this.recordAudit({
+      documentId: record.id,
+      actor,
+      action: 'upload',
+      details: `Авто-архівація чеку ${sale.receiptNumber} (${sale.source}) на ${sale.totalAmount.toFixed(2)} грн${writeRes.writtenToR2 ? ' · R2 OK' : writeRes.error ? ` · R2 err: ${writeRes.error}` : ''}`,
+    });
+
+    this.enqueueOwnerVerificationRequest({
+      doc: record,
+      source: sale.source === 'simsales' ? 'simsales' : 'pos',
+      requestedByEmpId: actor.employeeId,
+      requestedByName: actor.name,
+      requestedByClassId: actor.classId,
+      note:
+        sale.source === 'simsales'
+          ? `Simsales чек ${sale.receiptNumber} (${sale.paymentMethod}) на ${sale.totalAmount.toFixed(2)} грн`
+          : `Продаж ${sale.receiptNumber} (${sale.paymentMethod}) на ${sale.totalAmount.toFixed(2)} грн`,
+      r2Written: writeRes.writtenToR2,
+      r2Error: writeRes.error,
+    });
+
+    return { doc: record, r2Written: writeRes.writtenToR2, r2Error: writeRes.error };
   }
 
   async archiveTransferWaybill(
     transfer: StoreTransfer,
     fopRnokpp: string,
-    actor: VaultAccessActor & { name: string }
+    actor: VaultAccessActor & { name: string },
+    options?: { source?: 'transfer' | 'simsales' }
   ): Promise<VaultDocumentRecord> {
     await this.hydrateFromPostgresIfNeeded();
     const existing = this.documents.find(
@@ -1829,22 +2374,25 @@ export class DocumentVaultService {
     const xmlBuf = buildTransferWaybillXml(transfer, fopRnokpp);
     const { cfg } = this.getS3Client();
     const locId = resolveVaultLocationId(transfer.toOutlet);
-    const storageKey = buildVaultStorageKey({
-      docCategory: 'transfer',
-      docSubtype: 'outlet_to_outlet',
-      fopRnokpp,
-      documentDateIso: dateIso,
-      locationId: locId,
-      fileName: `${transfer.number}_${dateIso}.xml`,
-    });
+    const storageKey = applyVaultWriteSubfolder(
+      buildVaultStorageKey({
+        docCategory: 'transfer',
+        docSubtype: 'outlet_to_outlet',
+        fopRnokpp,
+        documentDateIso: dateIso,
+        locationId: locId,
+        fileName: `${transfer.number}_${dateIso}.xml`,
+      })
+    );
     const retention = computeRetentionPolicy('transfer', dateIso);
     const sha256 = crypto.createHash('sha256').update(xmlBuf).digest('hex');
-    await this.putBufferToStorage(cfg.wormBucket, storageKey, xmlBuf, 'application/xml', retention, sha256);
+    const writeRes = await this.putBufferToStorage(cfg.wormBucket, storageKey, xmlBuf, 'application/xml', retention, sha256);
 
     const totalCost = transfer.items.reduce(
       (s, it) => s + it.qty * (it.costPriceUnit ?? 55),
       0
     );
+    const isSim = options?.source === 'simsales';
 
     const record: VaultDocumentRecord = {
       id: crypto.randomUUID(),
@@ -1868,7 +2416,7 @@ export class DocumentVaultService {
       verificationStatus: transfer.accountantVerified ? 'verified_by_accountant' : 'uploaded',
       ocrStatus: 'completed',
       ocrText: `${transfer.number} ${transfer.fromOutlet} ${transfer.toOutlet} ${transfer.items.map((i) => i.productName).join(' ')}`,
-      tags: ['переміщення', 'авто-архів', locId],
+      tags: ['переміщення', 'авто-архів', locId, ...(isSim ? ['simsales'] : [])],
       uploadedByEmpId: actor.employeeId,
       uploadedByName: actor.name,
       entityLinks: [{ entityType: 'transfer', entityId: transfer.id, relationRole: 'primary' }],
@@ -1881,9 +2429,119 @@ export class DocumentVaultService {
       documentId: record.id,
       actor,
       action: 'upload',
-      details: `Авто-архівація накладної переміщення ${transfer.number}`,
+      details: `Авто-архівація накладної переміщення ${transfer.number}${writeRes.writtenToR2 ? ' (R2 OK)' : writeRes.error ? ` (R2 err: ${writeRes.error})` : ''}`,
+    });
+
+    this.enqueueOwnerVerificationRequest({
+      doc: record,
+      source: isSim ? 'simsales' : 'transfer',
+      requestedByEmpId: actor.employeeId,
+      requestedByName: actor.name,
+      requestedByClassId: actor.classId,
+      note: isSim
+        ? `Simsales переміщення ${transfer.number} (${transfer.fromOutlet} → ${transfer.toOutlet})`
+        : `Накладна переміщення ${transfer.number} (${transfer.fromOutlet} → ${transfer.toOutlet})`,
+      r2Written: writeRes.writtenToR2,
+      r2Error: writeRes.error,
     });
     return record;
+  }
+
+  async listVerificationRequests(
+    actor: VaultAccessActor,
+    statusFilter?: 'pending' | 'approved' | 'rejected' | 'all'
+  ): Promise<{ requests: VaultVerificationRequest[]; pendingCount: number }> {
+    await this.hydrateFromPostgresIfNeeded();
+    const accessibleIds = new Set(filterAccessibleVaultDocuments(actor, this.documents).map((d) => d.id));
+    const visible = this.verificationRequests.filter(
+      (r) => actor.classId === 'owner' || actor.classId === 'accountant' || accessibleIds.has(r.documentId)
+    );
+    const pendingCount = visible.filter((r) => r.status === 'pending').length;
+    const filtered =
+      !statusFilter || statusFilter === 'all'
+        ? visible
+        : visible.filter((r) => r.status === statusFilter);
+    return { requests: filtered, pendingCount };
+  }
+
+  async createVerificationRequest(params: {
+    documentId: string;
+    actor: VaultAccessActor & { name: string };
+    note?: string;
+    ipAddress?: string;
+  }): Promise<VaultVerificationRequest> {
+    await this.hydrateFromPostgresIfNeeded();
+    const doc = this.getDocumentById(params.documentId);
+    if (!doc) throw new Error('Документ не знайдено.');
+    if (!canAccessVaultDocument(params.actor, doc, 'read')) {
+      throw new Error('Немає доступу до цього документа.');
+    }
+    const source: VaultVerificationRequest['source'] = doc.tags.includes('simsales')
+      ? 'simsales'
+      : doc.docCategory === 'z_report'
+      ? 'z_report'
+      : doc.docSubtype === 'pos_sale'
+      ? 'pos'
+      : doc.docCategory === 'transfer'
+      ? 'transfer'
+      : 'upload';
+    const req = this.enqueueOwnerVerificationRequest({
+      doc,
+      source,
+      requestedByEmpId: params.actor.employeeId,
+      requestedByName: params.actor.name,
+      requestedByClassId: params.actor.classId,
+      note: params.note?.trim() || `Запит на верифікацію власником від ${params.actor.name}`,
+    });
+    await this.recordAudit({
+      documentId: doc.id,
+      actor: params.actor,
+      action: 'verify',
+      ipAddress: params.ipAddress,
+      details: `Надіслано власнику на верифікацію (${req.id})`,
+    });
+    return req;
+  }
+
+  async resolveVerificationRequest(params: {
+    requestId: string;
+    decision: 'approved' | 'rejected';
+    actor: VaultAccessActor & { name: string };
+    note?: string;
+    ipAddress?: string;
+  }): Promise<{ request: VaultVerificationRequest; document: VaultDocumentRecord }> {
+    await this.hydrateFromPostgresIfNeeded();
+    const req = this.verificationRequests.find((r) => r.id === params.requestId);
+    if (!req) throw new Error('Запит на верифікацію не знайдено.');
+    if (params.actor.classId !== 'owner') {
+      throw new Error('Підтверджувати або відхиляти запити на верифікацію може лише Власник.');
+    }
+
+    const docStatus: VaultVerificationStatus =
+      params.decision === 'approved' ? 'approved_by_owner' : 'rejected';
+    const updatedDoc = await this.verifyDocument({
+      documentId: req.documentId,
+      status: docStatus,
+      actor: params.actor,
+      ipAddress: params.ipAddress,
+    });
+
+    req.status = params.decision;
+    req.resolvedAtIso = new Date().toISOString();
+    req.resolvedByEmpId = params.actor.employeeId;
+    req.resolvedByName = params.actor.name;
+    if (params.note?.trim()) {
+      req.note = params.note.trim();
+    }
+    return { request: req, document: updatedDoc };
+  }
+
+  clearSimsalesVerificationRequests(): number {
+    const before = this.verificationRequests.length;
+    this.verificationRequests = this.verificationRequests.filter(
+      (r) => !(r.source === 'simsales' && r.status === 'pending')
+    );
+    return before - this.verificationRequests.length;
   }
 
   async createPresignedUpload(params: {
@@ -1916,15 +2574,17 @@ export class DocumentVaultService {
     const retention = computeRetentionPolicy(params.docCategory, params.documentDateIso);
     const storageBucket =
       retention.bucketKind === 'worm' ? cfg.wormBucket : cfg.operationalBucket;
-    const baseKey = buildVaultStorageKey({
-      docCategory: params.docCategory,
-      docSubtype: params.docSubtype,
-      fopRnokpp: params.fopRnokpp || DEFAULT_FOP_ENTITY_CONFIG.rnokpp,
-      documentDateIso: params.documentDateIso,
-      locationId: params.locationId,
-      fileName: params.fileName,
-      employeeId: params.actor.employeeId,
-    });
+    const baseKey = applyVaultWriteSubfolder(
+      buildVaultStorageKey({
+        docCategory: params.docCategory,
+        docSubtype: params.docSubtype,
+        fopRnokpp: params.fopRnokpp || DEFAULT_FOP_ENTITY_CONFIG.rnokpp,
+        documentDateIso: params.documentDateIso,
+        locationId: params.locationId,
+        fileName: params.fileName,
+        employeeId: params.actor.employeeId,
+      })
+    );
     const dotIdx = baseKey.lastIndexOf('.');
     const uniqueSuffix = crypto.randomBytes(3).toString('hex');
     const storageKey =
@@ -2222,6 +2882,34 @@ export class DocumentVaultService {
       verifiedByEmpId: params.actor.employeeId,
       verifiedByName: params.actor.name,
     }).catch(() => {});
+
+    if (params.status === 'approved_by_owner' || params.status === 'rejected') {
+      for (const vr of this.verificationRequests) {
+        if (vr.documentId === doc.id && vr.status === 'pending') {
+          vr.status = params.status === 'approved_by_owner' ? 'approved' : 'rejected';
+          vr.resolvedAtIso = new Date().toISOString();
+          vr.resolvedByEmpId = params.actor.employeeId;
+          vr.resolvedByName = params.actor.name;
+        }
+      }
+    } else if (params.status === 'verified_by_accountant') {
+      this.enqueueOwnerVerificationRequest({
+        doc,
+        source: doc.tags.includes('simsales')
+          ? 'simsales'
+          : doc.docCategory === 'z_report'
+          ? 'z_report'
+          : doc.docSubtype === 'pos_sale'
+          ? 'pos'
+          : doc.docCategory === 'transfer'
+          ? 'transfer'
+          : 'upload',
+        requestedByEmpId: params.actor.employeeId,
+        requestedByName: params.actor.name,
+        requestedByClassId: params.actor.classId,
+        note: `Перевірено бухгалтером (${params.actor.name}) — потрібне затвердження власником`,
+      });
+    }
 
     await this.recordAudit({
       documentId: doc.id,

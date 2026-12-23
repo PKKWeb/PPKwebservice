@@ -342,7 +342,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   app.use(createTelegramRouter(authService, telegramService));
 
   // Маршрути двоагентної симуляції продажів (/simsales) та тестового API термінала ПУМБ
-  app.use(createSimSalesRouter(provideAiClient));
+  app.use(createSimSalesRouter(provideAiClient, documentVaultService));
 
   // Приватна інтерактивна документація (/api/docs/*) із серверною авторизацією та ACL
   app.use(createDocsLibRouter(authService));
@@ -768,9 +768,50 @@ ${envSnapshotText}${wsSnapshotText}
           : undefined,
       });
 
+      let r2Archived = false;
+      let r2Error: string | undefined;
+      let vaultDocumentId: string | undefined;
+      try {
+        const archivedSale = await documentVaultService.archiveSaleReceipt(
+          {
+            receiptId: body.receiptId,
+            receiptNumber: body.receiptNumber,
+            outlet: resolvedOutlet,
+            fopRnokpp: serverFopConfig.rnokpp,
+            paymentMethod: body.paymentMethod,
+            totalAmount,
+            counterparty: `Роздріб · ${resolvedOutlet}`,
+            source: 'pos',
+            items: body.items.map((it) => ({
+              code: it.productIdOrCode,
+              name: it.name,
+              unit: it.unit,
+              unitPrice: it.unitPrice,
+              quantity: it.quantity,
+              lineTotal: it.lineTotal,
+            })),
+          },
+          {
+            employeeId: employee.employeeId,
+            classId: employee.classId,
+            assignedOutlet: employee.assignedOutlet,
+            name: employee.fullName,
+          }
+        );
+        r2Archived = archivedSale.r2Written;
+        r2Error = archivedSale.r2Error;
+        vaultDocumentId = archivedSale.doc.id;
+      } catch (vaultErr) {
+        r2Error = vaultErr instanceof Error ? vaultErr.message : 'Помилка запису чеку у R2';
+        console.warn(formatRedactedServerLog('vault-pos-sale-autoarchive', vaultErr));
+      }
+
       return res.json({
         ok: true,
         persistedToDb: Boolean(recorded),
+        r2Archived,
+        r2Error,
+        vaultDocumentId,
         data: recorded,
       });
     } catch (error) {
@@ -1082,17 +1123,31 @@ ${envSnapshotText}${wsSnapshotText}
       };
 
       serverZReports.unshift(record);
-      await documentVaultService
-        .archiveZReport(record, {
+      let r2Archived = false;
+      let r2Error: string | undefined;
+      let vaultDocumentId: string | undefined;
+      try {
+        const archivedZ = await documentVaultService.archiveZReport(record, {
           employeeId: employee.employeeId,
           classId: employee.classId,
           assignedOutlet: employee.assignedOutlet,
           name: employee.fullName,
-        })
-        .catch((err) => {
-          console.warn(formatRedactedServerLog('vault-zreport-autoarchive', err));
         });
-      return res.status(201).json({ ok: true, data: record });
+        const ws = documentVaultService.getLastR2WriteResult(archivedZ.storageKey);
+        r2Archived = ws.writtenToR2;
+        r2Error = ws.error;
+        vaultDocumentId = archivedZ.id;
+      } catch (err) {
+        r2Error = err instanceof Error ? err.message : 'Помилка запису Z-звіту у R2';
+        console.warn(formatRedactedServerLog('vault-zreport-autoarchive', err));
+      }
+      return res.status(201).json({
+        ok: true,
+        data: record,
+        r2Archived,
+        r2Error,
+        vaultDocumentId,
+      });
     } catch (error) {
       next(error);
     }
@@ -2509,6 +2564,112 @@ ${envSnapshotText}${wsSnapshotText}
       next(error);
     }
   });
+
+  app.post('/api/vault/ensure-bucket', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      if (session.classId !== 'owner' && session.classId !== 'accountant') {
+        throw new AppSecurityError(
+          403,
+          'FORBIDDEN_ROLE',
+          'Створення та збирання R2-бакета доступне лише Власнику або Бухгалтеру.'
+        );
+      }
+      const actor = resolveVaultActor(session);
+      const result = await documentVaultService.ensureBucketsAndScaffold(actor);
+      return res.json({ ok: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/vault/verification-requests', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const session = req.authSession;
+      if (!session) {
+        throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+      }
+      const actor = resolveVaultActor(session);
+      const rawStatus = typeof req.query.status === 'string' ? req.query.status : 'all';
+      const statusFilter =
+        rawStatus === 'pending' || rawStatus === 'approved' || rawStatus === 'rejected'
+          ? rawStatus
+          : 'all';
+      const result = await documentVaultService.listVerificationRequests(actor, statusFilter);
+      return res.json({ ok: true, data: result.requests, pendingCount: result.pendingCount });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post(
+    '/api/vault/documents/:id/request-verification',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        const actor = resolveVaultActor(session);
+        const docId = String(req.params.id ?? '').trim();
+        const body = validateStrictObject<{ note?: string }>(req.body ?? {}, {
+          note: { type: 'string', required: false, minLength: 1, maxLength: 300 },
+        });
+        const created = await documentVaultService.createVerificationRequest({
+          documentId: docId,
+          actor,
+          note: body.note,
+          ipAddress: req.ip,
+        });
+        return res.status(201).json({ ok: true, data: created });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  app.post(
+    '/api/vault/verification-requests/:id/resolve',
+    requireAuthSession,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const session = req.authSession;
+        if (!session) {
+          throw new AppSecurityError(401, 'UNAUTHORIZED', 'Потрібна авторизація співробітника.');
+        }
+        if (session.classId !== 'owner') {
+          throw new AppSecurityError(
+            403,
+            'OWNER_APPROVAL_REQUIRED',
+            'Затверджувати або відхиляти запити на верифікацію може лише Власник.'
+          );
+        }
+        const actor = resolveVaultActor(session);
+        const requestId = String(req.params.id ?? '').trim();
+        const body = validateStrictObject<{ decision: 'approved' | 'rejected'; note?: string }>(
+          req.body,
+          {
+            decision: { type: 'enum', required: true, values: ['approved', 'rejected'] },
+            note: { type: 'string', required: false, minLength: 1, maxLength: 300 },
+          }
+        );
+        const resolved = await documentVaultService.resolveVerificationRequest({
+          requestId,
+          decision: body.decision,
+          actor,
+          note: body.note,
+          ipAddress: req.ip,
+        });
+        return res.json({ ok: true, data: resolved });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   app.get('/api/vault/folders', requireAuthSession, async (req: AuthenticatedRequest, res, next) => {
     try {

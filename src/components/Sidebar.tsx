@@ -43,6 +43,7 @@ interface SidebarProps {
   onOpenShipments?: () => void;
   transfersBadge: number;
   chatsBadge: number;
+  vaultBadge?: number;
   trashBadge?: number;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -75,6 +76,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenShipments,
   transfersBadge,
   chatsBadge,
+  vaultBadge = 0,
   trashBadge = 0,
   collapsed,
   onToggleCollapse,
@@ -103,7 +105,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     pos: { label: t('nav.pos'), icon: Store },
     discounts: { label: t('nav.discounts'), icon: BadgePercent },
     finance: { label: t('nav.finance'), icon: BarChart2 },
-    vault: { label: t('nav.vault'), icon: Archive },
+    vault: { label: t('nav.vault'), icon: Archive, badge: vaultBadge },
     staff: { label: t('nav.staff'), icon: UserCog },
     tasks: { label: t('nav.tasks'), icon: CheckSquare },
     assistant: { label: t('nav.assistant'), icon: Sparkles },

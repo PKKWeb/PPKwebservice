@@ -127,6 +127,7 @@ import {
   fetchFop3StateFromServer,
   fetchMyPayrollFromServer,
   fetchStaffStateFromServer,
+  fetchVaultVerificationRequestsFromServer,
   logErpActivityOnServer,
   logoutSession,
   reconcileZReportOnServer,
@@ -539,6 +540,9 @@ export default function App() {
     notificationPrefsRef.current = notificationPrefs;
   }, [notificationPrefs]);
 
+  const [vaultPendingCount, setVaultPendingCount] = useState(0);
+  const seenVaultReqIdsRef = useRef<Set<string> | null>(null);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2800);
@@ -554,6 +558,51 @@ export default function App() {
       sendBrowserNotification('Пивна Кают Компанія — Помилка', msg, prefs, { tag: 'pkk-error' });
     }
   }, []);
+
+  const refreshVaultVerificationBadge = useCallback(async () => {
+    if (
+      !authUser ||
+      authChecking ||
+      (userProfile.classId !== 'owner' && userProfile.classId !== 'accountant')
+    ) {
+      setVaultPendingCount(0);
+      return;
+    }
+    const res = await fetchVaultVerificationRequestsFromServer('pending');
+    if (!res) return;
+    setVaultPendingCount(res.pendingCount);
+    const currentIds = new Set(res.requests.map((r) => r.id));
+    if (seenVaultReqIdsRef.current === null) {
+      seenVaultReqIdsRef.current = currentIds;
+      return;
+    }
+    const newlyArrived = res.requests.filter((r) => !seenVaultReqIdsRef.current!.has(r.id));
+    seenVaultReqIdsRef.current = currentIds;
+    if (newlyArrived.length > 0 && userProfile.classId === 'owner') {
+      const first = newlyArrived[0];
+      showToast(
+        newlyArrived.length === 1
+          ? `Новий запит на верифікацію: ${first.docTitle}`
+          : `Нові запити на верифікацію власника: +${newlyArrived.length}`
+      );
+    }
+  }, [authUser, authChecking, userProfile.classId, showToast]);
+
+  useEffect(() => {
+    seenVaultReqIdsRef.current = null;
+    void refreshVaultVerificationBadge();
+    if (
+      !authUser ||
+      authChecking ||
+      (userProfile.classId !== 'owner' && userProfile.classId !== 'accountant')
+    ) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void refreshVaultVerificationBadge();
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [authUser, authChecking, userProfile.classId, refreshVaultVerificationBadge]);
 
   useEffect(() => {
     try {
@@ -2130,7 +2179,14 @@ export default function App() {
       `Закрито зміну ПРРО ${saved.fiscalZNumber} (${safeOutlet}) · виторг ${formatCurrencyUk(saved.totalSalesGross, 2)} · акциз 5%: ${formatCurrencyUk(saved.exciseTax5Amount, 2)}`,
       { outlet: safeOutlet }
     );
-    showToast(`WORM Z-звіт ${saved.fiscalZNumber} сформовано (зберігання 5 років)`);
+    if (serverRes.ok && serverRes.r2Error) {
+      showToast(`Z-звіт ${saved.fiscalZNumber} збережено, але R2 повернув помилку: ${serverRes.r2Error}`);
+    } else if (serverRes.ok && serverRes.r2Archived) {
+      showToast(`WORM Z-звіт ${saved.fiscalZNumber} записано в R2 та надіслано власнику`);
+    } else {
+      showToast(`WORM Z-звіт ${saved.fiscalZNumber} сформовано (зберігання 5 років)`);
+    }
+    void refreshVaultVerificationBadge();
   };
 
   const handleReconcileZReport = async (
@@ -2601,6 +2657,7 @@ export default function App() {
         }}
         transfersBadge={transfersBadge}
         chatsBadge={chatsBadge}
+        vaultBadge={vaultPendingCount}
         trashBadge={trashItems.length}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
@@ -3074,6 +3131,7 @@ export default function App() {
             currentUser={userProfile}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onNotify={showToast}
+            onPendingCountChange={(count) => setVaultPendingCount(count)}
           />
         )}
 

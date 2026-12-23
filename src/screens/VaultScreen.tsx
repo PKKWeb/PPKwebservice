@@ -19,12 +19,15 @@ import {
   RefreshCw,
   ScanText,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   Upload,
+  Wrench,
   X,
   XCircle,
   AlertTriangle,
+  Bell,
 } from 'lucide-react';
 import type {
   DpsBundleChecklistItem,
@@ -36,6 +39,7 @@ import type {
   VaultLocationId,
   VaultStatusInfo,
   VaultSyncR2Result,
+  VaultVerificationRequest,
 } from '../types/crm';
 import {
   buildDpsBundleChecklist,
@@ -55,11 +59,15 @@ import {
   applyVaultOcrMetadataOnServer,
   buildDpsBundleOnServer,
   downloadVaultFolderManifestFromServer,
+  ensureVaultBucketOnServer,
   fetchVaultAuditLogsFromServer,
   fetchVaultDocumentsFromServer,
   fetchVaultFoldersFromServer,
   fetchVaultStatusFromServer,
+  fetchVaultVerificationRequestsFromServer,
+  requestOwnerVerificationOnServer,
   requestVaultPresignedDownload,
+  resolveVaultVerificationRequestOnServer,
   runVaultOcrOnServer,
   syncVaultToR2OnServer,
   uploadVaultDocumentOnServer,
@@ -72,6 +80,7 @@ interface VaultScreenProps {
   currentUser: UserProfile;
   onOpenMobileMenu: () => void;
   onNotify: (message: string) => void;
+  onPendingCountChange?: (count: number) => void;
 }
 
 const ALL_VAULT_CATEGORIES: VaultDocCategory[] = [
@@ -185,6 +194,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   currentUser,
   onOpenMobileMenu,
   onNotify,
+  onPendingCountChange,
 }) => {
   const confirm = useConfirm();
   const actor = useMemo(
@@ -218,8 +228,13 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const [statusInfo, setStatusInfo] = useState<VaultStatusInfo | null>(null);
   const [docs, setDocs] = useState<VaultDocumentRecord[]>([]);
   const [folders, setFolders] = useState<VaultFolderSummary[]>([]);
-  const [viewMode, setViewMode] = useState<'files' | 'folders'>('files');
+  const [verifRequests, setVerifRequests] = useState<VaultVerificationRequest[]>([]);
+  const [pendingVerifCount, setPendingVerifCount] = useState(0);
+  const [verifFilter, setVerifFilter] = useState<'pending' | 'all' | 'approved' | 'rejected'>('pending');
+  const [viewMode, setViewMode] = useState<'files' | 'folders' | 'verifications'>('files');
   const [lastSyncResult, setLastSyncResult] = useState<VaultSyncR2Result | null>(null);
+  const [ensuringBucket, setEnsuringBucket] = useState(false);
+  const [busyReqId, setBusyReqId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -283,10 +298,11 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const loadVaultData = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
-    const [status, list, folderList] = await Promise.all([
+    const [status, list, folderList, verifData] = await Promise.all([
       fetchVaultStatusFromServer(),
       fetchVaultDocumentsFromServer(),
       fetchVaultFoldersFromServer(),
+      fetchVaultVerificationRequestsFromServer('all'),
     ]);
     if (!status && !list) {
       setLoadError('Не вдалося завантажити каталог Е-Архіву. Перевірте підключення до сервера.');
@@ -294,8 +310,13 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
     if (status) setStatusInfo(status);
     if (list) setDocs(list);
     if (folderList) setFolders(folderList);
+    if (verifData) {
+      setVerifRequests(verifData.requests);
+      setPendingVerifCount(verifData.pendingCount);
+      onPendingCountChange?.(verifData.pendingCount);
+    }
     setLoading(false);
-  }, []);
+  }, [onPendingCountChange]);
 
   useEffect(() => {
     void loadVaultData();
@@ -681,7 +702,44 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           {(currentUser.classId === 'owner' || currentUser.classId === 'accountant') && (
             <button
               type="button"
-              disabled={syncingR2}
+              disabled={ensuringBucket || syncingR2}
+              data-testid="vault-ensure-bucket-btn"
+              onClick={async () => {
+                setEnsuringBucket(true);
+                try {
+                  const res = await ensureVaultBucketOnServer();
+                  if (!res.ok) {
+                    onNotify(res.message);
+                  } else if (!res.data.configured) {
+                    onNotify(res.data.errors[0] || 'Для створення бакета задайте змінні R2_* у середовищі.');
+                  } else {
+                    if (res.data.syncResult) setLastSyncResult(res.data.syncResult);
+                    if (res.data.wormReady) {
+                      const createdText = res.data.wormCreated ? 'створено та зібрано' : 'перевірено та синхронізовано';
+                      onNotify(
+                        `Бакет «${res.data.wormBucket}» ${createdText}${res.data.errors.length ? ` (попереджень: ${res.data.errors.length})` : ''}.`
+                      );
+                    } else {
+                      onNotify(res.data.errors[0] || 'Не вдалося зібрати бакет R2.');
+                    }
+                  }
+                  await loadVaultData();
+                } finally {
+                  setEnsuringBucket(false);
+                }
+              }}
+              className="h-10 px-3.5 rounded-full glass-card text-[13px] font-medium text-[#12141A] dark:text-white inline-flex items-center gap-1.5 cursor-pointer hover:bg-white/90 dark:hover:bg-white/15 disabled:opacity-50"
+              title="Автоматично створити відсутній Cloudflare R2 бакет і розгорнути структуру папок 00–10"
+            >
+              <Wrench className="w-3.5 h-3.5 text-[#3F9B5B]" />
+              {ensuringBucket ? 'Збирання…' : 'Зібрати бакет'}
+            </button>
+          )}
+
+          {(currentUser.classId === 'owner' || currentUser.classId === 'accountant') && (
+            <button
+              type="button"
+              disabled={syncingR2 || ensuringBucket}
               data-testid="vault-sync-r2-btn"
               onClick={async () => {
                 setSyncingR2(true);
@@ -773,6 +831,14 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
           <div className="text-[11.5px] text-[#5D6475] dark:text-[#B8C5D9] font-mono truncate">
             Бакет: {statusInfo?.wormBucket ?? 'pinta-vault-worm'}
           </div>
+          {statusInfo?.writeSubfolder && (
+            <div
+              data-testid="vault-write-subfolder-badge"
+              className="text-[11px] font-mono text-[#004B9B] dark:text-[#7CD4F8] truncate"
+            >
+              Підпапка запису: /{statusInfo.writeSubfolder}/
+            </div>
+          )}
           {statusInfo?.lastError && (
             <div
               className="text-[11px] text-[#A82419] dark:text-[#FF8C82] leading-snug break-words"
@@ -916,8 +982,202 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             <FolderOpen className="w-3.5 h-3.5" />
             Папки та журнали R2 ({folders.length})
           </button>
+          <button
+            type="button"
+            data-testid="vault-tab-verifications"
+            onClick={() => setViewMode('verifications')}
+            className={`h-8 px-4 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              viewMode === 'verifications'
+                ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                : 'text-[#5D6475] dark:text-[#B5BDCE]'
+            }`}
+          >
+            <Bell className="w-3.5 h-3.5" />
+            <span>Запити власнику</span>
+            {pendingVerifCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#D93829] text-white text-[10.5px] font-bold leading-none tabular-nums">
+                {pendingVerifCount}
+              </span>
+            )}
+          </button>
         </div>
       </div>
+
+      {/* Owner Verification Requests Queue */}
+      {viewMode === 'verifications' && (
+        <div className="glass-card rounded-[24px] p-4 space-y-3" data-testid="vault-verifications-panel">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[16px] font-bold text-[#12141A] dark:text-white">
+                Запити на верифікацію від імені Власника
+              </h2>
+              <p className="text-[12.5px] text-[#5D6475] dark:text-[#A8B7CE]">
+                Автоматично створюються для нових Z-звітів, чеків продажів, накладних переміщень, завантажених файлів і кроків Simsales.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'pending', label: `Очікують (${pendingVerifCount})` },
+                  { id: 'all', label: `Усі (${verifRequests.length})` },
+                  { id: 'approved', label: 'Затверджені' },
+                  { id: 'rejected', label: 'Відхилені' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setVerifFilter(tab.id)}
+                  className={`h-8 px-3 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
+                    verifFilter === tab.id
+                      ? 'bg-[#12141A] dark:bg-white text-white dark:text-[#12141A]'
+                      : 'bg-black/5 dark:bg-white/10 text-[#5D6475] dark:text-[#C5D2E6]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {(() => {
+            const visibleReqs = verifRequests.filter((r) =>
+              verifFilter === 'all' ? true : r.status === verifFilter
+            );
+            if (visibleReqs.length === 0) {
+              return (
+                <div className="py-10 text-center text-[13px] text-[#8A91A3]">
+                  Немає запитів на верифікацію у вибраній категорії.
+                </div>
+              );
+            }
+            return (
+              <div className="space-y-2">
+                {visibleReqs.map((req) => {
+                  const sourceLabel =
+                    req.source === 'z_report'
+                      ? 'Z-звіт ПРРО'
+                      : req.source === 'pos'
+                      ? 'Продаж POS'
+                      : req.source === 'transfer'
+                      ? 'Переміщення'
+                      : req.source === 'simsales'
+                      ? 'Simsales бот'
+                      : 'Завантаження';
+                  const isBusy = busyReqId === req.id;
+                  return (
+                    <div
+                      key={req.id}
+                      data-testid={`vault-vreq-${req.id}`}
+                      className="rounded-[16px] border border-black/8 dark:border-white/10 bg-white/80 dark:bg-white/5 p-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-[7px] text-[10.5px] font-semibold bg-[#004B9B]/10 text-[#004B9B] dark:bg-[#1FA4DC]/20 dark:text-[#7CD4F8]">
+                            {sourceLabel}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-[7px] text-[10.5px] font-semibold ${
+                              req.r2Written
+                                ? 'bg-[#16A34A]/15 text-[#15803D] dark:text-[#6EE091]'
+                                : 'bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24]'
+                            }`}
+                            title={req.r2Error || req.storageKey}
+                          >
+                            {req.r2Written ? 'Записано в R2' : 'Очікує R2'}
+                          </span>
+                          <span className="text-[11px] font-mono text-[#8A91A3]">
+                            {formatDateUkFromIso(req.documentDateIso)} · {resolveLocationLabelFromVaultId(req.locationId)}
+                          </span>
+                        </div>
+                        <div className="font-bold text-[13.5px] text-[#12141A] dark:text-white leading-snug">
+                          {req.docTitle}
+                          {typeof req.amountUah === 'number' && (
+                            <span className="ml-2 font-semibold text-[#004B9B] dark:text-[#7CD4F8] tabular-nums">
+                              {formatCurrencyUk(req.amountUah, 2)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9]">
+                          Від: <strong>{req.requestedByName}</strong>
+                          {req.note ? ` · ${req.note}` : ''}
+                        </div>
+                        <div className="text-[10.5px] font-mono text-[#8A91A3] truncate" title={req.storageKey}>
+                          {req.storageKey}
+                        </div>
+                        {req.r2Error && (
+                          <div className="text-[11px] text-[#A82419] dark:text-[#FF8C82]">
+                            Помилка R2: {req.r2Error}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {req.status === 'pending' && currentUser.classId === 'owner' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              data-testid={`vault-vreq-approve-${req.id}`}
+                              onClick={async () => {
+                                setBusyReqId(req.id);
+                                const res = await resolveVaultVerificationRequestOnServer(req.id, 'approved');
+                                setBusyReqId(null);
+                                if (!res.ok) {
+                                  onNotify(res.message);
+                                  return;
+                                }
+                                onNotify(`Затверджено власником: ${req.docTitle}`);
+                                await loadVaultData();
+                              }}
+                              className="h-8 px-3 rounded-[10px] bg-[#16A34A] hover:bg-[#15803D] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Затвердити
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              data-testid={`vault-vreq-reject-${req.id}`}
+                              onClick={async () => {
+                                setBusyReqId(req.id);
+                                const res = await resolveVaultVerificationRequestOnServer(req.id, 'rejected');
+                                setBusyReqId(null);
+                                if (!res.ok) {
+                                  onNotify(res.message);
+                                  return;
+                                }
+                                onNotify(`Відхилено: ${req.docTitle}`);
+                                await loadVaultData();
+                              }}
+                              className="h-8 px-3 rounded-[10px] bg-[#FDE8E6] hover:bg-[#FCD2CE] text-[#A82419] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              Відхилити
+                            </button>
+                          </>
+                        ) : req.status === 'pending' ? (
+                          <span className="px-2.5 py-1 rounded-[10px] bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24] text-[11.5px] font-semibold">
+                            Очікує Власника
+                          </span>
+                        ) : req.status === 'approved' ? (
+                          <span className="px-2.5 py-1 rounded-[10px] bg-[#16A34A]/15 text-[#15803D] dark:text-[#6EE091] text-[11.5px] font-semibold">
+                            Затверджено{req.resolvedByName ? ` · ${req.resolvedByName}` : ''}
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-[10px] bg-[#D93829]/15 text-[#A82419] dark:text-[#FF8C82] text-[11.5px] font-semibold">
+                            Відхилено{req.resolvedByName ? ` · ${req.resolvedByName}` : ''}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {/* Folders & Activity Logs View */}
       {viewMode === 'folders' && (
@@ -929,7 +1189,17 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
             <p className="text-[12.5px] text-[#5D6475] dark:text-[#A8B7CE]">
               Кожна дія (завантаження, синхронізація, верифікація, OCR, ZIP для ДПС) записується у{' '}
               <code className="font-mono text-[11.5px]">_activity_logs/</code> та{' '}
-              <code className="font-mono text-[11.5px]">_folder_index.json</code> відповідної папки.
+              <code className="font-mono text-[11.5px]">_folder_index.json</code> відповідної папки
+              {statusInfo?.writeSubfolder ? (
+                <>
+                  {' '}
+                  усередині підпапки{' '}
+                  <code className="font-mono text-[11.5px] text-[#004B9B] dark:text-[#7CD4F8]">
+                    /{statusInfo.writeSubfolder}/
+                  </code>
+                </>
+              ) : null}
+              .
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -955,7 +1225,9 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     </span>
                   </div>
                   <div className="font-mono text-[11px] text-[#6C788C] dark:text-[#A8B7CE] truncate">
-                    {folder.folderPrefix}/
+                    {statusInfo?.writeSubfolder
+                      ? `${folder.folderPrefix}/${statusInfo.writeSubfolder}/`
+                      : `${folder.folderPrefix}/`}
                   </div>
                   <div className="text-[12px] text-[#5D6475] dark:text-[#B8C5D9] tabular-nums">
                     Файлів: <strong>{folder.filesCount}</strong> · {formatFileBytes(folder.totalBytes)} ·
@@ -1304,6 +1576,31 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                               Верифікувати
                             </button>
                           )}
+
+                          {currentUser.classId !== 'owner' &&
+                            doc.verificationStatus !== 'approved_by_owner' && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                data-testid={`vault-request-owner-${doc.id}`}
+                                onClick={async () => {
+                                  setBusyDocId(doc.id);
+                                  const res = await requestOwnerVerificationOnServer(doc.id);
+                                  setBusyDocId(null);
+                                  if (!res.ok) {
+                                    onNotify(res.message);
+                                    return;
+                                  }
+                                  onNotify(`Запит надіслано власнику: ${doc.title}`);
+                                  await loadVaultData();
+                                }}
+                                className="h-8 px-2.5 rounded-[10px] bg-[#EAF3FF] hover:bg-[#D8E9FF] text-[#004B9B] dark:bg-[#004B9B]/30 dark:text-[#8CD9FA] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                title="Надіслати власнику запит на верифікацію цього документа"
+                              >
+                                <Send className="w-3 h-3 shrink-0" />
+                                Власнику
+                              </button>
+                            )}
 
                           {canRunOcr && (
                             <button

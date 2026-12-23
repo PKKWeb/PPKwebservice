@@ -564,7 +564,10 @@ export async function createZReportOnServer(payload: {
   serviceInCash?: number;
   serviceOutCash?: number;
   offlineHoursInShift?: number;
-}): Promise<{ ok: true; data: ZReportRecord } | { ok: false; message: string }> {
+}): Promise<
+  | { ok: true; data: ZReportRecord; r2Archived?: boolean; r2Error?: string }
+  | { ok: false; message: string }
+> {
   try {
     const res = await fetch('/api/erp/z-reports', {
       method: 'POST',
@@ -572,11 +575,17 @@ export async function createZReportOnServer(payload: {
       headers: getAuthHeaders(true),
       body: JSON.stringify(payload),
     });
-    const json = await safeParseJson<{ ok?: boolean; data?: ZReportRecord; message?: string }>(res);
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: ZReportRecord;
+      r2Archived?: boolean;
+      r2Error?: string;
+      message?: string;
+    }>(res);
     if (!res.ok || !json?.ok || !json.data) {
       return { ok: false, message: json?.message || 'Не вдалося зафіксувати Z-звіт.' };
     }
-    return { ok: true, data: json.data };
+    return { ok: true, data: json.data, r2Archived: json.r2Archived, r2Error: json.r2Error };
   } catch {
     return { ok: false, message: 'Помилка мережі при закритті зміни ПРРО.' };
   }
@@ -836,6 +845,127 @@ export async function syncVaultToR2OnServer(): Promise<
     return { ok: true, data: json.data };
   } catch {
     return { ok: false, message: 'Помилка мережі при синхронізації з Cloudflare R2.' };
+  }
+}
+
+export async function ensureVaultBucketOnServer(): Promise<
+  | { ok: true; data: import('../src/types/crm').VaultBucketEnsureResult }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch('/api/vault/ensure-bucket', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({}),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultBucketEnsureResult;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося зібрати бакет Cloudflare R2.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при збиранні бакета Cloudflare R2.' };
+  }
+}
+
+export async function fetchVaultVerificationRequestsFromServer(
+  status: 'pending' | 'approved' | 'rejected' | 'all' = 'all'
+): Promise<{
+  requests: import('../src/types/crm').VaultVerificationRequest[];
+  pendingCount: number;
+} | null> {
+  try {
+    const res = await fetch(`/api/vault/verification-requests?status=${encodeURIComponent(status)}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: getAuthHeaders(false),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultVerificationRequest[];
+      pendingCount?: number;
+    }>(res);
+    if (!res.ok || !json?.ok || !Array.isArray(json.data)) return null;
+    return { requests: json.data, pendingCount: json.pendingCount ?? 0 };
+  } catch {
+    return null;
+  }
+}
+
+export async function requestOwnerVerificationOnServer(
+  documentId: string,
+  note?: string
+): Promise<
+  | { ok: true; data: import('../src/types/crm').VaultVerificationRequest }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(
+      `/api/vault/documents/${encodeURIComponent(documentId)}/request-verification`,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(note ? { note } : {}),
+      }
+    );
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: import('../src/types/crm').VaultVerificationRequest;
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося надіслати запит власнику.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при надсиланні запиту на верифікацію.' };
+  }
+}
+
+export async function resolveVaultVerificationRequestOnServer(
+  requestId: string,
+  decision: 'approved' | 'rejected',
+  note?: string
+): Promise<
+  | {
+      ok: true;
+      data: {
+        request: import('../src/types/crm').VaultVerificationRequest;
+        document: import('../src/types/crm').VaultDocumentRecord;
+      };
+    }
+  | { ok: false; message: string }
+> {
+  try {
+    const res = await fetch(
+      `/api/vault/verification-requests/${encodeURIComponent(requestId)}/resolve`,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(note ? { decision, note } : { decision }),
+      }
+    );
+    const json = await safeParseJson<{
+      ok?: boolean;
+      data?: {
+        request: import('../src/types/crm').VaultVerificationRequest;
+        document: import('../src/types/crm').VaultDocumentRecord;
+      };
+      message?: string;
+    }>(res);
+    if (!res.ok || !json?.ok || !json.data) {
+      return { ok: false, message: json?.message || 'Не вдалося опрацювати запит на верифікацію.' };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return { ok: false, message: 'Помилка мережі при затвердженні запиту.' };
   }
 }
 
