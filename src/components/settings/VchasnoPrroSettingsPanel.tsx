@@ -11,15 +11,19 @@ import {
 } from 'lucide-react';
 import type {
   RetailOutlet,
+  VchasnoDeviceInfo,
   VchasnoDmMode,
   VchasnoEmulatorScenario,
   VchasnoOutletConfig,
+  VchasnoPrintDocsConfig,
   VchasnoShiftStatus,
 } from '../../types/crm';
 import { RETAIL_OUTLETS } from '../../utils/businessLogic';
 import {
+  createDefaultPrintDocsConfig,
   createDefaultVchasnoOutletConfig,
   dmCheckShiftStatus,
+  dmFetchDevices,
   loadVchasnoConfigMap,
   normalizeVchasnoBaseUrl,
   saveVchasnoConfigMap,
@@ -33,17 +37,74 @@ export const VchasnoPrroSettingsPanel: React.FC = () => {
   const [saveMessage, setSaveMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [diagResult, setDiagResult] = useState<VchasnoShiftStatus | null>(null);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+  const [dmDevices, setDmDevices] = useState<VchasnoDeviceInfo[]>([]);
+  const [devicesNote, setDevicesNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const handleSelectOutlet = (ro: RetailOutlet) => {
     setSelectedOutlet(ro);
     setDraft(configMap[ro]);
     setSaveMessage(null);
     setDiagResult(null);
+    setDevicesNote(null);
   };
 
   const updateDraft = <K extends keyof VchasnoOutletConfig>(key: K, value: VchasnoOutletConfig[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
     setSaveMessage(null);
+  };
+
+  const updatePrintDoc = (key: keyof VchasnoPrintDocsConfig, checked: boolean) => {
+    setDraft((prev) => ({
+      ...prev,
+      printDocs: {
+        ...createDefaultPrintDocsConfig(),
+        ...prev.printDocs,
+        [key]: checked,
+      },
+    }));
+    setSaveMessage(null);
+  };
+
+  const handleLoadDevices = async () => {
+    const checked = normalizeVchasnoBaseUrl(draft.baseUrl);
+    if (draft.mode === 'live' && !checked.ok) {
+      setDevicesNote({ ok: false, text: checked.error ?? 'Невірний URL Device Manager.' });
+      return;
+    }
+    setDevicesLoading(true);
+    setDevicesNote(null);
+    try {
+      const res = await dmFetchDevices({
+        ...draft,
+        baseUrl: checked.ok ? checked.url : draft.baseUrl,
+      });
+      if (!res.ok) {
+        setDmDevices([]);
+        setDevicesNote({
+          ok: false,
+          text: res.errorMessage ?? 'Не вдалося отримати список пристроїв із Device Manager.',
+        });
+        return;
+      }
+      setDmDevices(res.devices);
+      const printersCount = res.devices.filter((d) => d.type === 'printer').length;
+      if (!draft.printerDeviceName.trim()) {
+        const firstPrinter = res.devices.find((d) => d.type === 'printer' && d.active);
+        if (firstPrinter) {
+          setDraft((prev) => ({ ...prev, printerDeviceName: firstPrinter.name }));
+        }
+      }
+      setDevicesNote({
+        ok: true,
+        text:
+          res.devices.length > 0
+            ? `Знайдено пристроїв: ${res.devices.length} (принтерів: ${printersCount}).`
+            : 'Device Manager відповів, але список пристроїв порожній — введіть назву вручну.',
+      });
+    } finally {
+      setDevicesLoading(false);
+    }
   };
 
   const handleSave = () => {
@@ -60,9 +121,14 @@ export const VchasnoPrroSettingsPanel: React.FC = () => {
       prroDeviceName: draft.prroDeviceName.trim() || createDefaultVchasnoOutletConfig(selectedOutlet).prroDeviceName,
       terminalDeviceName: draft.terminalDeviceName.trim() || 'Terminal',
       merchantId: draft.merchantId.trim(),
+      printerDeviceName: draft.printerDeviceName.trim(),
       terminalTimeoutSec: cleanTimeout,
       defaultTaxGroup: Math.max(0, Math.min(20, Math.round(Number(draft.defaultTaxGroup) || 1))),
       exciseTaxGroup: Math.max(0, Math.min(20, Math.round(Number(draft.exciseTaxGroup) || 2))),
+      printDocs: {
+        ...createDefaultPrintDocsConfig(),
+        ...draft.printDocs,
+      },
     };
     const nextMap: VchasnoConfigMap = { ...configMap, [selectedOutlet]: nextOutletCfg };
     setConfigMap(nextMap);
@@ -317,6 +383,125 @@ export const VchasnoPrroSettingsPanel: React.FC = () => {
                 <option value="decline">Відмова банку</option>
                 <option value="timeout">Таймаут терміналу</option>
               </select>
+            </div>
+          )}
+        </div>
+
+        {/* Auto-print through Device Manager (/dm/execute-prn) */}
+        <div className="pt-3 border-t border-black/6 dark:border-white/10 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                data-testid="prro-autoprint-toggle"
+                checked={draft.autoPrintEnabled}
+                onChange={(e) => updateDraft('autoPrintEnabled', e.target.checked)}
+                className="w-4 h-4 accent-[#004B9B] cursor-pointer"
+              />
+              <span className="text-[13.5px] font-semibold text-[#12141A] dark:text-white inline-flex items-center gap-1.5">
+                <Printer className="w-4 h-4 text-[#004B9B] dark:text-[#7CD4F8]" />
+                Автоматично друкувати документи через Device Manager
+              </span>
+            </label>
+
+            <button
+              type="button"
+              data-testid="prro-load-devices-btn"
+              disabled={devicesLoading}
+              onClick={() => void handleLoadDevices()}
+              className="h-8 px-3 rounded-full bg-white dark:bg-white/10 border border-black/12 dark:border-white/15 text-[12px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${devicesLoading ? 'animate-spin' : ''}`} />
+              Завантажити пристрої з ДМ
+            </button>
+          </div>
+
+          {draft.autoPrintEnabled && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                    Принтер чеків у ДМ (dev_id для /dm/execute-prn)
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="prro-printer-name-input"
+                    value={draft.printerDeviceName}
+                    onChange={(e) => updateDraft('printerDeviceName', e.target.value)}
+                    placeholder="Printer (напр. SoftPrinter)"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-white dark:bg-[#0D1829] border border-black/12 dark:border-white/15 text-[13.5px] font-mono text-[#12141A] dark:text-white"
+                  />
+                  <div className="text-[11.5px] text-[#6C788C] dark:text-[#9AA8BE]">
+                    Якщо поле порожнє, Device Manager обере принтер за замовчуванням автоматично.
+                  </div>
+                </div>
+
+                {dmDevices.length > 0 && (
+                  <div className="space-y-1.5">
+                    <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
+                      Обрати зі знайдених у Device Manager
+                    </label>
+                    <select
+                      data-testid="prro-printer-select"
+                      value={dmDevices.some((d) => d.name === draft.printerDeviceName) ? draft.printerDeviceName : ''}
+                      onChange={(e) => {
+                        if (e.target.value) updateDraft('printerDeviceName', e.target.value);
+                      }}
+                      className="w-full h-10 px-3 rounded-[12px] bg-white dark:bg-[#0D1829] border border-black/12 dark:border-white/15 text-[13px] text-[#12141A] dark:text-white cursor-pointer"
+                    >
+                      <option value="">— Оберіть принтер —</option>
+                      {dmDevices.map((d) => (
+                        <option key={`${d.type}-${d.id}-${d.name}`} value={d.name}>
+                          {d.name} ({d.type === 'printer' ? 'принтер' : d.type === 'terminal' ? 'термінал' : d.type === 'prro' ? 'ПРРО' : 'пристрій'})
+                          {d.active ? '' : ' · неактивний'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {devicesNote && (
+                <div
+                  data-testid="prro-devices-note"
+                  className={`rounded-[12px] px-3 py-2 text-[12px] font-medium flex items-center gap-2 ${
+                    devicesNote.ok
+                      ? 'bg-[#E9F7EF] dark:bg-[#16A34A]/15 text-[#15803D] dark:text-[#6EE091]'
+                      : 'bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82]'
+                  }`}
+                >
+                  {devicesNote.ok ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{devicesNote.text}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                {(
+                  [
+                    { key: 'receipts', label: 'Фіскальний чек продажу і повернення' },
+                    { key: 'terminalSlips', label: 'Банківський сліп POS-терміналу' },
+                    { key: 'reports', label: 'X-звіт та Z-звіт закриття зміни' },
+                    { key: 'cashOps', label: 'Службове внесення та видача готівки' },
+                  ] as Array<{ key: keyof VchasnoPrintDocsConfig; label: string }>
+                ).map((item) => (
+                  <label
+                    key={item.key}
+                    className="inline-flex items-center gap-2 text-[12.5px] text-[#12141A] dark:text-[#E2E8F0] cursor-pointer select-none"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.printDocs?.[item.key])}
+                      onChange={(e) => updatePrintDoc(item.key, e.target.checked)}
+                      className="w-4 h-4 accent-[#004B9B] cursor-pointer"
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
           )}
         </div>

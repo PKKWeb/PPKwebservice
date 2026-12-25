@@ -353,6 +353,28 @@ export interface PosReceipt {
 export type VchasnoDmMode = 'live' | 'emulator';
 export type VchasnoEmulatorScenario = 'approve' | 'decline' | 'timeout';
 
+export interface VchasnoPrintDocsConfig {
+  receipts: boolean;
+  terminalSlips: boolean;
+  reports: boolean;
+  cashOps: boolean;
+}
+
+export interface VchasnoDeviceInfo {
+  id: string;
+  name: string;
+  type: 'printer' | 'terminal' | 'prro' | 'other';
+  active: boolean;
+  rawType?: string;
+}
+
+export interface VchasnoDeviceListResult {
+  ok: boolean;
+  devices: VchasnoDeviceInfo[];
+  errorKind?: VchasnoErrorKind;
+  errorMessage?: string;
+}
+
 export interface VchasnoOutletConfig {
   outlet: RetailOutlet;
   enabled: boolean;
@@ -366,6 +388,9 @@ export interface VchasnoOutletConfig {
   defaultTaxGroup: number;
   exciseTaxGroup: number;
   emulatorScenario: VchasnoEmulatorScenario;
+  autoPrintEnabled: boolean;
+  printerDeviceName: string;
+  printDocs: VchasnoPrintDocsConfig;
 }
 
 export type VchasnoErrorKind =
@@ -392,6 +417,8 @@ export interface VchasnoTerminalPayResult {
   amountUah: number;
   tag: string;
   mode: VchasnoDmMode;
+  printed?: boolean;
+  printWarning?: string;
 }
 
 export interface VchasnoFiscalReceiptResult {
@@ -405,6 +432,8 @@ export interface VchasnoFiscalReceiptResult {
   docTimeIso?: string;
   tag: string;
   mode: VchasnoDmMode;
+  printed?: boolean;
+  printWarning?: string;
 }
 
 export interface VchasnoShiftStatus {
@@ -431,6 +460,8 @@ export interface VchasnoCashOpResult {
   fiscalNumber?: string;
   tag: string;
   mode: VchasnoDmMode;
+  printed?: boolean;
+  printWarning?: string;
 }
 
 export interface VchasnoXReportResult {
@@ -450,6 +481,8 @@ export interface VchasnoXReportResult {
   serviceOutCash?: number;
   cashInDrawer?: number;
   rawText?: string;
+  printed?: boolean;
+  printWarning?: string;
 }
 
 export interface VchasnoZReportResult {
@@ -462,6 +495,8 @@ export interface VchasnoZReportResult {
   closedAtIso: string;
   mode: VchasnoDmMode;
   tag: string;
+  printed?: boolean;
+  printWarning?: string;
 }
 
 export interface FinanceOperation {

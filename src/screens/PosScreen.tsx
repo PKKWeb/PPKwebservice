@@ -655,11 +655,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       bankId: terminalPay?.bankId,
       bankName: terminalPay?.bankName,
     });
+    const printWarning = fiscRes.printWarning || terminalPay?.printWarning;
     setPrroBanner({
-      tone: 'ok',
+      tone: printWarning ? 'info' : 'ok',
       text: `Чек фіскалізовано${fiscRes.fiscalNumber ? ` №${fiscRes.fiscalNumber}` : ''}${
         terminalPay?.rrn ? ` · RRN ${terminalPay.rrn}` : ''
-      }.`,
+      }${printWarning ? ` · ⚠ ${printWarning}` : fiscRes.printed ? ' · надіслано на друк' : ''}.`,
     });
   };
 
@@ -784,8 +785,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         setServiceOutInput(String(round2(current + params.amountUah)));
       }
       setPrroBanner({
-        tone: 'ok',
-        text: `${params.operationType === 'cash_in' ? 'Службове внесення' : 'Службова видача'} ${formatCurrencyUk(params.amountUah, 2)}${res.fiscalNumber ? ` · №${res.fiscalNumber}` : ''}.`,
+        tone: res.printWarning ? 'info' : 'ok',
+        text: `${params.operationType === 'cash_in' ? 'Службове внесення' : 'Службова видача'} ${formatCurrencyUk(params.amountUah, 2)}${res.fiscalNumber ? ` · №${res.fiscalNumber}` : ''}${
+          res.printWarning ? ` · ⚠ ${res.printWarning}` : res.printed ? ' · надіслано на друк' : ''
+        }.`,
       });
     }
     return res;
@@ -801,13 +804,17 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     try {
       const res = await dmRunXReport(vchasnoConfig);
       if (res.ok) {
-        setXReportPrroNote(
+        const baseNote =
           res.rawText ||
-            `X-звіт сформовано через ${res.mode === 'emulator' ? 'емуляцію' : 'Device Manager'}${
-              res.cashInDrawer !== undefined
-                ? ` · У касі: ${formatCurrencyUk(res.cashInDrawer, 2)}`
-                : ''
-            }`
+          `X-звіт сформовано через ${res.mode === 'emulator' ? 'емуляцію' : 'Device Manager'}${
+            res.cashInDrawer !== undefined
+              ? ` · У касі: ${formatCurrencyUk(res.cashInDrawer, 2)}`
+              : ''
+          }`;
+        setXReportPrroNote(
+          `${baseNote}${
+            res.printWarning ? ` · ⚠ ${res.printWarning}` : res.printed ? ' · надіслано на друк' : ''
+          }`
         );
       } else {
         setXReportPrroNote(`Помилка ПРРО: ${res.errorMessage || 'немає зв’язку з Device Manager.'}`);
@@ -890,11 +897,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         bankName: terminalPay?.bankName ?? payload.originalReceipt.bankName,
       },
     });
+    const printWarning = fiscRes.printWarning || terminalPay?.printWarning;
     setPrroBanner({
-      tone: 'ok',
+      tone: printWarning ? 'info' : 'ok',
       text: `Повернення фіскалізовано${fiscRes.fiscalNumber ? ` №${fiscRes.fiscalNumber}` : ''}${
         terminalPay?.rrn ? ` · RRN ${terminalPay.rrn}` : ''
-      }.`,
+      }${printWarning ? ` · ⚠ ${printWarning}` : fiscRes.printed ? ' · надіслано на друк' : ''}.`,
     });
   };
 
@@ -1022,8 +1030,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         prroMode: fiscRes.mode,
       });
       setPrroBanner({
-        tone: 'ok',
-        text: `Чек фіскалізовано${fiscRes.fiscalNumber ? ` №${fiscRes.fiscalNumber}` : ''}.`,
+        tone: fiscRes.printWarning ? 'info' : 'ok',
+        text: `Чек фіскалізовано${fiscRes.fiscalNumber ? ` №${fiscRes.fiscalNumber}` : ''}${
+          fiscRes.printWarning ? ` · ⚠ ${fiscRes.printWarning}` : fiscRes.printed ? ' · надіслано на друк' : ''
+        }.`,
       });
     } finally {
       setPrroBusy(false);
@@ -1063,6 +1073,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     setClosingShift(true);
     try {
       let fiscalZNumber: string | undefined;
+      let zPrintWarning: string | undefined;
+      let zPrinted: boolean | undefined;
       if (vchasnoConfig.enabled) {
         const zRes = await dmCloseShiftZReport(vchasnoConfig, cashierName || 'Касир');
         if (!zRes.ok) {
@@ -1073,6 +1085,8 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           return;
         }
         fiscalZNumber = zRes.fiscalZNumber;
+        zPrintWarning = zRes.printWarning;
+        zPrinted = zRes.printed;
         setPrroShiftStatus({
           ok: true,
           resCode: 0,
@@ -1091,8 +1105,10 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       setCloseShiftOpen(false);
       if (fiscalZNumber) {
         setPrroBanner({
-          tone: 'ok',
-          text: `Зміну закрито · фіскальний Z-звіт №${fiscalZNumber}.`,
+          tone: zPrintWarning ? 'info' : 'ok',
+          text: `Зміну закрито · фіскальний Z-звіт №${fiscalZNumber}${
+            zPrintWarning ? ` · ⚠ ${zPrintWarning}` : zPrinted ? ' · надіслано на друк' : ''
+          }.`,
         });
       }
     } finally {

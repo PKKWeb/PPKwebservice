@@ -20,8 +20,12 @@ import {
   dmOpenShift,
   dmPayOnTerminal,
   dmRunXReport,
+  extractDmPrintStatus,
+  formatDmDeviceError,
   normalizeVchasnoBaseUrl,
+  parseDmDevicesResponse,
   resetEmulatorStateForTest,
+  resolveDmExecuteUrl,
   toKopecks,
 } from './vchasnoDeviceManager.ts';
 import type { PosCartItem, Product } from '../types/crm.ts';
@@ -278,4 +282,85 @@ test('Emulator runs full shift lifecycle: status -> open -> cashIn -> card/decli
   assert.equal(xRep.cardSalesGross, 150);
   assert.equal(xRep.returnsCashGross, 70);
   assert.equal(xRep.cashInDrawer, 730);
+  assert.equal(xRep.printed, true);
+  assert.equal(fiscalSale.printed, true);
+  assert.equal(approved.printed, true);
+  assert.equal(cout.printed, true);
 });
+
+test('Auto-print routing selects /dm/execute-prn?dev_id=... vs /dm/execute and encodes printer name', () => {
+  const cfg = {
+    ...createDefaultVchasnoOutletConfig('Точка «Центр»'),
+    autoPrintEnabled: true,
+    printerDeviceName: 'Soft Printer #1',
+  };
+
+  assert.deepEqual(resolveDmExecuteUrl('http://localhost:3939', cfg, 'receipts'), {
+    url: 'http://localhost:3939/dm/execute-prn?dev_id=Soft%20Printer%20%231',
+    willPrint: true,
+  });
+
+  assert.deepEqual(
+    resolveDmExecuteUrl('http://localhost:3939/', { ...cfg, printerDeviceName: '' }, 'terminalSlips'),
+    {
+      url: 'http://localhost:3939/dm/execute-prn',
+      willPrint: true,
+    }
+  );
+
+  assert.deepEqual(
+    resolveDmExecuteUrl('http://localhost:3939', { ...cfg, autoPrintEnabled: false }, 'receipts'),
+    {
+      url: 'http://localhost:3939/dm/execute',
+      willPrint: false,
+    }
+  );
+
+  assert.deepEqual(
+    resolveDmExecuteUrl(
+      'http://localhost:3939',
+      { ...cfg, printDocs: { ...cfg.printDocs, reports: false } },
+      'reports'
+    ),
+    {
+      url: 'http://localhost:3939/dm/execute',
+      willPrint: false,
+    }
+  );
+
+  assert.deepEqual(resolveDmExecuteUrl('http://localhost:3939', cfg), {
+    url: 'http://localhost:3939/dm/execute',
+    willPrint: false,
+  });
+});
+
+test('Print status parsing handles isprint: 0/1, busy code 1105, and /dm/api/v3/devices payload', () => {
+  const notPrinted = extractDmPrintStatus({ res: 0, info: { isprint: 0 } }, true);
+  assert.equal(notPrinted.printed, false);
+  assert.match(notPrinted.printWarning ?? '', /isprint: 0/);
+
+  assert.deepEqual(extractDmPrintStatus({ res: 0, info: { isprint: 1 } }, true), { printed: true });
+  assert.deepEqual(extractDmPrintStatus({ res: 0, info: { isprint: 0 } }, false), {});
+
+  assert.match(formatDmDeviceError(1105, 'busy'), /1105/);
+  assert.equal(formatDmDeviceError(99, 'Інша помилка'), 'Інша помилка');
+
+  const devices = parseDmDevicesResponse({
+    status: 0,
+    devices: [
+      { dev_id: 'id-1', dev_name: 'SoftPrinter', type: 'printer', active: 1 },
+      { dev_id: 'id-2', dev_name: 'Test Terminal', type: 'terminal', active: 1 },
+      { dev_id: 'id-3', dev_name: 'PRRO_Center', type: 'fiscal', active: 0 },
+    ],
+  });
+  assert.equal(devices.length, 3);
+  assert.deepEqual(
+    devices.map((d) => ({ name: d.name, type: d.type, active: d.active })),
+    [
+      { name: 'SoftPrinter', type: 'printer', active: true },
+      { name: 'Test Terminal', type: 'terminal', active: true },
+      { name: 'PRRO_Center', type: 'prro', active: false },
+    ]
+  );
+});
+

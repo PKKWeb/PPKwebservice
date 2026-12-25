@@ -4,10 +4,13 @@ import type {
   Product,
   RetailOutlet,
   VchasnoCashOpResult,
+  VchasnoDeviceInfo,
+  VchasnoDeviceListResult,
   VchasnoDmMode,
   VchasnoErrorKind,
   VchasnoFiscalReceiptResult,
   VchasnoOutletConfig,
+  VchasnoPrintDocsConfig,
   VchasnoShiftStatus,
   VchasnoTerminalPayResult,
   VchasnoXReportResult,
@@ -38,6 +41,15 @@ interface EmulatorShiftState {
 
 const memoryEmulatorState = new Map<RetailOutlet, EmulatorShiftState>();
 
+export function createDefaultPrintDocsConfig(): VchasnoPrintDocsConfig {
+  return {
+    receipts: true,
+    terminalSlips: true,
+    reports: true,
+    cashOps: true,
+  };
+}
+
 export function createDefaultVchasnoOutletConfig(outlet: RetailOutlet): VchasnoOutletConfig {
   const shortKey =
     outlet === 'Точка «Центр»' ? 'Center' : outlet === 'Точка «Таїрова»' ? 'Tairova' : 'Privoz';
@@ -54,6 +66,9 @@ export function createDefaultVchasnoOutletConfig(outlet: RetailOutlet): VchasnoO
     defaultTaxGroup: 1,
     exciseTaxGroup: 2,
     emulatorScenario: 'approve',
+    autoPrintEnabled: true,
+    printerDeviceName: '',
+    printDocs: createDefaultPrintDocsConfig(),
   };
 }
 
@@ -99,10 +114,24 @@ export function loadVchasnoConfigMap(): VchasnoConfigMap {
     for (const ro of RETAIL_OUTLETS) {
       const saved = parsed?.[ro];
       if (!saved || typeof saved !== 'object') continue;
+      const savedPrintDocs =
+        saved.printDocs && typeof saved.printDocs === 'object' ? saved.printDocs : {};
       defaults[ro] = {
         ...defaults[ro],
         ...saved,
         outlet: ro,
+        autoPrintEnabled:
+          typeof saved.autoPrintEnabled === 'boolean'
+            ? saved.autoPrintEnabled
+            : defaults[ro].autoPrintEnabled,
+        printerDeviceName:
+          typeof saved.printerDeviceName === 'string'
+            ? saved.printerDeviceName
+            : defaults[ro].printerDeviceName,
+        printDocs: {
+          ...createDefaultPrintDocsConfig(),
+          ...savedPrintDocs,
+        },
         terminalTimeoutSec:
           typeof saved.terminalTimeoutSec === 'number' &&
           Number.isFinite(saved.terminalTimeoutSec) &&
@@ -586,16 +615,198 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 // ---------------------------------------------------------------------------
 type RawDmResponse = Record<string, unknown>;
 
+export type VchasnoPrintDocKind = keyof VchasnoPrintDocsConfig;
+
+export function resolveDmExecuteUrl(
+  baseUrl: string,
+  cfg: Pick<VchasnoOutletConfig, 'autoPrintEnabled' | 'printerDeviceName' | 'printDocs'>,
+  printKind?: VchasnoPrintDocKind
+): { url: string; willPrint: boolean } {
+  const cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  const shouldPrint =
+    Boolean(printKind) &&
+    Boolean(cfg.autoPrintEnabled) &&
+    Boolean(cfg.printDocs?.[printKind as VchasnoPrintDocKind]);
+  if (!shouldPrint) {
+    return { url: `${cleanBase}/dm/execute`, willPrint: false };
+  }
+  const printerName = String(cfg.printerDeviceName || '').trim();
+  const query = printerName ? `?dev_id=${encodeURIComponent(printerName)}` : '';
+  return { url: `${cleanBase}/dm/execute-prn${query}`, willPrint: true };
+}
+
+export function extractDmPrintStatus(
+  data: Record<string, unknown>,
+  attemptedPrint: boolean
+): { printed?: boolean; printWarning?: string } {
+  if (!attemptedPrint) return {};
+  const info = asRecord(data.info) ?? asRecord(data.fiscal) ?? asRecord(data.pay) ?? data;
+  const rawFlag = info.isprint ?? data.isprint;
+  if (rawFlag === 0 || rawFlag === false || rawFlag === '0') {
+    return {
+      printed: false,
+      printWarning:
+        'Документ виконано, але принтер не відповів (isprint: 0). Перевірте SoftPrinter або налаштування принтера в Device Manager.',
+    };
+  }
+  if (rawFlag === 1 || rawFlag === true || rawFlag === '1') {
+    return { printed: true };
+  }
+  return { printed: true };
+}
+
+export function formatDmDeviceError(resCode: number, rawErr: string): string {
+  if (resCode === 1105) {
+    return 'Пристрій зайнятий попередньою операцією друку або фіскалізації (код 1105). Зачекайте кілька секунд і повторіть дію.';
+  }
+  return rawErr;
+}
+
+function normalizeDmDeviceType(rawType: string, rawName: string): VchasnoDeviceInfo['type'] {
+  const t = `${rawType} ${rawName}`.toLowerCase();
+  if (t.includes('print') || t.includes('softprinter') || t.includes('screen') || t.includes('принтер')) {
+    return 'printer';
+  }
+  if (t.includes('term') || t.includes('pos') || t.includes('bank') || t.includes('pay') || t.includes('термінал')) {
+    return 'terminal';
+  }
+  if (t.includes('prro') || t.includes('kasa') || t.includes('fiscal') || t.includes('прро') || t.includes('каса')) {
+    return 'prro';
+  }
+  return 'other';
+}
+
+export function parseDmDevicesResponse(raw: unknown): VchasnoDeviceInfo[] {
+  const root = asRecord(raw);
+  const candidates = Array.isArray(raw)
+    ? raw
+    : Array.isArray(root?.devices)
+      ? root.devices
+      : Array.isArray(root?.list)
+        ? root.list
+        : Array.isArray(root?.items)
+          ? root.items
+          : [];
+  const out: VchasnoDeviceInfo[] = [];
+  for (const item of candidates) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const name = readStr(rec, 'dev_name', 'name', 'title', 'dev_id', 'id');
+    if (!name) continue;
+    const id = readStr(rec, 'dev_id', 'id', 'dev_name', 'name') ?? name;
+    const rawType = readStr(rec, 'type', 'dev_type', 'kind') ?? '';
+    const activeRaw = rec.active;
+    const active = activeRaw === undefined ? true : activeRaw !== 0 && activeRaw !== false && activeRaw !== '0';
+    out.push({
+      id,
+      name,
+      type: normalizeDmDeviceType(rawType, name),
+      active,
+      rawType: rawType || undefined,
+    });
+  }
+  return out;
+}
+
+export async function dmFetchDevices(
+  cfg: VchasnoOutletConfig,
+  options?: CallOptions
+): Promise<VchasnoDeviceListResult> {
+  if (cfg.mode === 'emulator') {
+    await sleep(options?.emulatorDelayMs ?? 200, options?.signal);
+    return {
+      ok: true,
+      devices: [
+        { id: 'emu-prro', name: cfg.prroDeviceName || 'PRRO_Center', type: 'prro', active: true, rawType: 'prro' },
+        { id: 'emu-term', name: cfg.terminalDeviceName || 'Terminal', type: 'terminal', active: true, rawType: 'terminal' },
+        {
+          id: 'emu-printer',
+          name: cfg.printerDeviceName || 'Printer',
+          type: 'printer',
+          active: true,
+          rawType: 'printer',
+        },
+      ],
+    };
+  }
+
+  const checkedUrl = normalizeVchasnoBaseUrl(cfg.baseUrl);
+  if (!checkedUrl.ok) {
+    return { ok: false, devices: [], errorKind: 'invalid_url', errorMessage: checkedUrl.error ?? 'Невірний URL.' };
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 10_000);
+
+  try {
+    const res = await fetch(`${checkedUrl.url}/dm/api/v3/devices`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let data: unknown = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      return {
+        ok: false,
+        devices: [],
+        errorKind: 'fiscal_error',
+        errorMessage: `Device Manager повернув некоректний список пристроїв (HTTP ${res.status}).`,
+      };
+    }
+    if (!res.ok) {
+      const rec = asRecord(data);
+      return {
+        ok: false,
+        devices: [],
+        errorKind: 'fiscal_error',
+        errorMessage: readStr(rec, 'error', 'errortxt') ?? `Не вдалося отримати список пристроїв (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      ok: true,
+      devices: parseDmDevicesResponse(data),
+    };
+  } catch (err) {
+    if (timedOut) {
+      return {
+        ok: false,
+        devices: [],
+        errorKind: 'timeout',
+        errorMessage: 'Перевищено час очікування відповіді від /dm/api/v3/devices.',
+      };
+    }
+    const classified = classifyDmFetchError(err, checkedUrl.url);
+    return { ok: false, devices: [], errorKind: classified.kind, errorMessage: classified.message };
+  } finally {
+    clearTimeout(timer);
+    options?.signal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
 async function executeDmRequest(params: {
   cfg: VchasnoOutletConfig;
   payload: Record<string, unknown>;
   timeoutMs: number;
+  printKind?: VchasnoPrintDocKind;
   signal?: AbortSignal;
-}): Promise<{ ok: true; data: RawDmResponse } | { ok: false; kind: VchasnoErrorKind; message: string }> {
+}): Promise<
+  | { ok: true; data: RawDmResponse; willPrint: boolean }
+  | { ok: false; kind: VchasnoErrorKind; message: string }
+> {
   const checkedUrl = normalizeVchasnoBaseUrl(params.cfg.baseUrl);
   if (!checkedUrl.ok) {
     return { ok: false, kind: 'invalid_url', message: checkedUrl.error ?? 'Невірний URL.' };
   }
+
+  const endpoint = resolveDmExecuteUrl(checkedUrl.url, params.cfg, params.printKind);
 
   const controller = new AbortController();
   let timedOut = false;
@@ -607,7 +818,7 @@ async function executeDmRequest(params: {
   }, params.timeoutMs);
 
   try {
-    const res = await fetch(`${checkedUrl.url}/dm/execute`, {
+    const res = await fetch(endpoint.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params.payload),
@@ -628,7 +839,7 @@ async function executeDmRequest(params: {
       const errTxt = typeof data.errortxt === 'string' && data.errortxt ? data.errortxt : `HTTP ${res.status}`;
       return { ok: false, kind: 'fiscal_error', message: errTxt };
     }
-    return { ok: true, data };
+    return { ok: true, data, willPrint: endpoint.willPrint };
   } catch (err) {
     if (timedOut) {
       return {
@@ -887,6 +1098,7 @@ export async function dmPayOnTerminal(
       amountUah: absAmount,
       tag,
       mode: 'emulator',
+      printed: Boolean(cfg.autoPrintEnabled && cfg.printDocs?.terminalSlips),
     };
   }
 
@@ -894,6 +1106,7 @@ export async function dmPayOnTerminal(
     cfg,
     payload: buildDmTerminalPayPayload({ cfg, amountUah: absAmount, tag }),
     timeoutMs: Math.max(15, cfg.terminalTimeoutSec) * 1000,
+    printKind: 'terminalSlips',
     signal: options?.signal,
   });
   if (!res.ok) {
@@ -918,9 +1131,12 @@ export async function dmPayOnTerminal(
     return {
       ok: false,
       errorKind: 'terminal_declined',
-      errorMessage: isMerchErr
-        ? `${rawErr} (Для «Тестового Банку» у налаштуваннях ПРРО вкажіть merch: 7777778 або ACDCSSI10000000.)`
-        : rawErr,
+      errorMessage: formatDmDeviceError(
+        resCode,
+        isMerchErr
+          ? `${rawErr} (Для «Тестового Банку» у налаштуваннях ПРРО вкажіть merch: 7777778 або ACDCSSI10000000.)`
+          : rawErr
+      ),
       resCode,
       amountUah: absAmount,
       tag,
@@ -940,6 +1156,7 @@ export async function dmPayOnTerminal(
     amountUah: absAmount,
     tag,
     mode: 'live',
+    ...extractDmPrintStatus(res.data, res.willPrint),
   };
 }
 
@@ -968,6 +1185,7 @@ export async function dmCancelOrRefundTerminal(params: {
       amountUah: absAmount,
       tag,
       mode: 'emulator',
+      printed: Boolean(params.cfg.autoPrintEnabled && params.cfg.printDocs?.terminalSlips),
     };
   }
 
@@ -981,6 +1199,7 @@ export async function dmCancelOrRefundTerminal(params: {
       tag,
     }),
     timeoutMs: Math.max(15, params.cfg.terminalTimeoutSec) * 1000,
+    printKind: 'terminalSlips',
     signal: params.options?.signal,
   });
   if (!res.ok) {
@@ -1004,9 +1223,12 @@ export async function dmCancelOrRefundTerminal(params: {
     return {
       ok: false,
       errorKind: 'terminal_declined',
-      errorMessage: isMerchErr
-        ? `${rawErr} (Для «Тестового Банку» у налаштуваннях ПРРО вкажіть merch: 7777778 або ACDCSSI10000000.)`
-        : rawErr,
+      errorMessage: formatDmDeviceError(
+        resCode,
+        isMerchErr
+          ? `${rawErr} (Для «Тестового Банку» у налаштуваннях ПРРО вкажіть merch: 7777778 або ACDCSSI10000000.)`
+          : rawErr
+      ),
       resCode,
       amountUah: absAmount,
       tag,
@@ -1026,6 +1248,7 @@ export async function dmCancelOrRefundTerminal(params: {
     amountUah: absAmount,
     tag,
     mode: 'live',
+    ...extractDmPrintStatus(res.data, res.willPrint),
   };
 }
 
@@ -1075,6 +1298,7 @@ export async function dmFiscalizeSaleReceipt(params: {
       docTimeIso: nowIso,
       tag,
       mode: 'emulator',
+      printed: Boolean(params.cfg.autoPrintEnabled && params.cfg.printDocs?.receipts),
     };
   }
 
@@ -1083,6 +1307,7 @@ export async function dmFiscalizeSaleReceipt(params: {
     cfg: params.cfg,
     payload,
     timeoutMs: 30_000,
+    printKind: 'receipts',
     signal: params.options?.signal,
   });
   if (!res.ok) {
@@ -1100,7 +1325,10 @@ export async function dmFiscalizeSaleReceipt(params: {
     return {
       ok: false,
       errorKind: 'fiscal_error',
-      errorMessage: readStr(res.data, 'errortxt') ?? `Помилка фіскалізації чека (код ${resCode}).`,
+      errorMessage: formatDmDeviceError(
+        resCode,
+        readStr(res.data, 'errortxt') ?? `Помилка фіскалізації чека (код ${resCode}).`
+      ),
       resCode,
       tag,
       mode: 'live',
@@ -1117,6 +1345,7 @@ export async function dmFiscalizeSaleReceipt(params: {
     docTimeIso: readStr(info, 'dt', 'date') ?? new Date().toISOString(),
     tag,
     mode: 'live',
+    ...extractDmPrintStatus(res.data, res.willPrint),
   };
 }
 
@@ -1167,6 +1396,7 @@ export async function dmFiscalizeReturnReceipt(params: {
       docTimeIso: nowIso,
       tag,
       mode: 'emulator',
+      printed: Boolean(params.cfg.autoPrintEnabled && params.cfg.printDocs?.receipts),
     };
   }
 
@@ -1174,6 +1404,7 @@ export async function dmFiscalizeReturnReceipt(params: {
     cfg: params.cfg,
     payload: buildDmReturnReceiptPayload({ ...params, tag }),
     timeoutMs: 30_000,
+    printKind: 'receipts',
     signal: params.options?.signal,
   });
   if (!res.ok) {
@@ -1191,7 +1422,10 @@ export async function dmFiscalizeReturnReceipt(params: {
     return {
       ok: false,
       errorKind: 'fiscal_error',
-      errorMessage: readStr(res.data, 'errortxt') ?? `Помилка чека повернення (код ${resCode}).`,
+      errorMessage: formatDmDeviceError(
+        resCode,
+        readStr(res.data, 'errortxt') ?? `Помилка чека повернення (код ${resCode}).`
+      ),
       resCode,
       tag,
       mode: 'live',
@@ -1208,6 +1442,7 @@ export async function dmFiscalizeReturnReceipt(params: {
     docTimeIso: readStr(info, 'dt', 'date') ?? new Date().toISOString(),
     tag,
     mode: 'live',
+    ...extractDmPrintStatus(res.data, res.willPrint),
   };
 }
 
@@ -1254,6 +1489,7 @@ export async function dmCashOperation(params: {
       fiscalNumber: `EMU-${params.operationType === 'cash_in' ? 'IN' : 'OUT'}-${nextDoc}`,
       tag,
       mode: 'emulator',
+      printed: Boolean(params.cfg.autoPrintEnabled && params.cfg.printDocs?.cashOps),
     };
   }
 
@@ -1261,6 +1497,7 @@ export async function dmCashOperation(params: {
     cfg: params.cfg,
     payload: buildDmCashOpPayload({ ...params, tag }),
     timeoutMs: 20_000,
+    printKind: 'cashOps',
     signal: params.options?.signal,
   });
   if (!res.ok) {
@@ -1280,7 +1517,10 @@ export async function dmCashOperation(params: {
     return {
       ok: false,
       errorKind: 'fiscal_error',
-      errorMessage: readStr(res.data, 'errortxt') ?? `Помилка службової операції (код ${resCode}).`,
+      errorMessage: formatDmDeviceError(
+        resCode,
+        readStr(res.data, 'errortxt') ?? `Помилка службової операції (код ${resCode}).`
+      ),
       resCode,
       operationType: params.operationType,
       amountUah: absAmount,
@@ -1297,6 +1537,7 @@ export async function dmCashOperation(params: {
     fiscalNumber: readStr(info, 'docno', 'fiscal_num', 'id'),
     tag,
     mode: 'live',
+    ...extractDmPrintStatus(res.data, res.willPrint),
   };
 }
 
@@ -1324,6 +1565,7 @@ export async function dmRunXReport(
       serviceOutCash: st.cashOut,
       cashInDrawer,
       rawText: `X-звіт зміни №${st.shiftNumber} (емуляція): продажів ${st.salesCount}, повернень ${st.returnsCount}, у касі ${cashInDrawer.toFixed(2)} грн.`,
+      printed: Boolean(cfg.autoPrintEnabled && cfg.printDocs?.reports),
     };
   }
 
@@ -1331,6 +1573,7 @@ export async function dmRunXReport(
     cfg,
     payload: buildDmXReportPayload(cfg),
     timeoutMs: 25_000,
+    printKind: 'reports',
     signal: options?.signal,
   });
   if (!res.ok) {
@@ -1348,7 +1591,10 @@ export async function dmRunXReport(
     return {
       ok: false,
       errorKind: 'fiscal_error',
-      errorMessage: readStr(res.data, 'errortxt') ?? `Не вдалося сформувати X-звіт (код ${resCode}).`,
+      errorMessage: formatDmDeviceError(
+        resCode,
+        readStr(res.data, 'errortxt') ?? `Не вдалося сформувати X-звіт (код ${resCode}).`
+      ),
       resCode,
       mode: 'live',
       generatedAtIso,
@@ -1370,6 +1616,7 @@ export async function dmRunXReport(
     serviceOutCash: readNum(info, 'out_sum', 'cash_out'),
     cashInDrawer: readNum(info, 'drawer_sum', 'balance'),
     rawText: readStr(info, 'text', 'check_text'),
+    ...extractDmPrintStatus(res.data, res.willPrint),
   };
 }
 
@@ -1400,6 +1647,7 @@ export async function dmCloseShiftZReport(
       closedAtIso,
       mode: 'emulator',
       tag,
+      printed: Boolean(cfg.autoPrintEnabled && cfg.printDocs?.reports),
     };
   }
 
@@ -1407,6 +1655,7 @@ export async function dmCloseShiftZReport(
     cfg,
     payload: buildDmZReportPayload(cfg, cashierName, tag),
     timeoutMs: 30_000,
+    printKind: 'reports',
     signal: options?.signal,
   });
   if (!res.ok) {
@@ -1425,7 +1674,10 @@ export async function dmCloseShiftZReport(
     return {
       ok: false,
       errorKind: 'fiscal_error',
-      errorMessage: readStr(res.data, 'errortxt') ?? `Не вдалося закрити зміну (код ${resCode}).`,
+      errorMessage: formatDmDeviceError(
+        resCode,
+        readStr(res.data, 'errortxt') ?? `Не вдалося закрити зміну (код ${resCode}).`
+      ),
       resCode,
       closedAtIso,
       mode: 'live',
@@ -1441,5 +1693,6 @@ export async function dmCloseShiftZReport(
     closedAtIso,
     mode: 'live',
     tag,
+    ...extractDmPrintStatus(res.data, res.willPrint),
   };
 }

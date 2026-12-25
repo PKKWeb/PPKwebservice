@@ -378,7 +378,13 @@ export const VchasnoCashOpModal: React.FC<{
               )}
               <span>
                 {result.ok
-                  ? `${result.operationType === 'cash_in' ? 'Внесено' : 'Видано'} ${formatCurrencyUk(result.amountUah, 2)}${result.fiscalNumber ? ` · Фіск. №${result.fiscalNumber}` : ''}`
+                  ? `${result.operationType === 'cash_in' ? 'Внесено' : 'Видано'} ${formatCurrencyUk(result.amountUah, 2)}${result.fiscalNumber ? ` · Фіск. №${result.fiscalNumber}` : ''}${
+                      result.printWarning
+                        ? ` · ⚠ ${result.printWarning}`
+                        : result.printed
+                          ? ' · надіслано на друк'
+                          : ''
+                    }`
                   : result.errorMessage}
               </span>
             </div>
