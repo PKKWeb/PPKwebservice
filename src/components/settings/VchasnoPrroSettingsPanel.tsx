@@ -224,15 +224,29 @@ export const VchasnoPrroSettingsPanel: React.FC = () => {
 
           <div className="space-y-1.5">
             <label className="text-[12px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
-              ID мерчанта банку (необов’язково)
+              ID мерчанта банку (merch)
             </label>
             <input
               type="text"
+              data-testid="prro-merchant-id-input"
               value={draft.merchantId}
               onChange={(e) => updateDraft('merchantId', e.target.value)}
-              placeholder="7777798"
+              placeholder="7777778"
               className="w-full h-10 px-3.5 rounded-[12px] bg-white dark:bg-[#0D1829] border border-black/12 dark:border-white/15 text-[13.5px] font-mono text-[#12141A] dark:text-white"
             />
+            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#6C788C] dark:text-[#9AA8BE]">
+              <span>Для «Тестового Банку»:</span>
+              {(['7777778', 'ACDCSSI10000000'] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => updateDraft('merchantId', code)}
+                  className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 hover:bg-[#004B9B]/15 dark:hover:bg-[#7CD4F8]/20 font-mono text-[11px] text-[#004B9B] dark:text-[#7CD4F8] cursor-pointer"
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-2.5">

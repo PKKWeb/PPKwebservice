@@ -91,7 +91,7 @@ test('normalizeVchasnoBaseUrl validates http/https URLs and rejects unsafe schem
 test('Device Manager JSON payload builders cover tasks 0,1,2,3,4,10,11,18 and terminal pay/refund', () => {
   const cfg = {
     ...createDefaultVchasnoOutletConfig('Точка «Центр»'),
-    merchantId: '7777798',
+    merchantId: '7777778',
     defaultTaxGroup: 1,
     exciseTaxGroup: 2,
   };
@@ -113,7 +113,7 @@ test('Device Manager JSON payload builders cover tasks 0,1,2,3,4,10,11,18 and te
   assert.equal(termPay.type, 3);
   assert.equal(termPay.pay.task, 6);
   assert.equal(termPay.pay.sum, 15000);
-  assert.equal(termPay.pay.merch, '7777798');
+  assert.equal(termPay.pay.merch, '7777778');
 
   const termRefund = buildDmTerminalRefundPayload({
     cfg,

@@ -910,13 +910,17 @@ export async function dmPayOnTerminal(
   const resCode = readNum(res.data, 'res') ?? 0;
   const info = asRecord(res.data.pay) ?? asRecord(res.data.info) ?? res.data;
   if (resCode !== 0) {
+    const rawErr =
+      readStr(res.data, 'errortxt') ??
+      readStr(info, 'errortxt', 'message') ??
+      `Відмова POS-терміналу (код ${resCode}).`;
+    const isMerchErr = /merch|мерчант/i.test(rawErr);
     return {
       ok: false,
       errorKind: 'terminal_declined',
-      errorMessage:
-        readStr(res.data, 'errortxt') ??
-        readStr(info, 'errortxt', 'message') ??
-        `Відмова POS-терміналу (код ${resCode}).`,
+      errorMessage: isMerchErr
+        ? `${rawErr} (Для «Тестового Банку» у налаштуваннях ПРРО вкажіть merch: 7777778 або ACDCSSI10000000.)`
+        : rawErr,
       resCode,
       amountUah: absAmount,
       tag,
@@ -993,10 +997,16 @@ export async function dmCancelOrRefundTerminal(params: {
   const resCode = readNum(res.data, 'res') ?? 0;
   const info = asRecord(res.data.pay) ?? asRecord(res.data.info) ?? res.data;
   if (resCode !== 0) {
+    const rawErr =
+      readStr(res.data, 'errortxt') ??
+      `Не вдалося виконати повернення на терміналі (код ${resCode}).`;
+    const isMerchErr = /merch|мерчант/i.test(rawErr);
     return {
       ok: false,
       errorKind: 'terminal_declined',
-      errorMessage: readStr(res.data, 'errortxt') ?? `Не вдалося виконати повернення на терміналі (код ${resCode}).`,
+      errorMessage: isMerchErr
+        ? `${rawErr} (Для «Тестового Банку» у налаштуваннях ПРРО вкажіть merch: 7777778 або ACDCSSI10000000.)`
+        : rawErr,
       resCode,
       amountUah: absAmount,
       tag,
