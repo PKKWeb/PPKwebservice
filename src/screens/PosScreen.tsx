@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Search,
@@ -25,6 +25,11 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
+  CreditCard,
+  ArrowDownLeft,
+  PlayCircle,
+  AlertTriangle,
+  CheckCircle2,
 } from 'lucide-react';
 import type {
   DiscountCardRecord,
@@ -39,6 +44,9 @@ import type {
   ProductCategory,
   RetailOutlet,
   TradeLocationRegistry,
+  VchasnoOutletConfig,
+  VchasnoShiftStatus,
+  VchasnoTerminalPayResult,
 } from '../types/crm';
 import { formatCurrencyUk, formatQtyUk } from '../utils/formatters';
 import {
@@ -78,6 +86,24 @@ import {
   RefundReceiptModal,
   XReportModal,
 } from '../components/pos/PosModals';
+import {
+  VchasnoCashOpModal,
+  VchasnoPaymentProgressModal,
+  type VchasnoPaymentFlowState,
+} from '../components/pos/VchasnoPosModals';
+import {
+  dmCancelOrRefundTerminal,
+  dmCashOperation,
+  dmCheckShiftStatus,
+  dmCloseShiftZReport,
+  dmFiscalizeReturnReceipt,
+  dmFiscalizeSaleReceipt,
+  dmOpenShift,
+  dmPayOnTerminal,
+  dmRunXReport,
+  generateDmTag,
+  loadVchasnoConfigMap,
+} from '../utils/vchasnoDeviceManager';
 
 interface PosScreenProps {
   products: Product[];
@@ -99,7 +125,23 @@ interface PosScreenProps {
       matchedBy: DiscountIdentificationMode;
       discountTotalUah: number;
     },
-    splitAmounts?: { cashAmount: number; cardAmount: number }
+    splitAmounts?: { cashAmount: number; cardAmount: number },
+    fiscalMeta?: Partial<
+      Pick<
+        PosReceipt,
+        | 'fiscalNumber'
+        | 'authCode'
+        | 'rrn'
+        | 'cardMask'
+        | 'paySystem'
+        | 'terminalId'
+        | 'bankId'
+        | 'bankName'
+        | 'fiscalQrUrl'
+        | 'fiscalTag'
+        | 'prroMode'
+      >
+    >
   ) => void;
   onRecordRefund?: (payload: {
     originalReceipt: PosReceipt;
@@ -108,6 +150,22 @@ interface PosScreenProps {
     splitCashAmount?: number;
     splitCardAmount?: number;
     reason: string;
+    fiscalMeta?: Partial<
+      Pick<
+        PosReceipt,
+        | 'fiscalNumber'
+        | 'authCode'
+        | 'rrn'
+        | 'cardMask'
+        | 'paySystem'
+        | 'terminalId'
+        | 'bankId'
+        | 'bankName'
+        | 'fiscalQrUrl'
+        | 'fiscalTag'
+        | 'prroMode'
+      >
+    >;
   }) => Promise<void> | void;
   offlinePendingCount?: number;
   isOnline?: boolean;
@@ -116,7 +174,7 @@ interface PosScreenProps {
   onCloseShiftZReport: (
     outlet: RetailOutlet,
     shiftReceipts: PosReceipt[],
-    options?: { serviceInCash?: number; serviceOutCash?: number }
+    options?: { serviceInCash?: number; serviceOutCash?: number; fiscalZNumber?: string }
   ) => Promise<void> | void;
   onExport1C: () => void;
   onOpenMobileMenu: () => void;
@@ -184,6 +242,67 @@ export const PosScreen: React.FC<PosScreenProps> = ({
   const [serviceInInput, setServiceInInput] = useState('2000');
   const [serviceOutInput, setServiceOutInput] = useState('0');
   const [closingShift, setClosingShift] = useState(false);
+
+  // Vchasno.Kasa Device Manager integration (per-outlet)
+  const [vchasnoConfigMap, setVchasnoConfigMap] = useState<Record<RetailOutlet, VchasnoOutletConfig>>(
+    () => loadVchasnoConfigMap()
+  );
+  const vchasnoConfig = vchasnoConfigMap[effectiveOutlet];
+  const [prroShiftStatus, setPrroShiftStatus] = useState<VchasnoShiftStatus | null>(null);
+  const [prroBusy, setPrroBusy] = useState(false);
+  const [prroBanner, setPrroBanner] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(
+    null
+  );
+  const [cashOpOpen, setCashOpOpen] = useState(false);
+  const [xReportPrroNote, setXReportPrroNote] = useState<string | undefined>(undefined);
+  const [vchasnoFlow, setVchasnoFlow] = useState<VchasnoPaymentFlowState | null>(null);
+  const terminalAbortRef = useRef<AbortController | null>(null);
+  const pendingSaleRef = useRef<{
+    outlet: RetailOutlet;
+    items: PosCartItem[];
+    paymentMethod: PosPaymentMethod;
+    total: number;
+    discountInfo?: {
+      cardNumber: string;
+      holderName: string;
+      matchedBy: DiscountIdentificationMode;
+      discountTotalUah: number;
+    };
+    splitAmounts?: { cashAmount: number; cardAmount: number };
+    cashAmount: number;
+    cardAmount: number;
+    fiscalTag: string;
+    terminalPay: VchasnoTerminalPayResult | null;
+  } | null>(null);
+
+  const refreshVchasnoConfig = useCallback(() => {
+    setVchasnoConfigMap(loadVchasnoConfigMap());
+  }, []);
+
+  useEffect(() => {
+    refreshVchasnoConfig();
+    window.addEventListener('focus', refreshVchasnoConfig);
+    return () => window.removeEventListener('focus', refreshVchasnoConfig);
+  }, [effectiveOutlet, refreshVchasnoConfig]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPrroShiftStatus(null);
+    setPrroBanner(null);
+    if (!vchasnoConfig?.enabled) return;
+    void dmCheckShiftStatus(vchasnoConfig).then((st) => {
+      if (!cancelled) setPrroShiftStatus(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    vchasnoConfig?.enabled,
+    vchasnoConfig?.mode,
+    vchasnoConfig?.baseUrl,
+    vchasnoConfig?.prroDeviceName,
+    effectiveOutlet,
+  ]);
 
   // Quick products state (per outlet) + settings modal
   const [quickProductsMap, setQuickProductsMap] = useState<QuickProductsByOutlet>(() =>
@@ -448,6 +567,337 @@ export const PosScreen: React.FC<PosScreenProps> = ({
     setDiscountLookupError(null);
   };
 
+  const finalizeRecordedSale = (
+    pending: NonNullable<typeof pendingSaleRef.current>,
+    fiscalMeta?: Partial<
+      Pick<
+        PosReceipt,
+        | 'fiscalNumber'
+        | 'authCode'
+        | 'rrn'
+        | 'cardMask'
+        | 'paySystem'
+        | 'terminalId'
+        | 'bankId'
+        | 'bankName'
+        | 'fiscalQrUrl'
+        | 'fiscalTag'
+        | 'prroMode'
+      >
+    >
+  ) => {
+    onRecordSale(
+      pending.outlet,
+      pending.items,
+      pending.paymentMethod,
+      pending.discountInfo,
+      pending.splitAmounts,
+      fiscalMeta
+    );
+    pendingSaleRef.current = null;
+    setVchasnoFlow(null);
+    setCart([]);
+    setSplitCashInput('0');
+    handleClearDiscount();
+    setIsMobileCartOpen(false);
+  };
+
+  const runVchasnoStep2Fiscalize = async (
+    pending: NonNullable<typeof pendingSaleRef.current>,
+    terminalPay: VchasnoTerminalPayResult | null
+  ) => {
+    setVchasnoFlow({
+      step: 'fiscalizing',
+      cardAmount: pending.cardAmount,
+      cashAmount: pending.cashAmount,
+      totalAmount: pending.total,
+      mode: vchasnoConfig.mode,
+      terminalResult: terminalPay,
+    });
+
+    const fiscRes = await dmFiscalizeSaleReceipt({
+      cfg: vchasnoConfig,
+      cashierName: cashierName || 'Касир',
+      items: pending.items,
+      products,
+      totalAmount: pending.total,
+      paymentMethod: pending.paymentMethod,
+      splitCashAmount: pending.splitAmounts?.cashAmount,
+      splitCardAmount: pending.splitAmounts?.cardAmount,
+      terminalPay,
+      tag: pending.fiscalTag,
+    });
+
+    if (!fiscRes.ok) {
+      setVchasnoFlow({
+        step: 'fiscal_failed',
+        cardAmount: pending.cardAmount,
+        cashAmount: pending.cashAmount,
+        totalAmount: pending.total,
+        mode: vchasnoConfig.mode,
+        terminalResult: terminalPay,
+        errorMessage:
+          fiscRes.errorMessage ?? 'Не вдалося фіскалізувати чек. Повторіть без повторного списання.',
+      });
+      return;
+    }
+
+    finalizeRecordedSale(pending, {
+      fiscalNumber: fiscRes.fiscalNumber,
+      fiscalQrUrl: fiscRes.fiscalQrUrl,
+      fiscalTag: fiscRes.tag,
+      prroMode: fiscRes.mode,
+      rrn: terminalPay?.rrn,
+      authCode: terminalPay?.authCode,
+      cardMask: terminalPay?.cardMask,
+      paySystem: terminalPay?.paySystem,
+      terminalId: terminalPay?.terminalId,
+      bankId: terminalPay?.bankId,
+      bankName: terminalPay?.bankName,
+    });
+    setPrroBanner({
+      tone: 'ok',
+      text: `Чек фіскалізовано${fiscRes.fiscalNumber ? ` №${fiscRes.fiscalNumber}` : ''}${
+        terminalPay?.rrn ? ` · RRN ${terminalPay.rrn}` : ''
+      }.`,
+    });
+  };
+
+  const runVchasnoStep1Terminal = async (pending: NonNullable<typeof pendingSaleRef.current>) => {
+    terminalAbortRef.current?.abort();
+    const controller = new AbortController();
+    terminalAbortRef.current = controller;
+
+    setVchasnoFlow({
+      step: 'terminal_pending',
+      cardAmount: pending.cardAmount,
+      cashAmount: pending.cashAmount,
+      totalAmount: pending.total,
+      mode: vchasnoConfig.mode,
+    });
+
+    const termRes = await dmPayOnTerminal(vchasnoConfig, pending.cardAmount, generateDmTag(), {
+      signal: controller.signal,
+    });
+    if (terminalAbortRef.current === controller) {
+      terminalAbortRef.current = null;
+    }
+
+    if (!termRes.ok) {
+      setVchasnoFlow({
+        step: 'terminal_declined',
+        cardAmount: pending.cardAmount,
+        cashAmount: pending.cashAmount,
+        totalAmount: pending.total,
+        mode: vchasnoConfig.mode,
+        errorMessage: termRes.errorMessage ?? 'Оплату на POS-терміналі відхилено.',
+      });
+      return;
+    }
+
+    pending.terminalPay = termRes;
+    await runVchasnoStep2Fiscalize(pending, termRes);
+  };
+
+  const handleCancelTerminalCharge = async () => {
+    const pending = pendingSaleRef.current;
+    if (!pending) {
+      setVchasnoFlow(null);
+      return;
+    }
+    setVchasnoFlow({
+      step: 'canceling_terminal',
+      cardAmount: pending.cardAmount,
+      cashAmount: pending.cashAmount,
+      totalAmount: pending.total,
+      mode: vchasnoConfig.mode,
+      terminalResult: pending.terminalPay,
+    });
+    const revRes = await dmCancelOrRefundTerminal({
+      cfg: vchasnoConfig,
+      amountUah: pending.cardAmount,
+      rrn: pending.terminalPay?.rrn,
+      isSameDayCancel: true,
+    });
+    if (!revRes.ok) {
+      setVchasnoFlow({
+        step: 'fiscal_failed',
+        cardAmount: pending.cardAmount,
+        cashAmount: pending.cashAmount,
+        totalAmount: pending.total,
+        mode: vchasnoConfig.mode,
+        terminalResult: pending.terminalPay,
+        errorMessage:
+          revRes.errorMessage ?? 'Не вдалося скасувати транзакцію на терміналі. Звірте чек вручну.',
+      });
+      return;
+    }
+    pendingSaleRef.current = null;
+    setVchasnoFlow(null);
+    setPrroBanner({
+      tone: 'info',
+      text: `Оплату на терміналі скасовано${revRes.rrn ? ` (RRN ${revRes.rrn})` : ''}. Чек не проведено.`,
+    });
+  };
+
+  const handleOpenPrroShift = async () => {
+    if (!vchasnoConfig.enabled) return;
+    setPrroBusy(true);
+    setPrroBanner(null);
+    try {
+      const res = await dmOpenShift(vchasnoConfig, cashierName || 'Касир');
+      setPrroShiftStatus(res);
+      if (res.ok) {
+        setPrroBanner({
+          tone: 'ok',
+          text: res.rawSummary || 'Касову зміну в ПРРО відкрито.',
+        });
+      } else {
+        setPrroBanner({
+          tone: 'error',
+          text: res.errorMessage || 'Не вдалося відкрити зміну в ПРРО.',
+        });
+      }
+    } finally {
+      setPrroBusy(false);
+    }
+  };
+
+  const handleCashOperation = async (params: {
+    operationType: 'cash_in' | 'cash_out';
+    amountUah: number;
+    comment: string;
+  }) => {
+    const res = await dmCashOperation({
+      cfg: vchasnoConfig,
+      cashierName: cashierName || 'Касир',
+      operationType: params.operationType,
+      amountUah: params.amountUah,
+      comment: params.comment,
+    });
+    if (res.ok) {
+      if (params.operationType === 'cash_in') {
+        const current = Number(serviceInInput.replace(',', '.')) || 0;
+        setServiceInInput(String(round2(current + params.amountUah)));
+      } else {
+        const current = Number(serviceOutInput.replace(',', '.')) || 0;
+        setServiceOutInput(String(round2(current + params.amountUah)));
+      }
+      setPrroBanner({
+        tone: 'ok',
+        text: `${params.operationType === 'cash_in' ? 'Службове внесення' : 'Службова видача'} ${formatCurrencyUk(params.amountUah, 2)}${res.fiscalNumber ? ` · №${res.fiscalNumber}` : ''}.`,
+      });
+    }
+    return res;
+  };
+
+  const handleRunXReport = async () => {
+    if (!vchasnoConfig.enabled) {
+      setXReportPrroNote(undefined);
+      setXReportOpen(true);
+      return;
+    }
+    setPrroBusy(true);
+    try {
+      const res = await dmRunXReport(vchasnoConfig);
+      if (res.ok) {
+        setXReportPrroNote(
+          res.rawText ||
+            `X-звіт сформовано через ${res.mode === 'emulator' ? 'емуляцію' : 'Device Manager'}${
+              res.cashInDrawer !== undefined
+                ? ` · У касі: ${formatCurrencyUk(res.cashInDrawer, 2)}`
+                : ''
+            }`
+        );
+      } else {
+        setXReportPrroNote(`Помилка ПРРО: ${res.errorMessage || 'немає зв’язку з Device Manager.'}`);
+      }
+      setXReportOpen(true);
+    } finally {
+      setPrroBusy(false);
+    }
+  };
+
+  const handleRefundWithVchasno = async (payload: {
+    originalReceipt: PosReceipt;
+    items: PosCartItem[];
+    refundMethod: PosPaymentMethod;
+    splitCashAmount?: number;
+    splitCardAmount?: number;
+    reason: string;
+  }) => {
+    if (!onRecordRefund) return;
+    if (!vchasnoConfig.enabled) {
+      await onRecordRefund(payload);
+      return;
+    }
+
+    const totalRefund = round2(payload.items.reduce((s, it) => s + it.price * it.qty, 0));
+    const cardRefund =
+      payload.refundMethod === 'Картка'
+        ? totalRefund
+        : payload.refundMethod === 'Комбінована'
+          ? round2(Math.max(0, payload.splitCardAmount ?? 0))
+          : 0;
+
+    let terminalPay: VchasnoTerminalPayResult | null = null;
+    if (cardRefund > 0 && vchasnoConfig.useTerminal) {
+      const revRes = await dmCancelOrRefundTerminal({
+        cfg: vchasnoConfig,
+        amountUah: cardRefund,
+        rrn: payload.originalReceipt.rrn,
+        isSameDayCancel: (payload.originalReceipt.isoDate ?? todayIso) === todayIso,
+      });
+      if (!revRes.ok) {
+        const msg = revRes.errorMessage ?? 'Помилка повернення коштів на POS-терміналі.';
+        setPrroBanner({ tone: 'error', text: msg });
+        throw new Error(msg);
+      }
+      terminalPay = revRes;
+    }
+
+    const fiscRes = await dmFiscalizeReturnReceipt({
+      cfg: vchasnoConfig,
+      cashierName: cashierName || 'Касир',
+      items: payload.items,
+      products,
+      totalAmount: totalRefund,
+      refundMethod: payload.refundMethod,
+      splitCashAmount: payload.splitCashAmount,
+      splitCardAmount: payload.splitCardAmount,
+      originalFiscalNumber: payload.originalReceipt.fiscalNumber,
+      terminalPay,
+    });
+    if (!fiscRes.ok) {
+      const msg = fiscRes.errorMessage ?? 'Не вдалося фіскалізувати чек повернення в ПРРО.';
+      setPrroBanner({ tone: 'error', text: msg });
+      throw new Error(msg);
+    }
+
+    await onRecordRefund({
+      ...payload,
+      fiscalMeta: {
+        fiscalNumber: fiscRes.fiscalNumber,
+        fiscalQrUrl: fiscRes.fiscalQrUrl,
+        fiscalTag: fiscRes.tag,
+        prroMode: fiscRes.mode,
+        rrn: terminalPay?.rrn ?? payload.originalReceipt.rrn,
+        authCode: terminalPay?.authCode ?? payload.originalReceipt.authCode,
+        cardMask: terminalPay?.cardMask ?? payload.originalReceipt.cardMask,
+        paySystem: terminalPay?.paySystem ?? payload.originalReceipt.paySystem,
+        terminalId: terminalPay?.terminalId ?? payload.originalReceipt.terminalId,
+        bankId: terminalPay?.bankId ?? payload.originalReceipt.bankId,
+        bankName: terminalPay?.bankName ?? payload.originalReceipt.bankName,
+      },
+    });
+    setPrroBanner({
+      tone: 'ok',
+      text: `Повернення фіскалізовано${fiscRes.fiscalNumber ? ` №${fiscRes.fiscalNumber}` : ''}${
+        terminalPay?.rrn ? ` · RRN ${terminalPay.rrn}` : ''
+      }.`,
+    });
+  };
+
   const handleCompleteSale = async () => {
     if (effectiveCartItems.length === 0) return;
     const compliance = validateFop3SaleCompliance(effectiveCartItems, products, 'retail_pos');
@@ -473,6 +923,11 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         ? { cashAmount: round2(parsedSplitCash), cardAmount: round2(parsedSplitCard) }
         : undefined;
 
+    const cashAmount =
+      paymentMethod === 'Готівка' ? round2(cartTotal) : splitAmounts ? splitAmounts.cashAmount : 0;
+    const cardAmount =
+      paymentMethod === 'Картка' ? round2(cartTotal) : splitAmounts ? splitAmounts.cardAmount : 0;
+
     const details: string[] = [
       `Точка продажу: ${effectiveOutlet}`,
       `Позицій у чеку: ${effectiveCartItems.length}`,
@@ -481,6 +936,12 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         : `Спосіб оплати: ${paymentMethod}`,
       `До сплати: ${formatCurrencyUk(cartTotal, 2)}`,
     ];
+    if (vchasnoConfig.enabled) {
+      details.push(
+        `ПРРО Вчасно.Каса: ${vchasnoConfig.mode === 'emulator' ? 'тестова емуляція' : vchasnoConfig.baseUrl}` +
+          (cardAmount > 0 && vchasnoConfig.useTerminal ? ' (спочатку POS-термінал)' : '')
+      );
+    }
     if (!isOnline) {
       details.push('Режим: ОФЛАЙН — чек буде поставлено в чергу синхронізації');
     }
@@ -498,35 +959,98 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       message:
         'Після підтвердження чек буде зафіксовано в журналі оплат, а товарні залишки списано з точки продажу.',
       details,
-      confirmLabel: 'Записати продаж',
+      confirmLabel: vchasnoConfig.enabled ? 'Провести оплату' : 'Записати продаж',
       cancelLabel: 'Скасувати',
       tone: 'primary',
       irreversible: true,
     });
     if (!ok) return;
 
-    onRecordSale(effectiveOutlet, effectiveCartItems, paymentMethod, discountInfo, splitAmounts);
-    setCart([]);
-    setSplitCashInput('0');
-    handleClearDiscount();
-    setIsMobileCartOpen(false);
+    if (!vchasnoConfig.enabled) {
+      onRecordSale(effectiveOutlet, effectiveCartItems, paymentMethod, discountInfo, splitAmounts);
+      setCart([]);
+      setSplitCashInput('0');
+      handleClearDiscount();
+      setIsMobileCartOpen(false);
+      return;
+    }
+
+    setPrroBanner(null);
+    const pending = {
+      outlet: effectiveOutlet,
+      items: effectiveCartItems,
+      paymentMethod,
+      total: cartTotal,
+      discountInfo,
+      splitAmounts,
+      cashAmount,
+      cardAmount,
+      fiscalTag: generateDmTag(),
+      terminalPay: null as VchasnoTerminalPayResult | null,
+    };
+    pendingSaleRef.current = pending;
+
+    if (cardAmount > 0 && vchasnoConfig.useTerminal) {
+      await runVchasnoStep1Terminal(pending);
+      return;
+    }
+
+    setPrroBusy(true);
+    try {
+      const fiscRes = await dmFiscalizeSaleReceipt({
+        cfg: vchasnoConfig,
+        cashierName: cashierName || 'Касир',
+        items: pending.items,
+        products,
+        totalAmount: pending.total,
+        paymentMethod: pending.paymentMethod,
+        splitCashAmount: pending.splitAmounts?.cashAmount,
+        splitCardAmount: pending.splitAmounts?.cardAmount,
+        tag: pending.fiscalTag,
+      });
+      if (!fiscRes.ok) {
+        setPrroBanner({
+          tone: 'error',
+          text: fiscRes.errorMessage ?? 'Помилка фіскалізації чека у Вчасно.Каса.',
+        });
+        return;
+      }
+      finalizeRecordedSale(pending, {
+        fiscalNumber: fiscRes.fiscalNumber,
+        fiscalQrUrl: fiscRes.fiscalQrUrl,
+        fiscalTag: fiscRes.tag,
+        prroMode: fiscRes.mode,
+      });
+      setPrroBanner({
+        tone: 'ok',
+        text: `Чек фіскалізовано${fiscRes.fiscalNumber ? ` №${fiscRes.fiscalNumber}` : ''}.`,
+      });
+    } finally {
+      setPrroBusy(false);
+    }
   };
 
   const handleConfirmCloseShift = async () => {
     const serviceIn = Number(serviceInInput.replace(',', '.')) || 0;
     const serviceOut = Number(serviceOutInput.replace(',', '.')) || 0;
+    const details = [
+      `Точка: ${effectiveOutlet}`,
+      `Чеків у зміні: ${shiftPreview.count}`,
+      `Готівка: ${formatCurrencyUk(shiftPreview.cash, 2)} · Картка: ${formatCurrencyUk(shiftPreview.card, 2)}`,
+      `Загальна виручка: ${formatCurrencyUk(shiftPreview.total, 2)}`,
+      `Роздрібний акциз 5%: ${formatCurrencyUk(shiftPreview.excise, 2)}`,
+      `Службове внесення: ${formatCurrencyUk(serviceIn, 2)} · Вилучення: ${formatCurrencyUk(serviceOut, 2)}`,
+    ];
+    if (vchasnoConfig.enabled) {
+      details.push(
+        `ПРРО Z-звіт: ${vchasnoConfig.mode === 'emulator' ? 'тестова емуляція' : 'Вчасно.Каса Device Manager'}`
+      );
+    }
     const ok = await confirm({
       title: 'Остаточно закрити касову зміну (WORM Z-звіт)?',
       message:
         'Z-звіт буде зафіксовано з SHA-256 підписом у незмінному реєстрі WORM (ст. 44 ПКУ). Редагування або видалення заборонено для всіх ролей.',
-      details: [
-        `Точка: ${effectiveOutlet}`,
-        `Чеків у зміні: ${shiftPreview.count}`,
-        `Готівка: ${formatCurrencyUk(shiftPreview.cash, 2)} · Картка: ${formatCurrencyUk(shiftPreview.card, 2)}`,
-        `Загальна виручка: ${formatCurrencyUk(shiftPreview.total, 2)}`,
-        `Роздрібний акциз 5%: ${formatCurrencyUk(shiftPreview.excise, 2)}`,
-        `Службове внесення: ${formatCurrencyUk(serviceIn, 2)} · Вилучення: ${formatCurrencyUk(serviceOut, 2)}`,
-      ],
+      details,
       confirmLabel: 'Сформувати WORM Z-звіт',
       cancelLabel: 'Повернутися',
       tone: 'danger',
@@ -538,11 +1062,39 @@ export const PosScreen: React.FC<PosScreenProps> = ({
 
     setClosingShift(true);
     try {
+      let fiscalZNumber: string | undefined;
+      if (vchasnoConfig.enabled) {
+        const zRes = await dmCloseShiftZReport(vchasnoConfig, cashierName || 'Касир');
+        if (!zRes.ok) {
+          setPrroBanner({
+            tone: 'error',
+            text: zRes.errorMessage ?? 'Не вдалося закрити зміну у Вчасно.Каса.',
+          });
+          return;
+        }
+        fiscalZNumber = zRes.fiscalZNumber;
+        setPrroShiftStatus({
+          ok: true,
+          resCode: 0,
+          shiftOpen: false,
+          shiftNumber: zRes.shiftNumber,
+          checkedAtIso: zRes.closedAtIso,
+          mode: zRes.mode,
+          rawSummary: 'Зміна закрита (Z-звіт сформовано)',
+        });
+      }
       await onCloseShiftZReport(effectiveOutlet, shiftPreview.receipts, {
         serviceInCash: serviceIn,
         serviceOutCash: serviceOut,
+        fiscalZNumber,
       });
       setCloseShiftOpen(false);
+      if (fiscalZNumber) {
+        setPrroBanner({
+          tone: 'ok',
+          text: `Зміну закрито · фіскальний Z-звіт №${fiscalZNumber}.`,
+        });
+      }
     } finally {
       setClosingShift(false);
     }
@@ -650,11 +1202,62 @@ export const PosScreen: React.FC<PosScreenProps> = ({
             </select>
           )}
 
+          {vchasnoConfig.enabled && (
+            <>
+              <span
+                data-testid="pos-prro-status"
+                className={`h-9 px-3 rounded-full border text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+                  prroShiftStatus?.ok && prroShiftStatus.shiftOpen
+                    ? 'bg-[#EAF3FF] dark:bg-[#004B9B]/25 text-[#004B9B] dark:text-[#7CD4F8] border-[#004B9B]/25'
+                    : prroShiftStatus && !prroShiftStatus.ok
+                      ? 'bg-[#FDE8E6] dark:bg-[#D93829]/20 text-[#A82419] dark:text-[#FF8C82] border-[#D93829]/25'
+                      : 'bg-black/4 dark:bg-white/8 text-[#5D6475] dark:text-[#B8C5D9] border-black/10 dark:border-white/15'
+                }`}
+              >
+                <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                {vchasnoConfig.mode === 'emulator' ? 'ПРРО Тест' : 'Вчасно.Каса'}
+                {' · '}
+                {!prroShiftStatus
+                  ? 'Перевірка…'
+                  : !prroShiftStatus.ok
+                    ? 'Немає зв’язку'
+                    : prroShiftStatus.shiftOpen
+                      ? 'Зміна відкрита'
+                      : 'Зміна закрита'}
+              </span>
+
+              {(!prroShiftStatus || !prroShiftStatus.shiftOpen) && (
+                <button
+                  type="button"
+                  data-testid="pos-prro-open-shift-btn"
+                  disabled={prroBusy}
+                  onClick={() => void handleOpenPrroShift()}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 text-white text-[12.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <PlayCircle className="w-3.5 h-3.5 shrink-0" />
+                  Відкрити зміну
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="pos-prro-cash-op-btn"
+                disabled={prroBusy}
+                onClick={() => setCashOpOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-semibold text-[#12141A] dark:text-white hover:bg-white dark:hover:bg-white/15 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <ArrowDownLeft className="w-3.5 h-3.5 shrink-0 text-[#004B9B] dark:text-[#7CD4F8]" />
+                Внесення / Видача
+              </button>
+            </>
+          )}
+
           <button
             type="button"
             data-testid="open-x-report-btn"
-            onClick={() => setXReportOpen(true)}
-            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] hover:bg-white dark:hover:bg-white/15 cursor-pointer whitespace-nowrap shrink-0"
+            disabled={prroBusy}
+            onClick={() => void handleRunXReport()}
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-[12.5px] font-semibold text-[#004B9B] dark:text-[#7CD4F8] hover:bg-white dark:hover:bg-white/15 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
           >
             <FileBarChart2 className="w-3.5 h-3.5 shrink-0" />
             X-звіт
@@ -705,6 +1308,36 @@ export const PosScreen: React.FC<PosScreenProps> = ({
           )}
         </div>
       </div>
+
+      {prroBanner && (
+        <div
+          data-testid="pos-prro-banner"
+          className={`rounded-[16px] border px-4 py-2.5 text-[13px] font-medium flex items-center justify-between gap-3 ${
+            prroBanner.tone === 'ok'
+              ? 'bg-[#E9F7EF] dark:bg-[#16A34A]/15 border-[#16A34A]/25 text-[#15803D] dark:text-[#6EE091]'
+              : prroBanner.tone === 'error'
+                ? 'bg-[#FDE8E6] dark:bg-[#D93829]/20 border-[#D93829]/25 text-[#A82419] dark:text-[#FF8C82]'
+                : 'bg-[#EAF3FF] dark:bg-[#004B9B]/20 border-[#004B9B]/25 text-[#004B9B] dark:text-[#7CD4F8]'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2 min-w-0">
+            {prroBanner.tone === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            )}
+            <span className="break-words">{prroBanner.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setPrroBanner(null)}
+            aria-label="Сховати повідомлення"
+            className="w-7 h-7 rounded-full hover:bg-black/8 dark:hover:bg-white/10 inline-flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* DESKTOP POS LAYOUT (md and up) */}
       {!isMobileViewport && (
@@ -2112,6 +2745,7 @@ export const PosScreen: React.FC<PosScreenProps> = ({
         <XReportModal
           summary={xReportSummary}
           fopConfig={fopConfig}
+          prroNote={xReportPrroNote}
           onClose={() => setXReportOpen(false)}
         />
       )}
@@ -2128,8 +2762,40 @@ export const PosScreen: React.FC<PosScreenProps> = ({
       {refundTargetReceipt && onRecordRefund && (
         <RefundReceiptModal
           originalReceipt={refundTargetReceipt}
-          onConfirmRefund={onRecordRefund}
+          onConfirmRefund={handleRefundWithVchasno}
           onClose={() => setRefundTargetReceipt(null)}
+        />
+      )}
+
+      {cashOpOpen && vchasnoConfig.enabled && (
+        <VchasnoCashOpModal
+          cfg={vchasnoConfig}
+          cashierName={cashierName || 'Касир'}
+          onExecute={handleCashOperation}
+          onClose={() => setCashOpOpen(false)}
+        />
+      )}
+
+      {vchasnoFlow && (
+        <VchasnoPaymentProgressModal
+          state={vchasnoFlow}
+          onCancelWait={() => {
+            terminalAbortRef.current?.abort();
+          }}
+          onRetryTerminal={() => {
+            const pending = pendingSaleRef.current;
+            if (pending) void runVchasnoStep1Terminal(pending);
+          }}
+          onRetryFiscal={() => {
+            const pending = pendingSaleRef.current;
+            if (pending) void runVchasnoStep2Fiscalize(pending, pending.terminalPay);
+          }}
+          onCancelTerminalCharge={() => void handleCancelTerminalCharge()}
+          onClose={() => {
+            terminalAbortRef.current?.abort();
+            setVchasnoFlow(null);
+            pendingSaleRef.current = null;
+          }}
         />
       )}
     </div>

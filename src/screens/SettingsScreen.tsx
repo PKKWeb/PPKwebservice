@@ -26,6 +26,7 @@ import {
   VolumeX,
   CheckCircle2,
   Smartphone,
+  CreditCard,
 } from 'lucide-react';
 import type {
   AutomationRule,
@@ -51,6 +52,7 @@ import {
 import { useLocale } from '../contexts/LocaleContext';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { VchasnoPrroSettingsPanel } from '../components/settings/VchasnoPrroSettingsPanel';
 
 interface SettingsScreenProps {
   rules: AutomationRule[];
@@ -88,6 +90,7 @@ const SETTINGS_MENU = [
   { id: 'company', label: 'Наша компанія', icon: Building2 },
   { id: 'widget', label: 'Віджет', icon: Globe },
   { id: 'social', label: 'Instagram / Facebook', icon: Instagram },
+  { id: 'prro', label: 'ПРРО (Вчасно.Каса)', icon: CreditCard },
   { id: 'security', label: 'Безпека входу', icon: ShieldCheck },
 ];
 
@@ -1352,6 +1355,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </span>
               </div>
             </div>
+          ) : activeSection === 'prro' ? (
+            <VchasnoPrroSettingsPanel />
           ) : activeSection === 'security' ? (
             <div className="glass-card rounded-[24px] p-5 md:p-6 space-y-5 min-w-0 overflow-hidden">
               <div className="flex flex-wrap items-start justify-between gap-3">

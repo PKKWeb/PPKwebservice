@@ -1745,7 +1745,23 @@ export default function App() {
       matchedBy: DiscountIdentificationMode;
       discountTotalUah: number;
     },
-    splitAmounts?: { cashAmount: number; cardAmount: number }
+    splitAmounts?: { cashAmount: number; cardAmount: number },
+    fiscalMeta?: Partial<
+      Pick<
+        PosReceipt,
+        | 'fiscalNumber'
+        | 'authCode'
+        | 'rrn'
+        | 'cardMask'
+        | 'paySystem'
+        | 'terminalId'
+        | 'bankId'
+        | 'bankName'
+        | 'fiscalQrUrl'
+        | 'fiscalTag'
+        | 'prroMode'
+      >
+    >
   ) => {
     const safeOutlet = resolvePosOutletForUser(userProfile, outlet);
     const nextNum =
@@ -1777,6 +1793,7 @@ export default function App() {
       discountCardHolder: discountInfo?.holderName,
       discountLookupType: discountInfo?.matchedBy,
       discountTotalUah: discountInfo?.discountTotalUah,
+      ...(fiscalMeta ?? {}),
       exportedTo1C: false,
       offlineSaved: true,
       syncStatus: isOnline ? 'pending' : 'pending',
@@ -1787,6 +1804,7 @@ export default function App() {
         id: transactionId,
         transactionId,
         receiptId,
+        authCode: fiscalMeta?.authCode,
         terminalStatus:
           paymentMethod === 'Картка'
             ? 'APPROVED'
@@ -1899,9 +1917,32 @@ export default function App() {
     splitCashAmount?: number;
     splitCardAmount?: number;
     reason: string;
+    fiscalMeta?: Partial<
+      Pick<
+        PosReceipt,
+        | 'fiscalNumber'
+        | 'authCode'
+        | 'rrn'
+        | 'cardMask'
+        | 'paySystem'
+        | 'terminalId'
+        | 'bankId'
+        | 'bankName'
+        | 'fiscalQrUrl'
+        | 'fiscalTag'
+        | 'prroMode'
+      >
+    >;
   }) => {
-    const { originalReceipt, items, refundMethod, splitCashAmount, splitCardAmount, reason } =
-      payload;
+    const {
+      originalReceipt,
+      items,
+      refundMethod,
+      splitCashAmount,
+      splitCardAmount,
+      reason,
+      fiscalMeta,
+    } = payload;
     const safeOutlet = resolvePosOutletForUser(
       userProfile,
       originalReceipt.outlet as RetailOutlet
@@ -1937,6 +1978,7 @@ export default function App() {
       returnOfReceiptNumber: originalReceipt.number,
       returnReason: reason,
       returnActNumber,
+      ...(fiscalMeta ?? {}),
       exportedTo1C: false,
       offlineSaved: true,
       syncStatus: 'synced',
@@ -2133,7 +2175,7 @@ export default function App() {
   const handleCloseShiftZReport = async (
     outlet: RetailOutlet,
     shiftReceipts: PosReceipt[],
-    options?: { serviceInCash?: number; serviceOutCash?: number }
+    options?: { serviceInCash?: number; serviceOutCash?: number; fiscalZNumber?: string }
   ) => {
     const safeOutlet = resolvePosOutletForUser(userProfile, outlet);
     const loc =
@@ -2172,7 +2214,13 @@ export default function App() {
       offlineHoursInShift: draft.offlineHoursInShift,
     });
 
-    const saved = serverRes.ok ? serverRes.data : draft;
+    const saved = serverRes.ok
+      ? options?.fiscalZNumber
+        ? { ...serverRes.data, fiscalZNumber: options.fiscalZNumber }
+        : serverRes.data
+      : options?.fiscalZNumber
+        ? { ...draft, fiscalZNumber: options.fiscalZNumber }
+        : draft;
     setZReports((prev) => [saved, ...prev]);
     appendLocalAndServerLog(
       'Z_REPORT_CLOSED',

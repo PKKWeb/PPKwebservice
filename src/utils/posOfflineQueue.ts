@@ -227,6 +227,16 @@ export function buildReceiptQrPayload(
   fopConfig: FopEntityConfig,
   location?: TradeLocationRegistry
 ): string {
+  if (receipt.fiscalQrUrl) {
+    try {
+      const parsed = new URL(receipt.fiscalQrUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+    } catch {
+      // Fallback to deterministic tax.gov.ua URL below
+    }
+  }
   const fn = receipt.fiscalNumber ?? `PRRO-${receipt.number}`;
   const prro = location?.prroFiscalNumber ?? '4000000000';
   const sum = Math.abs(receipt.total).toFixed(2);
@@ -275,6 +285,18 @@ export function generateThermalReceiptHtml(params: {
         <div class="row"><span>Картка (термінал):</span><span>${formatCurrencyUk(Math.abs(split.cardAmount), 2)}</span></div>
       `
       : `<div class="row"><span>Форма оплати:</span><span class="bold">${escapeHtml(receipt.paymentMethod)}</span></div>`;
+
+  const terminalSlipLines: string[] = [];
+  if (receipt.bankName) terminalSlipLines.push(`<div class="muted">Еквайр: ${escapeHtml(receipt.bankName)}</div>`);
+  if (receipt.terminalId) terminalSlipLines.push(`<div class="muted">Термінал: ${escapeHtml(receipt.terminalId)}</div>`);
+  if (receipt.paySystem || receipt.cardMask) {
+    terminalSlipLines.push(
+      `<div class="muted">${escapeHtml([receipt.paySystem, receipt.cardMask].filter(Boolean).join(' · '))}</div>`
+    );
+  }
+  if (receipt.rrn) terminalSlipLines.push(`<div class="muted">RRN: ${escapeHtml(receipt.rrn)}</div>`);
+  if (receipt.authCode) terminalSlipLines.push(`<div class="muted">Код авт.: ${escapeHtml(receipt.authCode)}</div>`);
+  const terminalSlipHtml = terminalSlipLines.length > 0 ? terminalSlipLines.join('') : '';
 
   const exciseRow =
     (receipt.exciseTax5Amount ?? 0) > 0
@@ -341,6 +363,7 @@ export function generateThermalReceiptHtml(params: {
   ${discountRow}
   <div class="row total"><span>${receipt.isReturn ? 'ДО ПОВЕРНЕННЯ:' : 'СУМА:'}</span><span>${formatCurrencyUk(absTotal, 2)}</span></div>
   ${paymentDetails}
+  ${terminalSlipHtml}
   ${exciseRow}
   ${receipt.syncStatus === 'pending' ? '<div class="center muted bold">*** ОФЛАЙН-ЧЕРГА (ОЧІКУЄ СИНХР.) ***</div>' : ''}
   <div class="hr"></div>

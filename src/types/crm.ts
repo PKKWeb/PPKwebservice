@@ -338,6 +338,130 @@ export interface PosReceipt {
   discountCardHolder?: string;
   discountLookupType?: DiscountIdentificationMode;
   discountTotalUah?: number;
+  /** Реквізити банківського POS-терміналу та ПРРО Вчасно.Каса */
+  rrn?: string;
+  cardMask?: string;
+  paySystem?: string;
+  terminalId?: string;
+  bankId?: string;
+  bankName?: string;
+  fiscalQrUrl?: string;
+  fiscalTag?: string;
+  prroMode?: VchasnoDmMode;
+}
+
+export type VchasnoDmMode = 'live' | 'emulator';
+export type VchasnoEmulatorScenario = 'approve' | 'decline' | 'timeout';
+
+export interface VchasnoOutletConfig {
+  outlet: RetailOutlet;
+  enabled: boolean;
+  mode: VchasnoDmMode;
+  baseUrl: string;
+  prroDeviceName: string;
+  terminalDeviceName: string;
+  useTerminal: boolean;
+  merchantId: string;
+  terminalTimeoutSec: number;
+  defaultTaxGroup: number;
+  exciseTaxGroup: number;
+  emulatorScenario: VchasnoEmulatorScenario;
+}
+
+export type VchasnoErrorKind =
+  | 'invalid_url'
+  | 'cors_or_mixed_content'
+  | 'network_unreachable'
+  | 'timeout'
+  | 'aborted'
+  | 'terminal_declined'
+  | 'fiscal_error';
+
+export interface VchasnoTerminalPayResult {
+  ok: boolean;
+  errorKind?: VchasnoErrorKind;
+  errorMessage?: string;
+  resCode: number;
+  rrn?: string;
+  authCode?: string;
+  cardMask?: string;
+  paySystem?: string;
+  terminalId?: string;
+  bankId?: string;
+  bankName?: string;
+  amountUah: number;
+  tag: string;
+  mode: VchasnoDmMode;
+}
+
+export interface VchasnoFiscalReceiptResult {
+  ok: boolean;
+  errorKind?: VchasnoErrorKind;
+  errorMessage?: string;
+  resCode: number;
+  fiscalNumber?: string;
+  fiscalQrUrl?: string;
+  shiftNumber?: string;
+  docTimeIso?: string;
+  tag: string;
+  mode: VchasnoDmMode;
+}
+
+export interface VchasnoShiftStatus {
+  ok: boolean;
+  errorKind?: VchasnoErrorKind;
+  errorMessage?: string;
+  resCode: number;
+  shiftOpen: boolean;
+  shiftNumber?: string;
+  lastDocNumber?: string;
+  lastFiscalAtIso?: string;
+  checkedAtIso: string;
+  mode: VchasnoDmMode;
+  rawSummary?: string;
+}
+
+export interface VchasnoCashOpResult {
+  ok: boolean;
+  errorKind?: VchasnoErrorKind;
+  errorMessage?: string;
+  resCode: number;
+  operationType: 'cash_in' | 'cash_out';
+  amountUah: number;
+  fiscalNumber?: string;
+  tag: string;
+  mode: VchasnoDmMode;
+}
+
+export interface VchasnoXReportResult {
+  ok: boolean;
+  errorKind?: VchasnoErrorKind;
+  errorMessage?: string;
+  resCode: number;
+  mode: VchasnoDmMode;
+  generatedAtIso: string;
+  salesCount?: number;
+  returnsCount?: number;
+  cashSalesGross?: number;
+  cardSalesGross?: number;
+  returnsCashGross?: number;
+  returnsCardGross?: number;
+  serviceInCash?: number;
+  serviceOutCash?: number;
+  cashInDrawer?: number;
+  rawText?: string;
+}
+
+export interface VchasnoZReportResult {
+  ok: boolean;
+  errorKind?: VchasnoErrorKind;
+  errorMessage?: string;
+  resCode: number;
+  fiscalZNumber?: string;
+  shiftNumber?: string;
+  closedAtIso: string;
+  mode: VchasnoDmMode;
+  tag: string;
 }
 
 export interface FinanceOperation {

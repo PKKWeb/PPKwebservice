@@ -206,6 +206,17 @@ export const ReceiptPrintModal: React.FC<{
                 <span className="font-bold">{receipt.paymentMethod}</span>
               </div>
             )}
+            {(receipt.rrn || receipt.authCode || receipt.cardMask || receipt.bankName) && (
+              <div className="border-t border-dashed border-black/30 my-1.5 pt-1 text-[9.5px] text-[#333] space-y-0.5 tabular-nums">
+                {receipt.bankName && <div>Еквайр: {receipt.bankName}</div>}
+                {receipt.terminalId && <div>Термінал: {receipt.terminalId}</div>}
+                {(receipt.paySystem || receipt.cardMask) && (
+                  <div>{[receipt.paySystem, receipt.cardMask].filter(Boolean).join(' · ')}</div>
+                )}
+                {receipt.rrn && <div>RRN: {receipt.rrn}</div>}
+                {receipt.authCode && <div>Код авт.: {receipt.authCode}</div>}
+              </div>
+            )}
             {(receipt.exciseTax5Amount ?? 0) > 0 && (
               <div className="flex justify-between text-[10px] tabular-nums">
                 <span>Акциз 5%:</span>
@@ -259,8 +270,9 @@ export const ReceiptPrintModal: React.FC<{
 export const XReportModal: React.FC<{
   summary: XReportSummary;
   fopConfig: FopEntityConfig;
+  prroNote?: string;
   onClose: () => void;
-}> = ({ summary, fopConfig, onClose }) => {
+}> = ({ summary, fopConfig, prroNote, onClose }) => {
   const [widthMm, setWidthMm] = useState<58 | 80>(80);
 
   const handlePrint = () => {
@@ -301,6 +313,11 @@ export const XReportModal: React.FC<{
         </div>
 
         <div className="p-5 overflow-y-auto space-y-3 text-[13px]">
+          {prroNote && (
+            <div className="rounded-[12px] bg-[#EAF3FF] dark:bg-[#004B9B]/20 px-3 py-2 text-[12px] text-[#004B9B] dark:text-[#7CD4F8]">
+              {prroNote}
+            </div>
+          )}
           <div className="grid grid-cols-3 gap-2.5 text-center">
             <div className="rounded-[14px] bg-black/4 dark:bg-white/6 p-3">
               <div className="text-[11px] text-[#8A91A3] dark:text-[#A8B7CE]">Продажів</div>
@@ -447,6 +464,7 @@ export const RefundReceiptModal: React.FC<{
     String(originalReceipt.splitCashAmount ?? 0)
   );
   const [submitting, setSubmitting] = useState(false);
+  const [refundError, setRefundError] = useState<string | null>(null);
 
   const selectedItems = useMemo(() => {
     const out: PosCartItem[] = [];
@@ -495,6 +513,7 @@ export const RefundReceiptModal: React.FC<{
     if (!ok) return;
 
     setSubmitting(true);
+    setRefundError(null);
     try {
       await onConfirmRefund({
         originalReceipt,
@@ -505,6 +524,12 @@ export const RefundReceiptModal: React.FC<{
         reason,
       });
       onClose();
+    } catch (err) {
+      setRefundError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Не вдалося виконати повернення через ПРРО / термінал.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -544,6 +569,12 @@ export const RefundReceiptModal: React.FC<{
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4">
+          {originalReceipt.rrn && (
+            <div className="rounded-[12px] bg-[#EAF3FF] dark:bg-[#004B9B]/20 px-3.5 py-2 text-[12px] text-[#004B9B] dark:text-[#7CD4F8] font-mono tabular-nums">
+              Повернення на термінал за RRN: {originalReceipt.rrn}
+              {originalReceipt.authCode ? ` · Код ${originalReceipt.authCode}` : ''}
+            </div>
+          )}
           <div className="space-y-2">
             <div className="text-[12.5px] font-semibold text-[#5D6475] dark:text-[#B8C5D9]">
               Оберіть позиції та кількість для повернення (0 — залишити в чеку):
@@ -634,6 +665,14 @@ export const RefundReceiptModal: React.FC<{
               </div>
             )}
           </div>
+          {refundError && (
+            <div
+              data-testid="refund-prro-error"
+              className="rounded-[12px] bg-[#FDE8E6] dark:bg-[#D93829]/20 px-3.5 py-2.5 text-[12.5px] font-medium text-[#A82419] dark:text-[#FF8C82]"
+            >
+              {refundError}
+            </div>
+          )}
         </div>
 
         <div className="px-5 py-4 border-t border-black/8 dark:border-white/10 flex items-center justify-between gap-3">
